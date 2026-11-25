@@ -13,6 +13,23 @@ Reads the pairs that need deciding, asks an LLM about each, and writes the
 verdict file that load_llm_pairings.sql already consumes. Standard library
 only, so there is nothing to install.
 
+WHAT THE PROMPT ASKS, AND WHY IT CHANGED. boris's step 3 is worded "whether
+there is any relationship between the two brands". Run that way on
+2026-11-25, gemini-3.6-flash answered the 25 queued pairs 25 for 25 related,
+and it was right every time as corporate fact: nine of them were sister
+brands under Astound Broadband, plus Cablevision and Suddenlink under Altice
+and Level 3 and Quantum Fiber under Lumen. Those are real relationships and
+useless ones, because Grande builds in Texas and RCN around Chicago, so
+merging them attaches one ISP's address space to ground it does not serve.
+boris then ruled: "keep the sister brands separate".
+
+So the prompt below asks whether the two names denote the SAME SERVING
+NETWORK, not whether the companies are related. This is not a change to the
+algorithm, which is still table, then exact match, then LLM. It is a
+narrowing of the question put to the LLM at step 3, and it changes the answer
+on exactly the sister-brand pairs and nowhere else: a renaming still answers
+y, because the plant is the same plant.
+
 PROVIDER AGNOSTIC, because I do not know which API he has and will not guess.
 Everything comes from the environment:
 
@@ -80,9 +97,13 @@ import time
 import urllib.error
 import urllib.request
 
-PROMPT_HEADER = """You are deciding whether pairs of US broadband carrier names refer to related companies.
+PROMPT_HEADER = """You are deciding whether pairs of US broadband carrier names refer to the same serving network.
 
-For each numbered pair, answer whether the two names refer to the same company or to companies with a real corporate relationship, such as a trading name, a legal entity of the same group, a brand of the same operator, or an acquired subsidiary.
+For each numbered pair, answer whether the two names denote one network of physical plant serving the same places, rather than merely two companies that are connected somehow.
+
+Answer y when one name is a trading name, brand, former name or legal entity of the other, or when one operator runs the other's plant under its own name after acquiring it. A renaming is y, because the plant is the same plant.
+
+Answer n when the two are separate networks that merely share an owner. Sister brands of one holding company, built in different parts of the country, are n even though the corporate relationship is real. A parent company owning both is not enough.
 
 Answer n when the names merely share a word, a region or an industry term, or when they are different companies that happen to sound alike. Sharing a place name or a generic word is NOT a relationship.
 
