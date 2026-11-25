@@ -18,6 +18,32 @@
 -- (carrier_key, technology), so those brands can be read with index scans
 -- instead of a full aggregate. That is the whole idea here.
 --
+-- WHAT IT CANNOT TELL YOU, WHICH MATTERS BEFORE READING ANY OF IT.
+-- Disjoint footprints have two completely different causes and this report
+-- cannot separate them, because they look identical in tract overlap:
+--
+--   (a) DISTINCT RETAIL BRANDS under one owner. Grande, RCN, Wave and
+--       Digital West under Astound. The union is WRONG: a subscriber buys
+--       one of them, and merging them puts an ISP's address space on ground
+--       it does not serve. These are the pairings to reject.
+--
+--   (b) ONE RETAIL BRAND split into legal subdivisions. boris's own data
+--       shows provider 131413 carrying about forty-five Windstream
+--       entities, Windstream Georgia Communications LLC, Windstream Iowa
+--       Communications Inc, Georgia Windstream LLC and so on. Those
+--       footprints are disjoint by construction, one per state, and the
+--       union is exactly RIGHT, because every one of them is Windstream to
+--       a subscriber. These pairings must be kept.
+--
+-- So a long list of separate-network readings is expected and is not by
+-- itself a finding. The signal that tells the two apart is whether the brand
+-- names are variants of one retail name or genuinely different names, which
+-- is a judgement, not a measurement. Checked against gemini-3.6-flash on
+-- 2026-11-25, the step 3 prompt does make this distinction correctly:
+-- Windstream Communications LLC to each state entity answered y, while
+-- Grande to RCN and Wave to Digital West answered n. Read this report as a
+-- screen over the LLM's work, never as a verdict over it.
+--
 -- WHAT IT ANSWERS. boris 2026-11-25: "keep the sister brands separate".
 -- Shared ownership is not shared plant. For every ISP name that recorded
 -- pairings map to two or more BDC brands, this reports how much of their
