@@ -143,7 +143,7 @@ def read_out(path):
     return rows
 
 
-def run(url, wire, todo, out, extra_env=None, retries=1, timeout=10):
+def run(url, wire, todo, out, extra_env=None, retries=1, timeout=10, votes=None):
     env = dict(os.environ)
     env["LLM_API_URL"] = url
     env["LLM_API_KEY"] = "test-key-not-a-real-credential"
@@ -155,11 +155,13 @@ def run(url, wire, todo, out, extra_env=None, retries=1, timeout=10):
     env.pop("LLM_THINKING_BUDGET", None)
     if extra_env:
         env.update(extra_env)
-    completed = subprocess.run(
-        [sys.executable, SCRIPT, "--todo", todo, "--out", out,
-         "--batch", "10", "--retries", str(retries),
-         "--timeout", str(timeout)],
-        env=env, capture_output=True, text=True, timeout=180)
+    command = [sys.executable, SCRIPT, "--todo", todo, "--out", out,
+               "--batch", "10", "--retries", str(retries),
+               "--timeout", str(timeout)]
+    if votes is not None:
+        command += ["--votes", str(votes)]
+    completed = subprocess.run(command, env=env, capture_output=True,
+                               text=True, timeout=180)
     return completed
 
 
@@ -300,6 +302,85 @@ def case_empty_reason():
     server.shutdown()
 
 
+def case_votes_agree():
+    name = "three agreeing runs record the verdict"
+    sys.stdout.write(name + "\n")
+    body = "1|y|Fusion is the trading name of Fusion Voice and Data Corp\n" \
+           "2|n|New Wave and Cox are separate operators\n" \
+           "3|y|the same rural telephone company\n"
+    server = serve([anthropic_reply(body)] * 3)
+    base = "http://127.0.0.1:" + str(server.server_address[1])
+    with tempfile.TemporaryDirectory() as directory:
+        todo = write_todo(directory)
+        out = os.path.join(directory, "verdicts.tsv")
+        completed = run(base + "/v1/messages", "anthropic", todo, out, votes=3)
+        check(name + ": exit 0", completed.returncode == 0,
+              completed.stderr[-200:])
+        rows = read_out(out) if os.path.exists(out) else {}
+        check(name + ": verdicts recorded",
+              [rows.get(p, ("", ""))[0] for p in PAIRS] == ["y", "n", "y"],
+              str([rows.get(p, ("", ""))[0] for p in PAIRS]))
+    sent = len(server.seen)
+    server.shutdown()
+    check(name + ": three requests were made", sent == 3, str(sent))
+
+
+def case_votes_disagree():
+    """The failure that prompted --votes. A pair the runs disagree on must be
+    flagged, never recorded, and the flag must say which way the runs split."""
+    name = "runs that disagree flag the pair instead of recording it"
+    sys.stdout.write(name + "\n")
+    agree = "1|y|Fusion is the trading name\n2|n|separate operators\n"
+    # pair 3 answers y, y, n across the three runs
+    server = serve([
+        anthropic_reply(agree + "3|y|the same company\n"),
+        anthropic_reply(agree + "3|y|the same company\n"),
+        anthropic_reply(agree + "3|n|different companies entirely\n"),
+    ])
+    base = "http://127.0.0.1:" + str(server.server_address[1])
+    with tempfile.TemporaryDirectory() as directory:
+        todo = write_todo(directory)
+        out = os.path.join(directory, "verdicts.tsv")
+        run(base + "/v1/messages", "anthropic", todo, out, votes=3)
+        rows = read_out(out) if os.path.exists(out) else {}
+        verdicts = [rows.get(p, ("missing", ""))[0] for p in PAIRS]
+        check(name + ": the stable pairs are still recorded",
+              verdicts[0] == "y" and verdicts[1] == "n", str(verdicts))
+        check(name + ": the unstable pair is flagged, not recorded by majority",
+              verdicts[2] == "flag", str(verdicts))
+        reason = rows.get(PAIRS[2], ("", ""))[1]
+        check(name + ": the flag says it is unstable",
+              "unstable" in reason.lower(), reason[:120])
+        check(name + ": the flag gives the split",
+              "y 2" in reason and "n 1" in reason, reason[:160])
+        check(name + ": the flag asks for a ruling",
+              "your ruling" in reason.lower(), reason[:160])
+    server.shutdown()
+
+
+def case_votes_one_round_fails():
+    """A failed round must not let the surviving rounds decide the pair."""
+    name = "a failed round leaves the pair undecided"
+    sys.stdout.write(name + "\n")
+    body = "1|y|same company\n2|y|same company\n3|y|same company\n"
+    server = serve([
+        anthropic_reply(body),
+        (500, {"error": "boom"}),
+        anthropic_reply(body),
+    ])
+    base = "http://127.0.0.1:" + str(server.server_address[1])
+    with tempfile.TemporaryDirectory() as directory:
+        todo = write_todo(directory)
+        out = os.path.join(directory, "verdicts.tsv")
+        run(base + "/v1/messages", "anthropic", todo, out, votes=3, retries=1)
+        rows = read_out(out) if os.path.exists(out) else {}
+        verdicts = [rows.get(p, ("missing", ""))[0] for p in PAIRS]
+        check(name + ": no y survives a missing round",
+              "y" not in verdicts, str(verdicts))
+        check(name + ": all flagged", verdicts == ["flag"] * 3, str(verdicts))
+    server.shutdown()
+
+
 def case_resume():
     name = "resume skips what is already decided"
     sys.stdout.write(name + "\n")
@@ -435,6 +516,9 @@ def main():
 
     case_dropped_pair()
     case_empty_reason()
+    case_votes_agree()
+    case_votes_disagree()
+    case_votes_one_round_fails()
     case_resume()
 
     sys.stdout.write("\n" + str(CHECKS[0]) + " checks, "

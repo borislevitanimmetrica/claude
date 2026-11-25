@@ -101,7 +101,7 @@ PROMPT_HEADER = """You are deciding whether pairs of US broadband carrier names 
 
 For each numbered pair, answer whether the two names denote one network of physical plant serving the same places, rather than merely two companies that are connected somehow.
 
-Answer y when one name is a trading name, brand, former name or legal entity of the other, or when one operator runs the other's plant under its own name after acquiring it. A renaming is y, because the plant is the same plant.
+Answer y when one name is a trading name, brand, former name or legal entity of the other, or when one operator runs the plant of the other under its own name after acquiring it. A renaming is y, because the plant is the same plant.
 
 Answer n when the two are separate networks that merely share an owner. Sister brands of one holding company, built in different parts of the country, are n even though the corporate relationship is real. A parent company owning both is not enough.
 
@@ -322,6 +322,10 @@ def main():
                         help="stop after this many pairs. 0 means all.")
     parser.add_argument("--timeout", type=int, default=120, help="seconds per request")
     parser.add_argument("--retries", type=int, default=3, help="attempts per batch")
+    parser.add_argument("--votes", type=int, default=1,
+                        help="ask this many times and record a verdict only if"
+                             " every run agrees. A pair the runs disagree on"
+                             " is flagged, not recorded. Default 1.")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the first prompt and exit without calling anything")
     args = parser.parse_args()
@@ -379,39 +383,75 @@ def main():
     for start in range(0, len(todo), args.batch):
         batch = todo[start:start + args.batch]
         prompt = build_prompt(batch)
-        reply = None
-        failure = ""
-        for attempt in range(1, args.retries + 1):
-            try:
-                reply = caller(url, key, model, prompt, args.timeout)
-                break
-            except urllib.error.HTTPError as error:
-                detail = ""
-                try:
-                    detail = one_line(error.read().decode("utf-8", "replace"))[:200]
-                except Exception:
-                    pass
-                failure = "HTTP " + str(error.code) + " " + detail
-            except Exception as error:
-                failure = type(error).__name__ + ": " + one_line(error)[:200]
-            if attempt < args.retries:
-                time.sleep(min(2 ** attempt, 30))
 
-        parsed = parse_reply(reply, len(batch)) if reply is not None else {}
+        # One round per vote. With --votes 1 this is exactly the old single
+        # call. With more, a verdict is recorded only where every round
+        # agrees, because a verdict that moves between runs is not a finding.
+        rounds = []
+        failure = ""
+        for _ in range(max(1, args.votes)):
+            reply = None
+            for attempt in range(1, args.retries + 1):
+                try:
+                    reply = caller(url, key, model, prompt, args.timeout)
+                    break
+                except urllib.error.HTTPError as error:
+                    detail = ""
+                    try:
+                        detail = one_line(
+                            error.read().decode("utf-8", "replace"))[:200]
+                    except Exception:
+                        pass
+                    failure = "HTTP " + str(error.code) + " " + detail
+                except Exception as error:
+                    failure = type(error).__name__ + ": " + one_line(error)[:200]
+                if attempt < args.retries:
+                    time.sleep(min(2 ** attempt, 30))
+            rounds.append(parse_reply(reply, len(batch)) if reply is not None
+                          else None)
+
+        wanted = len(rounds)
         for position, (left, right) in enumerate(batch, start=1):
-            if position in parsed:
-                verdict, reason = parsed[position]
+            answers = [r[position] for r in rounds
+                       if r is not None and position in r]
+            verdicts = set(verdict for verdict, _ in answers)
+
+            if len(answers) < wanted:
+                # NEVER a y. A round that failed, or that skipped this pair,
+                # leaves the pair undecided rather than decided by the rounds
+                # that happened to answer.
+                if any(r is None for r in rounds):
+                    why = "the request failed: " + failure
+                elif wanted == 1:
+                    why = "the model did not answer this pair"
+                else:
+                    why = ("the model answered this pair in only "
+                           + str(len(answers)) + " of " + str(wanted)
+                           + " run(s)")
+                results[(left, right)] = (
+                    "flag", why + " [" + model + ", " + stamp + "]")
+            elif len(verdicts) == 1:
+                verdict, reason = answers[0]
                 results[(left, right)] = (
                     verdict, reason + " [" + model + ", " + stamp + "]")
             else:
-                # NEVER a y. An unanswered or unparseable pair is a flag, and
-                # the reason says which, so a silent failure cannot become a
-                # recorded match.
-                why = ("the model did not answer this pair"
-                       if reply is not None else
-                       "the request failed: " + failure)
+                # UNSTABLE. Measured on gemini-3.6-flash 2026-11-03: Optimum
+                # against Suddenlink answered y on one run and n on another
+                # from a byte-identical prompt at temperature 0. Recording
+                # either would make the decision depend on which run happened.
+                tally = {}
+                for verdict, _ in answers:
+                    tally[verdict] = tally.get(verdict, 0) + 1
+                split = ", ".join(k + " " + str(v)
+                                  for k, v in sorted(tally.items()))
+                basis = "; ".join(one_line(reason)[:90]
+                                  for _, reason in answers)
                 results[(left, right)] = (
-                    "flag", why + " [" + model + ", " + stamp + "]")
+                    "flag",
+                    "the verdict is unstable across " + str(wanted)
+                    + " runs, " + split + ". This pair needs your ruling."
+                    + " The reasons given were: " + basis
+                    + " [" + model + ", " + stamp + "]")
 
         sys.stderr.write("decided " + str(min(start + len(batch), len(todo)))
                          + " of " + str(len(todo)) + "\n")
