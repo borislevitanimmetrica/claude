@@ -28,7 +28,32 @@ NETWORK, not whether the companies are related. This is not a change to the
 algorithm, which is still table, then exact match, then LLM. It is a
 narrowing of the question put to the LLM at step 3, and it changes the answer
 on exactly the sister-brand pairs and nowhere else: a renaming still answers
-y, because the plant is the same plant.
+y, because the plant is the same plant. Verified: 12 of the 25 queued pairs
+moved from related to separate, all 12 correctly, and none of the 32 settled
+pairs moved at all.
+
+TWO INSTABILITIES FOUND AFTERWARDS, ONE FIXED AND ONE NOT.
+
+The first is run to run. From a byte-identical prompt at temperature 0,
+Optimum against Suddenlink answered y on one run and n on another. --votes
+handles it: ask several times, record only where every run agrees, flag the
+rest. Measured, that isolates exactly that one pair out of the 25.
+
+The second is NOT fixed and is worse, because --votes cannot see it. The
+verdict depends on WHAT ELSE IS IN THE BATCH. Grande against RCN answered n
+unanimously over three votes inside a batch of 25, and y unanimously over
+three votes when sent alone, reasoning that the two were "merged and
+rebranded together under Astound Broadband". Within a batch the answer is
+stable, so repeated voting on the same batch confirms a verdict that a
+different batch would reverse.
+
+The last three paragraphs of the prompt are an ATTEMPT at that, adding that a
+merger is not a rebrand, that the test is whether one subscriber address
+could be served by both names, and that each pair is to be judged alone.
+THEY ARE UNTESTED. The free tier quota ran out before the check could run,
+so I do not know whether they fix the batch dependence, and nothing should
+be loaded on the strength of them until that is measured. The check is to
+run one pair alone and the same pair inside a full batch and compare.
 
 PROVIDER AGNOSTIC, because I do not know which API he has and will not guess.
 Everything comes from the environment:
@@ -101,9 +126,13 @@ PROMPT_HEADER = """You are deciding whether pairs of US broadband carrier names 
 
 For each numbered pair, answer whether the two names denote one network of physical plant serving the same places, rather than merely two companies that are connected somehow.
 
-Answer y when one name is a trading name, brand, former name or legal entity of the other, or when one operator runs the plant of the other under its own name after acquiring it. A renaming is y, because the plant is the same plant.
+Answer y when one name is a trading name, brand, shortened form, former name or legal entity of the other, or when one operator took over the plant of the other and now serves those same premises under its own name. A renaming is y, because the plant is the same plant under a new label.
 
 Answer n when the two are separate networks that merely share an owner. Sister brands of one holding company, built in different parts of the country, are n even though the corporate relationship is real. A parent company owning both is not enough.
+
+A MERGER IS NOT A REBRAND. When two operators are bought by the same company, or merged on paper, and each still serves the cities it built, the answer is n. Being combined under one holding company, one umbrella brand or one stock ticker does not join the plant. Ask whether a subscriber at a given address could be served by both names. If the two names cover different addresses, answer n however tightly the companies are tied.
+
+Decide each pair only on the two names in it. Do not let the other pairs in this list change your answer.
 
 Answer n when the names merely share a word, a region or an industry term, or when they are different companies that happen to sound alike. Sharing a place name or a generic word is NOT a relationship.
 
