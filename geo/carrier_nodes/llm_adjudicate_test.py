@@ -38,6 +38,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -155,9 +156,12 @@ def run(url, wire, todo, out, extra_env=None, retries=1, timeout=10, votes=None)
     env.pop("LLM_THINKING_BUDGET", None)
     if extra_env:
         env.update(extra_env)
+    # rate-wait is a second in tests. The shipped default is just over a
+    # minute, which is correct against a real per-minute limit and would make
+    # the 429 case here sleep for two minutes.
     command = [sys.executable, SCRIPT, "--todo", todo, "--out", out,
                "--batch", "10", "--retries", str(retries),
-               "--timeout", str(timeout)]
+               "--timeout", str(timeout), "--rate-wait", "1"]
     if votes is not None:
         command += ["--votes", str(votes)]
     completed = subprocess.run(command, env=env, capture_output=True,
@@ -358,6 +362,55 @@ def case_votes_disagree():
     server.shutdown()
 
 
+def case_rate_limit_waits_longer():
+    """A 429 must be waited out, not retried past. Measured 2026-11-03:
+    twenty-one requests in thirty-seven seconds tripped Gemini's per-minute
+    limit, and the two second backoff then in place could not clear it, so
+    pairs were flagged for no reason but haste. This asserts a 429 produces a
+    visibly longer wait than an ordinary error."""
+    name = "a 429 is waited out rather than retried past"
+    sys.stdout.write(name + "\n")
+    body = "1|y|same company\n2|n|separate\n3|y|same company\n"
+
+    def timed(replies, rate_wait):
+        server = serve(replies)
+        base = "http://127.0.0.1:" + str(server.server_address[1])
+        with tempfile.TemporaryDirectory() as directory:
+            todo = write_todo(directory)
+            out = os.path.join(directory, "v.tsv")
+            env = dict(os.environ)
+            env.update({"LLM_API_URL": base + "/v1/messages",
+                        "LLM_API_KEY": "test-key", "LLM_MODEL": "test-model",
+                        "LLM_WIRE": "anthropic"})
+            env.pop("LLM_THINKING_BUDGET", None)
+            start = time.time()
+            subprocess.run(
+                [sys.executable, SCRIPT, "--todo", todo, "--out", out,
+                 "--batch", "10", "--retries", "2", "--timeout", "10",
+                 "--rate-wait", str(rate_wait)],
+                env=env, capture_output=True, text=True, timeout=120)
+            spent = time.time() - start
+            rows = read_out(out) if os.path.exists(out) else {}
+        server.shutdown()
+        return spent, rows
+
+    # a 429 then success: the run must have paused for the rate wait
+    slow, rows = timed([(429, {"error": "rate"}), anthropic_reply(body)], 6)
+    check(name + ": it waited for the rate window", slow >= 6,
+          "took " + str(round(slow, 1)) + "s, expected at least 6")
+    check(name + ": and then succeeded",
+          [rows.get(p, ("", ""))[0] for p in PAIRS] == ["y", "n", "y"],
+          str([rows.get(p, ("", ""))[0] for p in PAIRS]))
+
+    # a 500 then success: ordinary backoff, must NOT wait the rate window
+    fast, rows = timed([(500, {"error": "boom"}), anthropic_reply(body)], 6)
+    check(name + ": an ordinary error does not wait the rate window",
+          fast < 6, "took " + str(round(fast, 1)) + "s, expected under 6")
+    check(name + ": and it also succeeded",
+          [rows.get(p, ("", ""))[0] for p in PAIRS] == ["y", "n", "y"],
+          str([rows.get(p, ("", ""))[0] for p in PAIRS]))
+
+
 def case_votes_one_round_fails():
     """A failed round must not let the surviving rounds decide the pair."""
     name = "a failed round leaves the pair undecided"
@@ -518,6 +571,7 @@ def main():
     case_empty_reason()
     case_votes_agree()
     case_votes_disagree()
+    case_rate_limit_waits_longer()
     case_votes_one_round_fails()
     case_resume()
 

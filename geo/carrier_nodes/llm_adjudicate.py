@@ -47,13 +47,31 @@ rebranded together under Astound Broadband". Within a batch the answer is
 stable, so repeated voting on the same batch confirms a verdict that a
 different batch would reverse.
 
-The last three paragraphs of the prompt are an ATTEMPT at that, adding that a
-merger is not a rebrand, that the test is whether one subscriber address
-could be served by both names, and that each pair is to be judged alone.
-THEY ARE UNTESTED. The free tier quota ran out before the check could run,
-so I do not know whether they fix the batch dependence, and nothing should
-be loaded on the strength of them until that is measured. The check is to
-run one pair alone and the same pair inside a full batch and compare.
+The last three paragraphs of the prompt address that: a merger is not a
+rebrand, the test is whether one subscriber address could be served by both
+names, and each pair is judged alone. MEASURED, not assumed, by
+prompt_stability_check.py on gemini-3.1-flash-lite with three votes per
+question, asking all 25 queued pairs both alone and inside one batch of 25:
+
+    21 of 25 answered the same both ways
+     4 of 25 did not
+
+Grande against RCN, the case that exposed the problem, is now a stable n
+both ways, and all nine Astound sister pairs are stable n. Every
+trading-name and legal-entity pair is a stable y.
+
+THE FOUR THAT REMAIN ARE TWO QUESTIONS, each appearing twice as entity
+variants: Level 3 against Quantum Fiber, and Optimum against Suddenlink.
+Both are the same kind of ambiguity, a rebrand or asset transfer inside one
+holding company, and the model answers y when asked alone and n when asked
+beside the sister-brand cases. More prompt wording is the wrong tool for
+them, because the question is not really about names: whether the two labels
+cover the same premises is a fact in the BDC footprint, which
+brand_footprint_overlap_direct.sql measures directly. Where the corporate
+story is ambiguous, use the geography and not another opinion.
+
+So the operating rule is: run prompt_stability_check.py before loading, and
+send whatever it flags to the footprint measurement rather than recording it.
 
 PROVIDER AGNOSTIC, because I do not know which API he has and will not guess.
 Everything comes from the environment:
@@ -355,6 +373,16 @@ def main():
                         help="ask this many times and record a verdict only if"
                              " every run agrees. A pair the runs disagree on"
                              " is flagged, not recorded. Default 1.")
+    parser.add_argument("--pace", type=float, default=0.0,
+                        help="seconds to wait between requests, to stay under"
+                             " a per-minute limit. Gemini's free tier counts"
+                             " requests per minute as well as per day, so a"
+                             " burst trips it. 5 keeps you under 12 a minute.")
+    parser.add_argument("--rate-wait", type=float, default=65.0,
+                        help="seconds to wait after a 429 before retrying."
+                             " Must exceed the provider's rate window, so the"
+                             " default is just over a minute. Lower it only"
+                             " when testing.")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the first prompt and exit without calling anything")
     args = parser.parse_args()
@@ -418,9 +446,12 @@ def main():
         # agrees, because a verdict that moves between runs is not a finding.
         rounds = []
         failure = ""
-        for _ in range(max(1, args.votes)):
+        for round_number in range(max(1, args.votes)):
+            if args.pace > 0 and (round_number > 0 or start > 0):
+                time.sleep(args.pace)
             reply = None
             for attempt in range(1, args.retries + 1):
+                rate_limited = False
                 try:
                     reply = caller(url, key, model, prompt, args.timeout)
                     break
@@ -432,10 +463,22 @@ def main():
                     except Exception:
                         pass
                     failure = "HTTP " + str(error.code) + " " + detail
+                    rate_limited = error.code == 429
                 except Exception as error:
                     failure = type(error).__name__ + ": " + one_line(error)[:200]
                 if attempt < args.retries:
-                    time.sleep(min(2 ** attempt, 30))
+                    # A 429 is not a transient error to retry past, it is an
+                    # instruction to wait. Measured 2026-11-03: twenty-one
+                    # requests in thirty-seven seconds tripped Gemini's
+                    # per-minute limit, and a two second backoff could not
+                    # clear it, so pairs came back flagged for no reason but
+                    # haste. A per-minute window needs a wait longer than the
+                    # window.
+                    delay = (args.rate_wait if rate_limited
+                             else min(2 ** attempt, 30))
+                    sys.stderr.write("  retrying in " + str(delay)
+                                     + "s after " + failure[:60] + "\n")
+                    time.sleep(delay)
             rounds.append(parse_reply(reply, len(batch)) if reply is not None
                           else None)
 
