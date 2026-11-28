@@ -72,3 +72,17 @@ VALUES ('08001000100', '08001', 'CO', 10.0, 39.010, -104.010);
 INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
  (130077, 50, '08001000100'),
  (130228, 50, '08001000100');
+
+-- A tract CenturyLink files fibre in and AT&T does NOT, so the extension has
+-- something to append. Paired with 08001000100 above, which both file, the
+-- two together separate a correct append from a double count.
+INSERT INTO census_tract_tbl
+       (tract_geoid, county_geoid, state_usps, aland_sqmi, lat, lon)
+VALUES ('08001000200', '08001', 'CO', 12.0, 39.020, -104.020);
+
+INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
+ (130228, 50, '08001000200');
+
+-- CenturyLink copper, which AT&T must NOT inherit.
+INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
+ (130228, 10, '08001000100');

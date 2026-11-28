@@ -68,11 +68,12 @@ BEGIN
                  ('census_tract_tbl'), ('bdc_carrier_tbl'),
                  ('carrier_brand_scope_tbl'),
                  ('provider_brand_tract_tech_tbl'),
-                 ('step4_tech_tbl')) AS v(n)
+                 ('step4_tech_tbl'),
+                 ('carrier_tract_ext_tbl')) AS v(n)
     WHERE to_regclass(v.n) IS NULL;
     IF missing IS NOT NULL THEN
         RAISE EXCEPTION
-          'these are missing: %. Run osm_exchange_ingest.sql first. Nothing was built.',
+          'these are missing: %. Run osm_exchange_ingest.sql, then carrier_footprint_extension.sql which builds carrier_tract_ext_tbl. Nothing was built.',
           missing;
     END IF;
     RAISE NOTICE 'precheck passed';
@@ -779,6 +780,7 @@ LIMIT 25;
 DROP TABLE IF EXISTS step4_osm_tbl;
 CREATE TABLE step4_osm_tbl AS
 SELECT ct.provider_id, ct.technology, ct.tract_geoid, t.state_usps,
+       ct.footprint_source,
        coalesce(nd.site_key, om.site_key) AS site_key,
        CASE WHEN nd.site_key IS NOT NULL THEN 'itdk_node'
             WHEN om.site_key IS NOT NULL THEN 'osm_exchange' END AS site_source,
@@ -786,7 +788,7 @@ SELECT ct.provider_id, ct.technology, ct.tract_geoid, t.state_usps,
        CASE WHEN nd.site_key IS NOT NULL THEN nd2.site_key
             ELSE om2.site_key END AS second_site_key,
        CASE WHEN nd.site_key IS NOT NULL THEN nd2.km ELSE om2.km END AS second_km
-FROM carrier_tract_tbl ct
+FROM carrier_tract_ext_tbl ct
 JOIN census_tract_tbl t ON t.tract_geoid = ct.tract_geoid
 LEFT JOIN LATERAL (
     SELECT q.site_key, q.km FROM (
@@ -853,18 +855,51 @@ ANALYZE step4_osm_tbl;
 \echo statement follows it, so this is NOT the end of the run.
 \echo ===========================================================
 \echo
-SELECT 'node sites only' AS build, count(*) AS pairs,
+-- The OSM row is restricted to the NATIVE footprint so that it is comparable
+-- with the node baseline, which was built before any footprint was appended.
+-- The appended tracts are reported on their own line below, because counting
+-- them in the headline would make the pipeline look like it had improved when
+-- what actually happened is that it took on more work.
+SELECT 'a. node sites only, native' AS build, count(*) AS pairs,
        count(*) FILTER (WHERE nearest_km IS NULL) AS unplaced,
        count(*) FILTER (WHERE nearest_km > 50) AS over_50km,
        round(percentile_cont(0.5) WITHIN GROUP (ORDER BY nearest_km)::numeric, 1)
          AS median_km
 FROM step4_tech_tbl
 UNION ALL
-SELECT 'with OSM filling holes', count(*),
+SELECT 'b. with OSM, native only', count(*),
+       count(*) FILTER (WHERE nearest_km IS NULL),
+       count(*) FILTER (WHERE nearest_km > 50),
+       round(percentile_cont(0.5) WITHIN GROUP (ORDER BY nearest_km)::numeric, 1)
+FROM step4_osm_tbl WHERE footprint_source = 'native'
+UNION ALL
+SELECT 'c. the appended extension', count(*),
+       count(*) FILTER (WHERE nearest_km IS NULL),
+       count(*) FILTER (WHERE nearest_km > 50),
+       round(percentile_cont(0.5) WITHIN GROUP (ORDER BY nearest_km)::numeric, 1)
+FROM step4_osm_tbl WHERE footprint_source = 'extension'
+UNION ALL
+SELECT 'd. everything', count(*),
        count(*) FILTER (WHERE nearest_km IS NULL),
        count(*) FILTER (WHERE nearest_km > 50),
        round(percentile_cont(0.5) WITHIN GROUP (ORDER BY nearest_km)::numeric, 1)
 FROM step4_osm_tbl;
+
+\echo
+\echo THE APPENDED FOOTPRINT, and whether the buildings that came with it
+\echo actually serve it. An extension tract placed by an OSM building is the
+\echo case the ruling was made for: the building sits in the territory it
+\echo serves. An extension tract that is unplaced means we took on the tract
+\echo without gaining a site for it.
+\echo
+SELECT footprint_source,
+       coalesce(site_source, 'z. unplaced') AS site_source,
+       count(*) AS pairs,
+       round(percentile_cont(0.5) WITHIN GROUP (ORDER BY nearest_km)::numeric, 1)
+         AS median_km
+FROM step4_osm_tbl
+GROUP BY footprint_source, 2
+ORDER BY footprint_source, 2;
 
 \echo
 \echo Which source placed each pair.

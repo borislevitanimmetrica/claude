@@ -44,10 +44,17 @@ BEGIN
           'AT&T has % fibre sites at its own building w222, expected exactly 1. The no-double-add guard failed.', n;
     END IF;
 
-    SELECT count(*) INTO n FROM step4_osm_tbl WHERE nearest_km IS NOT NULL;
+    -- Both carriers must be placed in the specific shared tract. Asserted on
+    -- that tract and those two providers rather than on a global count, so
+    -- that adding cases to the fixture cannot make this pass or fail by
+    -- accident.
+    SELECT count(*) INTO n FROM step4_osm_tbl
+    WHERE tract_geoid = '08001000100' AND technology = 50
+      AND provider_id IN (130077, 130228)
+      AND nearest_km IS NOT NULL;
     IF n <> 2 THEN
         RAISE EXCEPTION
-          'expected both carriers placed in the shared tract, got % placed pairs.', n;
+          'expected both carriers placed in shared tract 08001000100, got % placed pairs.', n;
     END IF;
 
     RAISE NOTICE 'all 5 also-serves assertions pass';
