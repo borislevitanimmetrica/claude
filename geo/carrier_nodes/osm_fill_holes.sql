@@ -241,6 +241,97 @@ LIMIT 30;
 \echo EXPECT UNDER THIRTY SECONDS.
 \echo ===========================================================
 \echo
+-- ---------------------------------------------------------------------------
+-- DEDUPLICATE THE EXTRACT FIRST. Every closed-way exchange building is in it
+-- TWICE.
+--
+-- VERIFIED, not supposed. The 25 km report in statement 4 of the previous run
+-- listed five locations, each appearing twice with one id prefixed w and one
+-- prefixed a, at identical coordinates. In every one of the five the area id
+-- is exactly the way id doubled:
+--     a2907988650 = 2 x w1453994325      a2181310010 = 2 x w1090655005
+--     a2334577810 = 2 x w1167288905      a2276206304 = 2 x w1138103152
+--     a1248584732 = 2 x w624292366
+-- That is osmium's area id convention: an area built from a closed way takes
+-- the way id doubled, and one built from a relation takes the relation id
+-- doubled plus one. So the extract carries each closed-way building as both a
+-- way feature and a derived area feature, and osm_exchange_csv.py faithfully
+-- writes one CSV row per feature.
+--
+-- WHY IT MATTERS, AND WHERE IT DOES NOT. It barely moves placement, because a
+-- duplicate sits at the same point as its original and so does not change the
+-- nearest distance. It wrecks the SECOND nearest site: the second site found
+-- for an OSM-placed pair is the duplicate of the first, at the same place.
+-- Step 5 is defined as taking the nearest site unless another one under twice
+-- the distance has uninterrupted coverage, so a phantom second site at zero
+-- extra distance would satisfy that test everywhere and corrupt the rule
+-- before it is even written.
+--
+-- WHAT IS DROPPED. Only an area whose own way or relation is present in the
+-- same extract, which is provably the same feature, plus any remaining
+-- feature sharing a point to five decimal places AND the same operator and
+-- name as a lower id. The second rule catches a POI node mapped inside an
+-- already-tagged building. Nothing is dropped for being merely close by.
+-- ---------------------------------------------------------------------------
+DROP TABLE IF EXISTS osm_feature_keep_tbl;
+CREATE TABLE osm_feature_keep_tbl AS
+WITH feat AS (
+    SELECT DISTINCT s.osm_id, s.lat, s.lon,
+           btrim(coalesce(s.operator, '')) AS operator,
+           btrim(coalesce(s.name, ''))     AS name
+    FROM osm_exchange_stage_tbl s
+    WHERE btrim(coalesce(s.telecom, '')) = 'exchange'
+      AND s.lat IS NOT NULL AND s.lon IS NOT NULL
+), parsed AS (
+    SELECT f.osm_id, f.lat, f.lon, f.operator, f.name,
+           left(f.osm_id, 1) AS kind,
+           CASE WHEN f.osm_id ~ '^[a-z][0-9]+$'
+                THEN substr(f.osm_id, 2)::bigint END AS num
+    FROM feat f
+), area_dup AS (
+    SELECT p.osm_id
+    FROM parsed p
+    WHERE p.kind = 'a' AND p.num IS NOT NULL
+      AND (   (p.num % 2 = 0
+               AND EXISTS (SELECT 1 FROM parsed q
+                           WHERE q.kind = 'w' AND q.num = p.num / 2))
+           OR (p.num % 2 = 1
+               AND EXISTS (SELECT 1 FROM parsed q
+                           WHERE q.kind = 'r' AND q.num = (p.num - 1) / 2)))
+), survivor AS (
+    SELECT p.*
+    FROM parsed p
+    WHERE NOT EXISTS (SELECT 1 FROM area_dup d WHERE d.osm_id = p.osm_id)
+), coord AS (
+    SELECT s.osm_id,
+           row_number() OVER (PARTITION BY round(s.lat::numeric, 5),
+                                           round(s.lon::numeric, 5),
+                                           s.operator, s.name
+                              ORDER BY s.osm_id) AS rn
+    FROM survivor s
+)
+SELECT c.osm_id,
+       (c.rn = 1) AS is_kept,
+       CASE WHEN c.rn = 1 THEN 'a. kept'
+            ELSE 'c. dropped, same point and same tags as a lower id'
+       END AS reason
+FROM coord c
+UNION ALL
+SELECT d.osm_id, false,
+       'b. dropped, osmium area duplicate of its own way or relation'
+FROM area_dup d;
+
+CREATE INDEX ofk_osm_ix ON osm_feature_keep_tbl (osm_id) INCLUDE (is_kept);
+ANALYZE osm_feature_keep_tbl;
+
+\echo
+\echo THE DUPLICATE EXTRACT, AND WHAT IS LEFT AFTER REMOVING IT. Expect the
+\echo building counts below to fall by roughly half against the last run. That
+\echo is duplicate removal, not lost data.
+\echo
+SELECT reason, count(*) AS features
+FROM osm_feature_keep_tbl GROUP BY reason ORDER BY reason;
+
 DROP TABLE IF EXISTS osm_carrier_tbl;
 CREATE TABLE osm_carrier_tbl AS
 WITH hit AS (
@@ -272,7 +363,9 @@ FROM ranked
 WHERE rn = 1
   AND NOT EXISTS (SELECT 1 FROM carrier_brand_scope_tbl sc
                   WHERE sc.brand_name = ranked.brand_name
-                    AND sc.in_scope IS FALSE);
+                    AND sc.in_scope IS FALSE)
+  AND EXISTS (SELECT 1 FROM osm_feature_keep_tbl k
+              WHERE k.osm_id = ranked.osm_id AND k.is_kept);
 
 CREATE INDEX oct_osm_ix ON osm_carrier_tbl (osm_id);
 CREATE INDEX oct_provider_ix ON osm_carrier_tbl (provider_id, brand_name);
@@ -701,6 +794,42 @@ SELECT technology, source, count(*) AS sites
 FROM provider_tech_site_osm_tbl
 GROUP BY technology, source
 ORDER BY technology, source;
+
+\echo
+\echo THE PHANTOM SECOND SITE, WHICH IS WHY THE DEDUPE HAD TO HAPPEN BEFORE
+\echo STEP 5. For every pair placed by an OSM building, how far the SECOND
+\echo nearest site sits beyond the first. Before the dedupe a large share of
+\echo these were a hair above zero, because the second site found was the
+\echo osmium area copy of the very same building. Step 5 takes the nearest
+\echo site unless another under TWICE the distance has uninterrupted
+\echo coverage, so a second site at zero extra distance would have satisfied
+\echo that test everywhere. The under 100 m row should now be empty or close
+\echo to it.
+\echo
+SELECT CASE WHEN second_km IS NULL THEN 'z. no second site in range'
+            WHEN second_km - nearest_km < 0.1  THEN 'a. under 100 m further'
+            WHEN second_km - nearest_km < 1.0  THEN 'b. under 1 km further'
+            WHEN second_km - nearest_km < 10.0 THEN 'c. under 10 km further'
+            ELSE 'd. 10 km or more further' END AS second_site_gap,
+       count(*) AS pairs
+FROM step4_osm_tbl
+WHERE site_source = 'osm_exchange'
+GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo The same gap for pairs placed by a node site, as the control. These
+\echo were never affected by the OSM duplication, so this distribution
+\echo should look the same as it did before the dedupe.
+\echo
+SELECT CASE WHEN second_km IS NULL THEN 'z. no second site in range'
+            WHEN second_km - nearest_km < 0.1  THEN 'a. under 100 m further'
+            WHEN second_km - nearest_km < 1.0  THEN 'b. under 1 km further'
+            WHEN second_km - nearest_km < 10.0 THEN 'c. under 10 km further'
+            ELSE 'd. 10 km or more further' END AS second_site_gap,
+       count(*) AS pairs
+FROM step4_osm_tbl
+WHERE site_source = 'itdk_node'
+GROUP BY 1 ORDER BY 1;
 
 \echo
 \echo The carriers OSM helped most, and whether any got worse.
