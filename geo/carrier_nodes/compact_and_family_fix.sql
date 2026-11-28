@@ -402,3 +402,32 @@ END
 $gate$;
 
 COMMIT;
+
+-- ---------------------------------------------------------------------------
+-- RUN 1 FAILED, 2026-11-28, and the failure was correct behaviour.
+--
+--   ERROR: duplicate key value violates unique constraint
+--          "carrier_universe_tbl_pkey"
+--   DETAIL: Key (name_key, source)=(cimarrontelephone, bdc.brand_name)
+--           already exists.
+--
+-- The whole file is one transaction, so nothing was changed. The cause is
+-- that the fix MERGES keys that used to be distinct: 'Cimarron Telephone
+-- Company, L.L.C.' now compacts to cimarrontelephone, which already exists
+-- under that source from the undotted spelling. That is the fix working, but
+-- carrier_universe_tbl is keyed on (name_key, source) and carrier_alias_tbl
+-- on (ipapi_key, bdc_key), so a merge needs the surplus rows removed first.
+--
+-- Superseded by compact_and_family_fix2.sql, which resolves collisions
+-- before updating, reports every collapsing group, prefers a confirmed alias
+-- row over an llm or proposed one when two collapse, and drops any row whose
+-- new key would be NULL because a name made entirely of legal suffixes
+-- identifies nothing.
+--
+-- MEASURED COLLATERAL, run 1: 50 keys change. 47 are legal suffix removals.
+-- Three are not, and they are the case I said I would narrow if it appeared:
+-- 'Tel.Co.' glues to telco rather than splitting into tel and co, and since
+-- co is an excluded suffix the OLD key was the more faithful one. Checked
+-- against BDC, which spells these out as Telephone Company, so neither the
+-- old nor the new key matches anything and the regression is inert.
+-- ---------------------------------------------------------------------------
