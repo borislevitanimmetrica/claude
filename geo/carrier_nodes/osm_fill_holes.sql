@@ -216,7 +216,50 @@ SET value = 'fill_holes',
     note = 'An OSM building is used only where no node-derived site of that carrier and technology is within the 100 mile bound. Chosen 2026-11-28: fan_out would offer a FIOS tract a Verizon CO with no FIOS, since FIOS runs through a subset of COs; dsl_only would discard all 545 Verizon buildings, because Verizon now files no DSL, and would reduce AT&T 1,296 buildings to copper when AT&T fibre is the largest gap.'
 WHERE setting = 'technology_rule';
 
+-- Boris 2026-11-28, answering which technologies an OSM exchange may serve:
+--   "DSL and fiber, at most. Some will carry only DSL, some only fiber (in
+--    cases like Verizon's, where the DSL network has been sold off or shut
+--    down)."
+--
+-- So the ceiling is 10 and 50, and 40 is excluded outright: a telephone
+-- exchange does not house DOCSIS cable plant. My first build admitted these
+-- buildings for every technology their brand files, which gave Xfinity 64
+-- cable sites, Spectrum 13 and Lightpath 22 from telecom=exchange buildings.
+-- That was wrong.
+--
+-- Which of 10 and 50 a particular building carries is NOT knowable from OSM,
+-- and Boris says it varies. So both are admitted where the brand files both,
+-- and the intersection with what the brand files does the rest by itself:
+-- Verizon files only 50, so its COs are admitted only as fibre, which is
+-- right now that its DSL is withdrawn.
+CREATE TABLE IF NOT EXISTS osm_tech_allowed_tbl (
+    technology smallint PRIMARY KEY,
+    note       text NOT NULL);
+
+INSERT INTO osm_tech_allowed_tbl (technology, note)
+SELECT v.technology, v.note
+FROM (VALUES
+ (10, 'boris 2026-11-28: a telephone exchange can carry DSL'),
+ (50, 'boris 2026-11-28: a telephone exchange can carry fibre')
+) AS v(technology, note)
+WHERE NOT EXISTS (SELECT 1 FROM osm_tech_allowed_tbl k
+                  WHERE k.technology = v.technology);
+
 SELECT setting, value FROM osm_site_config_tbl ORDER BY setting;
+SELECT technology, note FROM osm_tech_allowed_tbl ORDER BY technology;
+
+\echo
+\echo What excluding cable removes: buildings whose brand files technology 40,
+\echo which would have become cable sites under the first build.
+\echo
+SELECT c.brand_name, count(DISTINCT c.osm_id) AS buildings_not_admitted_as_cable
+FROM osm_carrier_tbl c
+JOIN brand_tech_tbl bt
+  ON bt.provider_id = c.provider_id AND bt.brand_name = c.brand_name
+WHERE bt.technology = 40
+GROUP BY c.brand_name
+ORDER BY buildings_not_admitted_as_cable DESC
+LIMIT 15;
 
 DROP TABLE IF EXISTS provider_tech_site_osm_tbl;
 CREATE TABLE provider_tech_site_osm_tbl AS
@@ -228,6 +271,7 @@ WITH osm_site AS (
     JOIN osm_exchange_stage_tbl s ON s.osm_id = c.osm_id
     JOIN brand_tech_tbl bt
       ON bt.provider_id = c.provider_id AND bt.brand_name = c.brand_name
+    JOIN osm_tech_allowed_tbl a ON a.technology = bt.technology
 )
 SELECT row_number() OVER (ORDER BY provider_id, technology, source, city,
                                    osm_id) AS site_key,
