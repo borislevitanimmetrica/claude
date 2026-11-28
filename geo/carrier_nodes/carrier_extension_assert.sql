@@ -81,3 +81,42 @@ BEGIN
     RAISE NOTICE 'all 7 extension assertions pass';
 END
 $assert$;
+
+DO $scope_assert$
+DECLARE n integer;
+BEGIN
+    -- Montana is not among the 32 states, so it must NOT be appended.
+    IF EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
+               WHERE provider_id = 130077 AND technology = 50
+                 AND tract_geoid = '30001000100') THEN
+        RAISE EXCEPTION
+          'a Montana fibre tract was appended to AT&T. The state scope failed, and AT&T sells no fibre in Montana.';
+    END IF;
+
+    -- CenturyLink must still hold its Montana tract.
+    IF NOT EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
+                   WHERE provider_id = 130228 AND technology = 50
+                     AND tract_geoid = '30001000100'
+                     AND footprint_source = 'native') THEN
+        RAISE EXCEPTION
+          'CenturyLink lost its Montana tract. The scope must bound the append, not delete the original.';
+    END IF;
+
+    -- Colorado IS among the 32, so it must still be appended.
+    IF NOT EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
+                   WHERE provider_id = 130077 AND technology = 50
+                     AND tract_geoid = '08001000200'
+                     AND footprint_source = 'extension') THEN
+        RAISE EXCEPTION
+          'the Colorado fibre tract was not appended, but CO is among the 32 states. The scope is too strict.';
+    END IF;
+
+    SELECT count(*) INTO n FROM carrier_tech_state_scope_tbl
+    WHERE brand_key = 'att' AND technology = 50;
+    IF n <> 32 THEN
+        RAISE EXCEPTION 'the AT&T fibre scope holds % states, expected 32.', n;
+    END IF;
+
+    RAISE NOTICE 'all 4 state scope assertions pass';
+END
+$scope_assert$;

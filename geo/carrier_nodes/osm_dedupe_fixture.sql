@@ -16,6 +16,12 @@
 -- duplicates. A rule that drops too much is silent data loss, so each row
 -- below is a case the rule has to decide, and five of the eleven must NOT be
 -- dropped. A fixture that cannot fail the rule would not be a test.
+--
+-- ONE FIXTURE PER DATABASE. This fixture and the other one in this directory
+-- both truncate the same tables, so they cannot be loaded together. Rebuild
+-- the throwaway database between them, and run only the matching assert file.
+-- Running the wrong assert file against the wrong fixture reports every case
+-- as MISSING, which is the fixture being absent and not a product failure.
 -- ---------------------------------------------------------------------------
 
 DO $guard$

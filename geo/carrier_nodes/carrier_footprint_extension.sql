@@ -53,7 +53,8 @@ DECLARE missing text;
 BEGIN
     SELECT string_agg(n, ', ') INTO missing
     FROM (VALUES ('carrier_tract_tbl'), ('brand_family_key_tbl'),
-                 ('brand_tech_tbl'), ('bdc_carrier_tbl')) AS v(n)
+                 ('brand_tech_tbl'), ('bdc_carrier_tbl'),
+                 ('census_tract_tbl')) AS v(n)
     WHERE to_regclass(v.n) IS NULL;
     IF missing IS NOT NULL THEN
         RAISE EXCEPTION
@@ -96,6 +97,112 @@ SELECT from_brand_key, to_brand_key, technology
 FROM carrier_tract_extension_tbl
 ORDER BY from_brand_key, to_brand_key, technology;
 
+-- ---------------------------------------------------------------------------
+-- WHERE THE RECEIVING CARRIER ACTUALLY SELLS THE TECHNOLOGY.
+--
+-- boris: "AT&T currently offers retail fiber internet across 32 states.
+-- (Before acquisitions, 21 states.)" followed by the list below.
+--
+-- THIS IS A CORRECTION TO THE EXTENSION AS I FIRST WROTE IT. Without a state
+-- scope the append was national: CenturyLink is the incumbent in Montana,
+-- Wyoming, North and South Dakota and Virginia, none of which are on his
+-- list, so AT&T would have been handed fibre tracts in states where it sells
+-- no fibre at all. The 21 against 32 split is also the measurement that
+-- settles the earlier question, because the 11 state difference IS the
+-- acquired territory, and the extension should fill that and nothing else.
+--
+-- A SCOPE IS MANDATORY, not optional. An extension rule with no scope rows
+-- raises below rather than defaulting to the whole country, because a silent
+-- national default is how the error above would come back.
+--
+-- The state codes are transcribed from his message, so two checks guard the
+-- transcription: the count must be exactly 32, and every code must appear in
+-- census_tract_tbl. A typo would otherwise drop a state silently.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS carrier_tech_state_scope_tbl (
+    brand_key  text     NOT NULL,
+    technology smallint NOT NULL,
+    state_usps text     NOT NULL,
+    note       text     NOT NULL,
+    PRIMARY KEY (brand_key, technology, state_usps));
+
+COMMENT ON TABLE carrier_tech_state_scope_tbl IS
+'States where a carrier actually sells a technology at retail, used to bound an appended footprint. Only boris adds rows.';
+
+INSERT INTO carrier_tech_state_scope_tbl (brand_key, technology, state_usps, note)
+SELECT 'att', 50::smallint, v.st,
+       'boris 2026-11-28: AT&T currently offers retail fibre internet across 32 states, 21 before acquisitions.'
+FROM (VALUES
+ ('AL'), ('AZ'), ('AR'), ('CA'), ('CO'), ('FL'), ('GA'), ('ID'),
+ ('IL'), ('IN'), ('IA'), ('KS'), ('KY'), ('LA'), ('MI'), ('MN'),
+ ('MS'), ('MO'), ('NE'), ('NV'), ('NM'), ('NC'), ('OH'), ('OK'),
+ ('OR'), ('PA'), ('SC'), ('TN'), ('TX'), ('UT'), ('WA'), ('WI')
+) AS v(st)
+WHERE NOT EXISTS (SELECT 1 FROM carrier_tech_state_scope_tbl k
+                  WHERE k.brand_key = 'att' AND k.technology = 50
+                    AND k.state_usps = v.st);
+
+DO $scope_check$
+DECLARE n integer; bad text;
+BEGIN
+    SELECT count(*) INTO n FROM carrier_tech_state_scope_tbl
+    WHERE brand_key = 'att' AND technology = 50;
+    IF n <> 32 THEN
+        RAISE EXCEPTION
+          'the AT&T fibre scope holds % states, and boris said 32. A transcription slip. Nothing was built.', n;
+    END IF;
+
+    SELECT string_agg(s.state_usps, ', ') INTO bad
+    FROM carrier_tech_state_scope_tbl s
+    WHERE NOT EXISTS (SELECT 1 FROM census_tract_tbl t
+                      WHERE t.state_usps = s.state_usps);
+    IF bad IS NOT NULL THEN
+        RAISE EXCEPTION
+          'these scope states do not appear in census_tract_tbl, so they are typos or the wrong code system: %. Nothing was built.',
+          bad;
+    END IF;
+
+    SELECT string_agg(ex.to_brand_key || ' technology ' || ex.technology, ', ')
+      INTO bad
+    FROM carrier_tract_extension_tbl ex
+    WHERE NOT EXISTS (SELECT 1 FROM carrier_tech_state_scope_tbl s
+                      WHERE s.brand_key = ex.to_brand_key
+                        AND s.technology = ex.technology);
+    IF bad IS NOT NULL THEN
+        RAISE EXCEPTION
+          'these extension rules have no state scope, and a scope is mandatory so that an append cannot go national by default: %. Nothing was built.',
+          bad;
+    END IF;
+    RAISE NOTICE 'state scope checks passed, 32 states';
+END
+$scope_check$;
+
+\echo
+\echo WHAT OUR BDC SNAPSHOT THINKS, AGAINST YOUR 32 STATES. in_bdc_not_yours
+\echo would mean AT&T files fibre somewhere you did not list, which is a data
+\echo problem. in_yours_not_bdc is the acquired territory the snapshot has
+\echo not caught up with, and it is what the extension exists to fill.
+\echo
+WITH att_bdc AS (
+    SELECT DISTINCT t.state_usps
+    FROM provider_brand_tract_tech_tbl f
+    JOIN bdc_carrier_tbl b
+      ON b.provider_id = f.provider_id AND b.brand_name = f.brand_name
+    JOIN census_tract_tbl t ON t.tract_geoid = f.tract_geoid
+    WHERE carrier_name_compact(b.brand_name) = 'att' AND f.technology = 50
+), yours AS (
+    SELECT state_usps FROM carrier_tech_state_scope_tbl
+    WHERE brand_key = 'att' AND technology = 50
+)
+SELECT (SELECT count(*) FROM att_bdc) AS states_in_bdc,
+       (SELECT count(*) FROM yours)   AS states_you_listed,
+       (SELECT string_agg(state_usps, ', ' ORDER BY state_usps)
+        FROM att_bdc WHERE state_usps NOT IN (SELECT state_usps FROM yours))
+         AS in_bdc_not_yours,
+       (SELECT string_agg(state_usps, ', ' ORDER BY state_usps)
+        FROM yours WHERE state_usps NOT IN (SELECT state_usps FROM att_bdc))
+         AS in_yours_not_bdc;
+
 
 \echo
 \echo ===========================================================
@@ -120,6 +227,13 @@ JOIN carrier_tract_tbl src
   ON src.provider_id = bsrc.provider_id AND src.technology = ex.technology
 JOIN brand_family_key_tbl bdst ON bdst.brand_key = ex.to_brand_key
 JOIN LATERAL (SELECT bdst.provider_id) dst ON true
+-- the appended tract must lie in a state where the receiving carrier actually
+-- sells this technology at retail, per carrier_tech_state_scope_tbl
+JOIN census_tract_tbl ctr ON ctr.tract_geoid = src.tract_geoid
+JOIN carrier_tech_state_scope_tbl sc
+  ON sc.brand_key = ex.to_brand_key
+ AND sc.technology = ex.technology
+ AND sc.state_usps = ctr.state_usps
 -- the receiving carrier must really file this technology somewhere, so an
 -- extension cannot invent a line of business for it
 WHERE EXISTS (SELECT 1 FROM brand_tech_tbl bt
@@ -159,6 +273,39 @@ SELECT ex.from_brand_key, ex.to_brand_key, ex.technology,
           AND b.brand_key = ex.to_brand_key) AS tracts_appended
 FROM carrier_tract_extension_tbl ex
 ORDER BY ex.from_brand_key, ex.to_brand_key;
+
+\echo
+\echo WHAT THE STATE SCOPE KEPT OUT. These are CenturyLink fibre tracts that
+\echo would have been appended to AT&T without your 32 state list, in states
+\echo where AT&T sells no fibre. Every row here is an error your list caught.
+\echo
+SELECT ctr.state_usps, count(DISTINCT src.tract_geoid) AS tracts_excluded
+FROM carrier_tract_extension_tbl ex
+JOIN brand_family_key_tbl bsrc ON bsrc.brand_key = ex.from_brand_key
+JOIN carrier_tract_tbl src
+  ON src.provider_id = bsrc.provider_id AND src.technology = ex.technology
+JOIN census_tract_tbl ctr ON ctr.tract_geoid = src.tract_geoid
+WHERE NOT EXISTS (SELECT 1 FROM carrier_tech_state_scope_tbl sc
+                  WHERE sc.brand_key = ex.to_brand_key
+                    AND sc.technology = ex.technology
+                    AND sc.state_usps = ctr.state_usps)
+GROUP BY ctr.state_usps
+ORDER BY tracts_excluded DESC;
+
+\echo
+\echo SAFETY CHECK ZERO. No appended tract may sit outside the state scope.
+\echo Any row here is a bug.
+\echo
+SELECT ctr.state_usps, count(*) AS appended_out_of_scope
+FROM carrier_tract_ext_tbl e
+JOIN census_tract_tbl ctr ON ctr.tract_geoid = e.tract_geoid
+JOIN brand_family_key_tbl b ON b.provider_id = e.provider_id
+WHERE e.footprint_source = 'extension'
+  AND NOT EXISTS (SELECT 1 FROM carrier_tech_state_scope_tbl sc
+                  WHERE sc.brand_key = b.brand_key
+                    AND sc.technology = e.technology
+                    AND sc.state_usps = ctr.state_usps)
+GROUP BY ctr.state_usps;
 
 \echo
 \echo SAFETY CHECK ONE. The departing carrier must have lost nothing. Any row

@@ -17,6 +17,12 @@
 -- gains the building for fibre, and that CenturyLink does NOT lose it. A
 -- fixture that only checked the gain would pass against a move, which is the
 -- implementation Boris rejected.
+--
+-- ONE FIXTURE PER DATABASE. This fixture and the other one in this directory
+-- both truncate the same tables, so they cannot be loaded together. Rebuild
+-- the throwaway database between them, and run only the matching assert file.
+-- Running the wrong assert file against the wrong fixture reports every case
+-- as MISSING, which is the fixture being absent and not a product failure.
 -- ---------------------------------------------------------------------------
 
 DO $guard$
@@ -86,3 +92,55 @@ INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
 -- CenturyLink copper, which AT&T must NOT inherit.
 INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
  (130228, 10, '08001000100');
+
+-- A CenturyLink fibre tract in MONTANA, which is NOT among the 32 states
+-- Boris listed for AT&T retail fibre. CenturyLink is the incumbent there, so
+-- this is the real case, and the state scope must refuse to append it. Before
+-- the scope existed, the extension would have handed this to AT&T.
+INSERT INTO census_tract_tbl
+       (tract_geoid, county_geoid, state_usps, aland_sqmi, lat, lon)
+VALUES ('30001000100', '30001', 'MT', 50.0, 46.000, -112.000);
+
+INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
+ (130228, 50, '30001000100');
+
+-- One census tract in each of Boris's 32 AT&T fibre states, so the
+-- transcription guard in carrier_footprint_extension.sql can do its job.
+-- That guard requires every scope state to exist in census_tract_tbl,
+-- which catches a mistyped code against the real data. The fixture has to
+-- satisfy it rather than the guard being weakened to suit the fixture.
+-- CO already has tracts above, so it is omitted here.
+INSERT INTO census_tract_tbl
+       (tract_geoid, county_geoid, state_usps, aland_sqmi, lat, lon)
+VALUES
+ ('99001999999', '99001', 'AL', 1.0, 38.0, -98.0),
+ ('99002999999', '99002', 'AZ', 1.0, 38.0, -98.0),
+ ('99003999999', '99003', 'AR', 1.0, 38.0, -98.0),
+ ('99004999999', '99004', 'CA', 1.0, 38.0, -98.0),
+ ('99005999999', '99005', 'FL', 1.0, 38.0, -98.0),
+ ('99006999999', '99006', 'GA', 1.0, 38.0, -98.0),
+ ('99007999999', '99007', 'ID', 1.0, 38.0, -98.0),
+ ('99008999999', '99008', 'IL', 1.0, 38.0, -98.0),
+ ('99009999999', '99009', 'IN', 1.0, 38.0, -98.0),
+ ('99010999999', '99010', 'IA', 1.0, 38.0, -98.0),
+ ('99011999999', '99011', 'KS', 1.0, 38.0, -98.0),
+ ('99012999999', '99012', 'KY', 1.0, 38.0, -98.0),
+ ('99013999999', '99013', 'LA', 1.0, 38.0, -98.0),
+ ('99014999999', '99014', 'MI', 1.0, 38.0, -98.0),
+ ('99015999999', '99015', 'MN', 1.0, 38.0, -98.0),
+ ('99016999999', '99016', 'MS', 1.0, 38.0, -98.0),
+ ('99017999999', '99017', 'MO', 1.0, 38.0, -98.0),
+ ('99018999999', '99018', 'NE', 1.0, 38.0, -98.0),
+ ('99019999999', '99019', 'NV', 1.0, 38.0, -98.0),
+ ('99020999999', '99020', 'NM', 1.0, 38.0, -98.0),
+ ('99021999999', '99021', 'NC', 1.0, 38.0, -98.0),
+ ('99022999999', '99022', 'OH', 1.0, 38.0, -98.0),
+ ('99023999999', '99023', 'OK', 1.0, 38.0, -98.0),
+ ('99024999999', '99024', 'OR', 1.0, 38.0, -98.0),
+ ('99025999999', '99025', 'PA', 1.0, 38.0, -98.0),
+ ('99026999999', '99026', 'SC', 1.0, 38.0, -98.0),
+ ('99027999999', '99027', 'TN', 1.0, 38.0, -98.0),
+ ('99028999999', '99028', 'TX', 1.0, 38.0, -98.0),
+ ('99029999999', '99029', 'UT', 1.0, 38.0, -98.0),
+ ('99030999999', '99030', 'WA', 1.0, 38.0, -98.0),
+ ('99031999999', '99031', 'WI', 1.0, 38.0, -98.0);
