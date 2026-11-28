@@ -431,3 +431,35 @@ COMMIT;
 -- against BDC, which spells these out as Telephone Company, so neither the
 -- old nor the new key matches anything and the regression is inert.
 -- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- RUN 2 HUNG, 2026-11-28, and the cause was my own cross product.
+--
+-- Statement 5's DELETE was a correlated subquery with carrier_name_compact on
+-- BOTH sides:
+--   WHERE u.ctid <> (SELECT min(v.ctid) FROM carrier_universe_tbl v
+--                    WHERE v.source = u.source
+--                      AND carrier_name_compact(v.name)
+--                        = carrier_name_compact(u.name))
+-- The inner scan runs once per outer row, so 9,795 x 9,795 is about 96
+-- million calls to a function that does regexp_replace, unnest and
+-- string_agg. Tens of minutes.
+--
+-- This repeats a lesson already in these notes: the registrant scoring was
+-- rewritten to use key JOINS rather than carrier_name_tier across a cross
+-- product, 3,432 function calls instead of 2.27 million. The rule is to
+-- materialise the computed key ONCE PER ROW and then join on it.
+--
+-- Superseded by compact_and_family_fix3.sql, which precomputes the new key
+-- into a temp table keyed on the existing primary key and deletes with a
+-- row_number window: 9,795 calls instead of 96 million. It also stops using
+-- ctid as a row identity, since ctid is only stable while nothing updates
+-- the row, and uses the real primary keys instead.
+--
+-- MEASURED, run 2: exactly one collision in carrier_universe_tbl,
+-- cimarrontelephone under bdc.brand_name, from 'Cimarron Telephone Company'
+-- and 'Cimarron Telephone Company, L.L.C.'. The only unique indexes on the
+-- four key tables are carrier_universe_tbl_pkey (name_key, source) and
+-- carrier_alias_tbl_pkey (ipapi_key, bdc_key), so registrant_key_tbl and
+-- brand_key_tbl need no dedupe. No name compacts to NULL under the new rule.
+-- ---------------------------------------------------------------------------
