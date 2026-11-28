@@ -357,11 +357,37 @@ $fn$ LANGUAGE sql IMMUTABLE;
 -- The compact key drops LEGAL SUFFIXES ONLY before compacting, so
 -- 'CABLE ONE, INC.' and the brand 'Cable One' agree while
 -- 'One Communications' does not.
+-- 2026-11-28: PERIODS ARE REMOVED BEFORE THE WORDS ARE SPLIT. The exclusion
+-- list below drops a legal suffix only when the suffix is ONE WORD, and
+-- carrier_name_words splits on every run of non-alphanumerics, so the
+-- spelling 'L.L.C.' became the three words l, l, c, matched nothing in the
+-- list, and was concatenated straight back into the key as llc. Measured:
+--   carrier_name_compact('Comcast IP Services, LLC')    = comcastipservices
+--   carrier_name_compact('Comcast IP Services, L.L.C.') = comcastipservicesllc
+-- Two spellings of one company, two keys, and both tier 1 and the alias
+-- table are keyed on this value, so neither could see the other.
+--
+-- The fix is narrower than it looks. This function joins the surviving words
+-- with no separator, so for any word that is NOT a legal suffix the result is
+-- byte identical; only period-separated pieces that glue together into a word
+-- in the list can change. Measured over the four key tables: 50 keys changed,
+-- 47 of them legal suffix removals. The other three are names containing
+-- 'Tel.Co.', which now glues to telco rather than splitting into tel and co.
+-- Those three are a small regression, inert because BDC spells those carriers
+-- out as Telephone Company, so neither the old nor the new key matched
+-- anything either way.
+--
+-- CHANGING THIS FUNCTION STRANDS EVERY STORED KEY. carrier_alias_tbl,
+-- carrier_universe_tbl, registrant_key_tbl and brand_key_tbl all store its
+-- output. compact_and_family_fix4.sql recomputed them and resolved the
+-- resulting collisions; if this definition is ever changed again, that file
+-- is the pattern to follow.
 CREATE OR REPLACE FUNCTION carrier_name_compact(raw text)
 RETURNS text AS $fn$
 SELECT nullif(
   (SELECT coalesce(string_agg(w, '' ORDER BY ord), '')
-   FROM unnest(carrier_name_words(raw)) WITH ORDINALITY AS t(w, ord)
+   FROM unnest(carrier_name_words(replace(coalesce(raw, ''), '.', '')))
+        WITH ORDINALITY AS t(w, ord)
    WHERE w <> ALL (ARRAY['inc','llc','lllp','llp','lp','ltd','limited',
                          'corp','corporation','co','company','plc','pllc',
                          'incorporated'])),
@@ -998,6 +1024,69 @@ FROM (SELECT carrier_name_tokens_strict(a) AS ta,
              carrier_name_compact(a)       AS ca,
              carrier_name_compact(b)       AS cb) t;
 $fn$ LANGUAGE sql STABLE;
+
+-- ---------------------------------------------------------------------------
+-- THE FAMILY ARM, 2026-11-28, re-applied here so that re-running this file
+-- cannot silently remove it.
+--
+-- Boris 2026-11-27: "Resolve either Comcast or Xfinity to either Comcast or
+-- Xfinity. Do the same to the other residential carriers that use a different
+-- brand name from the company name ... This is important. Otherwise the
+-- entire ITDK-BDC subsystem will fail with each update." Without it, Comcast
+-- reaches Xfinity only through a hand-recorded carrier_alias_tbl row, so a
+-- BDC refresh introducing a spelling nobody recorded yields no candidate at
+-- all.
+--
+-- WHY THIS IS A DO BLOCK WITH DYNAMIC SQL rather than part of the definition
+-- above. A plain reference to carrier_same_family would make this whole file
+-- fail to load on a database where the family layer has not been installed,
+-- because PostgreSQL validates a SQL function body at creation. EXECUTE defers
+-- that, so the arm is added when the function exists and skipped with a notice
+-- when it does not. carrier_family.sql and carrier_family_exclusion.sql build
+-- that layer.
+--
+-- THE ARM SCORES 2, the same as a pairing Boris recorded, because a family IS
+-- a pairing he recorded. It sits after the unrelated ruling, the state
+-- government test and complete key equality. A merely shared token stays
+-- tier 3 and stays unoffered, so the 1-800-Flowers failure mode is unchanged.
+-- ---------------------------------------------------------------------------
+DO $fam$
+BEGIN
+    -- Both the function AND the tables it reads are checked. The function
+    -- existing while carrier_family_name_tbl does not would pass a
+    -- function-only guard and then fail inside the regression gate below,
+    -- which is a worse failure than skipping the arm.
+    IF to_regprocedure('carrier_same_family(text,text)') IS NULL
+       OR to_regclass('carrier_family_name_tbl') IS NULL
+       OR to_regclass('carrier_family_exclusion_tbl') IS NULL THEN
+        RAISE NOTICE 'the family layer is absent, so carrier_name_tier is left WITHOUT the family arm. Run carrier_family.sql and carrier_family_exclusion.sql, then re-run this file, or Comcast will not reach Xfinity except through a recorded pairing.';
+        RETURN;
+    END IF;
+
+    EXECUTE $sql$
+        CREATE OR REPLACE FUNCTION carrier_name_tier(a text, b text)
+        RETURNS integer AS $body$
+        SELECT CASE
+          WHEN t.ca IS NULL OR t.cb IS NULL                           THEN 0
+          WHEN carrier_keys_are_unrelated(t.ca, t.cb)                 THEN 0
+          WHEN carrier_name_is_state_government(a)
+            OR carrier_name_is_state_government(b)                    THEN 0
+          WHEN t.ca = t.cb                                            THEN 1
+          WHEN carrier_keys_are_recorded(t.ca, t.cb)                  THEN 2
+          WHEN carrier_same_family(a, b)                              THEN 2
+          WHEN cardinality(ARRAY(SELECT unnest(t.ta)
+                                 INTERSECT SELECT unnest(t.tb))) > 0  THEN 3
+          ELSE 0 END
+        FROM (SELECT carrier_name_tokens_strict(a) AS ta,
+                     carrier_name_tokens_strict(b) AS tb,
+                     carrier_name_compact(a)       AS ca,
+                     carrier_name_compact(b)       AS cb) t;
+        $body$ LANGUAGE sql STABLE;
+    $sql$;
+
+    RAISE NOTICE 'family arm applied to carrier_name_tier';
+END
+$fam$;
 \echo
 \echo ================================================================
 \echo THE REGRESSION GATE. tier 1 and 2 are offered to Boris; tier 3 and
