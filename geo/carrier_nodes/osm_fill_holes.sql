@@ -486,9 +486,59 @@ CREATE TABLE IF NOT EXISTS osm_tech_exception_tbl (
 COMMENT ON TABLE osm_tech_exception_tbl IS
 'Providers whose OSM exchange buildings may serve a technology outside osm_tech_allowed_tbl. The case it exists for, per boris: a historically telephone company that added cable because nobody else would serve the area, where the cable plant genuinely sits in the exchange building. Only boris adds rows.';
 
+-- ---------------------------------------------------------------------------
+-- WHERE A SECOND CARRIER NOW OPERATES ONE TECHNOLOGY OUT OF A BUILDING.
+--
+-- boris: "CenturyLink no longer operates retail fiber; it (Lumen) sold this
+-- to AT&T. The operator is AT&T. But the operator's name may remain
+-- CenturyLink for a long time." Asked whether to MOVE the fibre buildings to
+-- AT&T or to attribute them to BOTH carriers, he ruled: "Attributing them to
+-- both is the correct solution."
+--
+-- WHY BOTH IS RIGHT, in the measurements from the run of 2026-11-28. Moving
+-- them would have gained 1,910 AT&T fibre tracts and lost the 341
+-- CenturyLink fibre tracts whose only site is one of these buildings. Adding
+-- gains the 1,910 and loses none. It is also the physically truthful
+-- statement: the fibre leaving that building is the same fibre whoever is
+-- retailing the service over it, and BDC still shows CenturyLink filing
+-- fibre in 2,281 tracts, so stripping CenturyLink of its sites would
+-- contradict the footprint we are trying to place.
+--
+-- THIS TABLE ONLY ADDS. There is deliberately no mode column and no way to
+-- express a move, because a move is a different operation with a different
+-- risk, and inventing an unused switch for it would be a trap. If a move is
+-- ever wanted it needs its own table and its own test.
+--
+-- The receiving carrier is found through brand_family_key_tbl by compact key,
+-- so no provider_id is written down here by me, and the technology must be
+-- one the receiving brand actually files, so this cannot invent a footprint.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS osm_tech_also_serves_tbl (
+    from_brand_key text     NOT NULL,
+    to_brand_key   text     NOT NULL,
+    technology     smallint NOT NULL,
+    note           text     NOT NULL,
+    PRIMARY KEY (from_brand_key, to_brand_key, technology));
+
+INSERT INTO osm_tech_also_serves_tbl
+       (from_brand_key, to_brand_key, technology, note)
+SELECT v.f, v.t, v.tech, v.note
+FROM (VALUES
+ ('centurylink', 'att', 50::smallint,
+  'boris 2026-11-28: Lumen sold retail fibre to AT&T, so AT&T is the fibre operator even where the building is still labelled CenturyLink, Lumen or Qwest. Ruled as ADD, not move, so CenturyLink keeps its sites. The Lumen and Qwest spellings arrive here already resolved to CenturyLink by the recorded pairings, so they are covered without naming them.')
+) AS v(f, t, tech, note)
+WHERE NOT EXISTS (SELECT 1 FROM osm_tech_also_serves_tbl k
+                  WHERE k.from_brand_key = v.f
+                    AND k.to_brand_key = v.t
+                    AND k.technology = v.tech);
+
 SELECT setting, value FROM osm_site_config_tbl ORDER BY setting;
 SELECT technology, note FROM osm_tech_allowed_tbl ORDER BY technology;
 SELECT count(*) AS exceptions_recorded FROM osm_tech_exception_tbl;
+
+SELECT from_brand_key, to_brand_key, technology
+FROM osm_tech_also_serves_tbl
+ORDER BY from_brand_key, to_brand_key, technology;
 
 \echo
 \echo ===========================================================
@@ -559,6 +609,31 @@ WITH osm_site AS (
                   WHERE e.provider_id = c.provider_id
                     AND e.brand_name = c.brand_name
                     AND e.technology = bt.technology)
+), also_site AS (
+    -- THE SECOND OPERATOR AT A BUILDING. See osm_tech_also_serves_tbl above.
+    -- The building keeps its original carrier and ALSO becomes a site for the
+    -- carrier that now operates that technology out of it. Boris chose adding
+    -- over moving, so nothing is taken away from the labelled carrier.
+    SELECT DISTINCT t.provider_id, t.brand_name, tr.technology,
+           s.lat, s.lon, c.osm_id,
+           coalesce(nullif(btrim(s.name), ''), c.raw_text) AS label
+    FROM osm_carrier_tbl c
+    JOIN osm_exchange_stage_tbl s ON s.osm_id = c.osm_id
+    JOIN osm_tech_also_serves_tbl tr
+      ON tr.from_brand_key = carrier_name_compact(c.brand_name)
+    JOIN brand_family_key_tbl t
+      ON t.brand_key = tr.to_brand_key
+    JOIN brand_tech_tbl bt
+      ON bt.provider_id = t.provider_id AND bt.brand_name = t.brand_name
+     AND bt.technology = tr.technology
+    WHERE EXISTS (SELECT 1 FROM osm_tech_allowed_tbl a
+                  WHERE a.technology = tr.technology)
+      -- do not add a second copy where the building already belongs to the
+      -- receiving carrier by its own name
+      AND NOT EXISTS (SELECT 1 FROM osm_carrier_tbl x
+                      WHERE x.osm_id = c.osm_id
+                        AND x.provider_id = t.provider_id
+                        AND x.brand_name = t.brand_name)
 )
 SELECT row_number() OVER (ORDER BY provider_id, technology, source, city,
                                    osm_id) AS site_key,
@@ -572,7 +647,11 @@ FROM (
     UNION ALL
     SELECT provider_id, brand_name, technology, 'osm_building',
            label, NULL, lat, lon, 1, 'osm_exchange', osm_id
-    FROM osm_site) q;
+    FROM osm_site
+    UNION ALL
+    SELECT provider_id, brand_name, technology, 'osm_building_also_serves',
+           label, NULL, lat, lon, 1, 'osm_exchange', osm_id
+    FROM also_site) q;
 
 CREATE INDEX ptso_pts_ix
   ON provider_tech_site_osm_tbl (provider_id, technology, source);
@@ -581,6 +660,30 @@ ANALYZE provider_tech_site_osm_tbl;
 SELECT source, count(*) AS sites,
        count(DISTINCT (provider_id, technology)) AS provider_tech_combos
 FROM provider_tech_site_osm_tbl GROUP BY source ORDER BY sites DESC;
+
+\echo
+\echo WHAT THE ALSO SERVES RULING REACHED. buildings_matched carry the
+\echo departing name; sites_added became sites for the receiving carrier,
+\echo after checking that the receiving brand really files that technology.
+\echo The departing carrier keeps its own sites, which is the point of
+\echo adding rather than moving, and kept_for_departing proves it.
+\echo
+SELECT tr.from_brand_key, tr.to_brand_key, tr.technology,
+       (SELECT count(DISTINCT c.osm_id) FROM osm_carrier_tbl c
+        WHERE carrier_name_compact(c.brand_name) = tr.from_brand_key)
+         AS buildings_matched,
+       (SELECT count(*) FROM provider_tech_site_osm_tbl s
+        WHERE s.tech_basis = 'osm_building_also_serves'
+          AND s.technology = tr.technology
+          AND carrier_name_compact(s.brand_name) = tr.to_brand_key)
+         AS sites_added,
+       (SELECT count(*) FROM provider_tech_site_osm_tbl s
+        WHERE s.tech_basis = 'osm_building'
+          AND s.technology = tr.technology
+          AND carrier_name_compact(s.brand_name) = tr.from_brand_key)
+         AS kept_for_departing
+FROM osm_tech_also_serves_tbl tr
+ORDER BY tr.from_brand_key, tr.to_brand_key, tr.technology;
 
 
 \echo
