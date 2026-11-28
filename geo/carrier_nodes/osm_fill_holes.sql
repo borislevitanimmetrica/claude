@@ -139,8 +139,7 @@ WHERE q.ik IS NOT NULL AND q.bk IS NOT NULL
                   WHERE x.ipapi_key = q.ik AND x.bdc_key = q.bk);
 
 \echo
-\echo The altafiber brands that actually exist, so that pairing can be written
-\echo against a real one next time rather than a name I inferred.
+\echo The altafiber brands that actually exist.
 \echo
 SELECT b.provider_id, b.brand_name,
        carrier_name_compact(b.brand_name) AS brand_key
@@ -148,6 +147,89 @@ FROM bdc_carrier_tbl b
 WHERE strpos(carrier_name_padded(b.brand_name), ' altafiber ') > 0
    OR strpos(carrier_name_padded(b.brand_name), ' cincinnati ') > 0
 ORDER BY b.brand_name;
+
+-- Boris 2026-11-28: "Cincinnati Bell has rebranded as Altafiber."
+--
+-- The BDC side is NOT named by me. Every brand whose name contains altafiber
+-- as a whole word is paired, whatever those strings turn out to be, so the
+-- pairing cannot point at a brand I invented. The OSM strings are Altafiber
+-- and Altifibre, the latter almost certainly a contributor misspelling, and
+-- Cincinnati Bell is included because it is the same company under its former
+-- name and may appear in other sources.
+INSERT INTO carrier_alias_tbl
+       (ipapi_side, bdc_side, ipapi_key, bdc_key, status, note)
+SELECT DISTINCT ON (carrier_name_compact(v.ipapi_side),
+                    carrier_name_compact(b.brand_name))
+       v.ipapi_side, b.brand_name,
+       carrier_name_compact(v.ipapi_side), carrier_name_compact(b.brand_name),
+       'confirmed',
+       'boris 2026-11-28: Cincinnati Bell has rebranded as Altafiber.'
+FROM (VALUES ('Altafiber'), ('Altifibre'), ('Cincinnati Bell'))
+       AS v(ipapi_side)
+CROSS JOIN bdc_carrier_tbl b
+WHERE strpos(carrier_name_padded(b.brand_name), ' altafiber ') > 0
+  AND carrier_name_compact(v.ipapi_side) IS NOT NULL
+  AND carrier_name_compact(b.brand_name) IS NOT NULL
+  AND carrier_name_compact(v.ipapi_side)
+      <> carrier_name_compact(b.brand_name)
+  AND NOT EXISTS (SELECT 1 FROM carrier_alias_tbl x
+                  WHERE x.ipapi_key = carrier_name_compact(v.ipapi_side)
+                    AND x.bdc_key = carrier_name_compact(b.brand_name));
+
+\echo
+\echo The altafiber pairings now recorded.
+\echo
+SELECT ipapi_side, bdc_side, ipapi_key, bdc_key
+FROM carrier_alias_tbl
+WHERE note LIKE '%rebranded as Altafiber%'
+ORDER BY ipapi_side, bdc_side;
+
+-- ---------------------------------------------------------------------------
+-- QWEST AND LUMEN: A LIMITATION RECORDED RATHER THAN FIXED.
+--
+-- Boris 2026-11-28, on whether a Qwest or Lumen building should supply AT&T
+-- fibre after Lumen sold that business: "the normal tendency is that the old
+-- operator or acquired company's name is retained on the sections of its
+-- network used by the acquirer indefinitely or a very long time. The name is
+-- NOT switched shortly after its corporate ownership is switched."
+--
+-- So an OSM label names the HISTORICAL operator and is weak evidence of
+-- current ownership. A building tagged Qwest Corporation may now carry AT&T
+-- fibre while Lumen keeps the copper, which would mean technology 10 belongs
+-- to CenturyLink and technology 50 to AT&T in the same building.
+--
+-- THIS IS NOT IMPLEMENTED, DELIBERATELY. The OSM path attributes a building
+-- to one (provider, brand) and then fans it across the allowed technologies;
+-- splitting attribution per technology is a model change. The whole stake is
+-- 18 buildings, 14 tagged Lumen Technologies or Lumen and 4 Qwest
+-- Corporation, against the 1,295 AT&T buildings already admitted and 279 for
+-- CenturyLink. Rebuilding the model for 18 buildings is not proportionate,
+-- so they stay attributed to CenturyLink as Boris confirmed, and the gap is
+-- written down here rather than left as something I quietly decided.
+--
+-- The broader consequence of his point IS worth acting on and is not done
+-- either: every unmatched legacy name in the list below may be an acquired
+-- network whose current filer differs, which is the same shape as the Bell
+-- names he just confirmed. The last report in this statement is that queue.
+-- ---------------------------------------------------------------------------
+
+\echo
+\echo THE NEXT RULING QUEUE. Exchange names that still match nothing, after
+\echo the Bell and altafiber pairings. Per your point about retained names,
+\echo each is likely an acquired network whose current filer has a different
+\echo name, so each needs one word from you rather than a guess from me.
+\echo
+SELECT k.raw_text, k.side, count(DISTINCT k.osm_id) AS buildings
+FROM osm_name_key_tbl k
+WHERE NOT EXISTS (SELECT 1 FROM carrier_alias_tbl x
+                  WHERE x.ipapi_key = k.name_key
+                    AND x.status IN ('confirmed', 'llm'))
+  AND NOT EXISTS (SELECT 1 FROM brand_family_key_tbl b
+                  WHERE b.brand_key = k.name_key)
+  AND k.family IS NULL
+GROUP BY k.raw_text, k.side
+ORDER BY buildings DESC
+LIMIT 30;
 
 
 \echo
