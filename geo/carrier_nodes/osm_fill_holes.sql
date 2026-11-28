@@ -301,22 +301,47 @@ SET value = 'fill_holes',
     note = 'An OSM building is used only where no node-derived site of that carrier and technology is within the 100 mile bound. Chosen 2026-11-28: fan_out would offer a FIOS tract a Verizon CO with no FIOS, since FIOS runs through a subset of COs; dsl_only would discard all 545 Verizon buildings, because Verizon now files no DSL, and would reduce AT&T 1,296 buildings to copper when AT&T fibre is the largest gap.'
 WHERE setting = 'technology_rule';
 
--- Boris 2026-11-28, answering which technologies an OSM exchange may serve:
+-- WHICH TECHNOLOGIES AN OSM EXCHANGE BUILDING MAY SERVE.
+--
+-- Boris ruled on this twice. The second ruling supersedes the first. Both are
+-- recorded, because the first one is why this file ever had a gate at all and
+-- deleting it would hide the reversal.
+--
+-- FIRST RULING, boris 2026-11-28:
 --   "DSL and fiber, at most. Some will carry only DSL, some only fiber (in
 --    cases like Verizon's, where the DSL network has been sold off or shut
 --    down)."
+-- qualified by:
+--   "IIRC, OSM is COs only, not headends or cable-specific plant. If so,
+--    cable may be at OSM exchanges only at small local service providers that
+--    are telcos historically but added cable for lack of any other
+--    contenders. REA companies are a case in point."
+-- On that basis I set the allowed set to 10 and 50, excluded 40 outright, and
+-- called my first build wrong for having admitted Xfinity 64 cable sites,
+-- Spectrum 13 and Lightpath 22.
 --
--- So the ceiling is 10 and 50, and 40 is excluded outright: a telephone
--- exchange does not house DOCSIS cable plant. My first build admitted these
--- buildings for every technology their brand files, which gave Xfinity 64
--- cable sites, Spectrum 13 and Lightpath 22 from telecom=exchange buildings.
--- That was wrong.
+-- SECOND AND CURRENT RULING, boris 2026-11-28:
+--   "Much of the coax cable in the USA is now hybrid. I wouldn't focus on the
+--    40 vs. 50 distinction. Your original decision to admit cable to OSM
+--    sites was correct despite the ostensible limitation of OSM to telephony
+--    only, because the large cable MSOs provide telephony as VOiP and
+--    contracted wireless."
 --
--- Which of 10 and 50 a particular building carries is NOT knowable from OSM,
--- and Boris says it varies. So both are admitted where the brand files both,
--- and the intersection with what the brand files does the rest by itself:
--- Verizon files only 50, so its COs are admitted only as fibre, which is
--- right now that its DSL is withdrawn.
+-- That carries two independent reasons, and each would be sufficient alone.
+-- The plant reason: US coax is largely hybrid fibre-coax, so 40 and 50 do not
+-- denote different buildings and filtering on the difference sorts nothing.
+-- The tagging reason: a large MSO IS a telephony operator, by VoIP and by
+-- contracted wireless, so a mapper who tags an MSO facility telecom=exchange
+-- is not making an error for us to filter out. My "a telephone exchange does
+-- not house DOCSIS plant" objection assumed the tag implies an ILEC central
+-- office. It does not.
+--
+-- Technology 40 is therefore admitted, and my first build is reinstated.
+-- The allowed set now covers every wireline technology carrier_tract_tbl
+-- carries, so this gate removes nothing: what a building is admitted for is
+-- decided entirely by what its own brand files with the FCC. The table is
+-- kept rather than dropped so that a future reversal is one row, not a
+-- rewrite of this file.
 CREATE TABLE IF NOT EXISTS osm_tech_allowed_tbl (
     technology smallint PRIMARY KEY,
     note       text NOT NULL);
@@ -325,6 +350,7 @@ INSERT INTO osm_tech_allowed_tbl (technology, note)
 SELECT v.technology, v.note
 FROM (VALUES
  (10, 'boris 2026-11-28: a telephone exchange can carry DSL'),
+ (40, 'boris 2026-11-28, second ruling: admitted. US coax is largely hybrid, so 40 and 50 are not different buildings, and the large MSOs are themselves telephony operators by VoIP and contracted wireless, so an MSO facility tagged telecom=exchange is not a tagging error to filter out.'),
  (50, 'boris 2026-11-28: a telephone exchange can carry fibre')
 ) AS v(technology, note)
 WHERE NOT EXISTS (SELECT 1 FROM osm_tech_allowed_tbl k
@@ -342,7 +368,21 @@ WHERE NOT EXISTS (SELECT 1 FROM osm_tech_allowed_tbl k
 -- whether the brand also files technology 10, does NOT separate them cleanly:
 -- Cox files some 10 and is plainly not a rural telco. So this is an
 -- EXCEPTION TABLE he rules on, seeded empty, rather than a rule I inferred.
--- Default behaviour is unchanged until a row is added.
+--
+-- SUPERSEDED, and now doing nothing. This table existed to let 40 back in for
+-- named carriers while 40 was excluded in general. The second ruling admits
+-- 40 for everyone, so there is nothing for an exception to grant and the
+-- table is inert. It is kept, empty, because it is the mechanism that would
+-- be needed again if 40 were ever narrowed, and because dropping a table
+-- Boris asked for is not my call. The code that reads it is left in place so
+-- that narrowing 40 again requires no new code.
+--
+-- The REA case it was built for is real and he confirmed it is typical, with
+-- examples: RTI in ID, NV, WA and OR; West Carolina Rural Telephone
+-- Cooperative in SC; Pioneer Telephone Cooperative in OK; Webster-Calhoun
+-- Cooperative Telephone Association in IA; Ben Lomand Connect in TN; and
+-- Brooke Telecom Co-operative in Ontario. Those carriers are now served by
+-- the general admission of 40 instead of by an exception row.
 CREATE TABLE IF NOT EXISTS osm_tech_exception_tbl (
     provider_id integer NOT NULL,
     brand_name  text NOT NULL,
@@ -359,20 +399,14 @@ SELECT count(*) AS exceptions_recorded FROM osm_tech_exception_tbl;
 
 \echo
 \echo ===========================================================
-\echo THE CABLE DECISION TABLE. Every brand with OSM buildings that files
-\echo technology 40, with the evidence for telling a rural telco that added
-\echo cable from a cable operator.
+\echo WHICH BRANDS THE CABLE RULING ADMITS. Every brand with OSM buildings
+\echo that files technology 40. These were excluded by the first ruling and
+\echo are admitted again by the second, so this is the inventory your reversal
+\echo puts back, not a question for you.
 \echo
-\echo A historic telephone company shows a SUBSTANTIAL tracts_10 beside its
-\echo tracts_40. A cable operator shows little or none. Where you want the
-\echo buildings admitted as cable, the ruling is one INSERT into
-\echo osm_tech_exception_tbl.
-\echo
-\echo READ tracts_40_not_50 FIRST. You told me these rural telcos overbuilt
-\echo their cable systems with fibre. Fibre is already admitted, so a cable
-\echo exception can only ever add tracts that are filed as 40 and NOT as 50.
-\echo Where tracts_40_not_50 is 0, an exception would place nothing and the
-\echo ruling is not worth your time.
+\echo The tracts_10 column is left in only as context on what kind of carrier
+\echo each one is. It no longer gates anything, and on your instruction the
+\echo 40 against 50 comparison is not computed at all.
 \echo ===========================================================
 \echo
 SELECT c.provider_id, c.brand_name,
@@ -385,15 +419,7 @@ SELECT c.provider_id, c.brand_name,
           AND f.technology = 40) AS tracts_40,
        (SELECT count(DISTINCT f.tract_geoid) FROM provider_brand_tract_tech_tbl f
         WHERE f.provider_id = c.provider_id AND f.brand_name = c.brand_name
-          AND f.technology = 50) AS tracts_50,
-       (SELECT count(DISTINCT f.tract_geoid) FROM provider_brand_tract_tech_tbl f
-        WHERE f.provider_id = c.provider_id AND f.brand_name = c.brand_name
-          AND f.technology = 40
-          AND NOT EXISTS (SELECT 1 FROM provider_brand_tract_tech_tbl g
-                          WHERE g.provider_id = f.provider_id
-                            AND g.brand_name  = f.brand_name
-                            AND g.tract_geoid = f.tract_geoid
-                            AND g.technology  = 50)) AS tracts_40_not_50
+          AND f.technology = 50) AS tracts_50
 FROM osm_carrier_tbl c
 WHERE EXISTS (SELECT 1 FROM brand_tech_tbl bt
               WHERE bt.provider_id = c.provider_id
@@ -404,9 +430,13 @@ ORDER BY osm_buildings DESC
 LIMIT 25;
 
 \echo
-\echo TESTING YOUR RECOLLECTION THAT OSM IS COS ONLY. Buildings attributed to
-\echo a brand that files 40 but NO 10, which cannot be a telephone company.
-\echo If this list is long, telecom=exchange is being used for headends too.
+\echo HOW telecom=exchange IS ACTUALLY USED. Buildings attributed to a brand
+\echo that files 40 but no 10, so cannot be a telephone company in the old
+\echo sense. Under the first ruling this was a leakage test and a long list
+\echo would have been bad news. Under the second it is the evidence FOR your
+\echo position: mappers do tag MSO facilities as exchanges, which is
+\echo consistent with those MSOs being telephony operators by VoIP, and these
+\echo buildings are now admitted rather than discarded.
 \echo
 SELECT c.brand_name, c.raw_text AS osm_said, count(DISTINCT c.osm_id) AS buildings
 FROM osm_carrier_tbl c
@@ -649,6 +679,28 @@ SELECT coalesce(site_source, 'z. unplaced') AS site_source,
        round(percentile_cont(0.5) WITHIN GROUP (ORDER BY nearest_km)::numeric, 1)
          AS median_km
 FROM step4_osm_tbl GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo WHAT THE CABLE RULING BOUGHT. Pairs placed by an OSM building, split by
+\echo technology. The 40 row is the placement that exists only because you
+\echo reversed the cable exclusion; it was zero under the first ruling.
+\echo
+SELECT technology,
+       count(*) FILTER (WHERE site_source = 'osm_exchange') AS placed_by_osm,
+       count(*) FILTER (WHERE site_source = 'itdk_node')    AS placed_by_node,
+       count(*) FILTER (WHERE site_source IS NULL)          AS unplaced
+FROM step4_osm_tbl
+GROUP BY technology
+ORDER BY technology;
+
+\echo
+\echo The OSM sites now held, split by technology and source, so the size of
+\echo the cable admission is visible next to the rest.
+\echo
+SELECT technology, source, count(*) AS sites
+FROM provider_tech_site_osm_tbl
+GROUP BY technology, source
+ORDER BY technology, source;
 
 \echo
 \echo The carriers OSM helped most, and whether any got worse.
