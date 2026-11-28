@@ -152,3 +152,35 @@ BEGIN
     RAISE NOTICE 'all 8 state scope assertions pass';
 END
 $scope_assert$;
+
+DO $service_assert$
+DECLARE n integer;
+BEGIN
+    -- The non-residential marking must EXIST.
+    IF NOT EXISTS (SELECT 1 FROM carrier_tech_service_tbl
+                   WHERE brand_key = 'centurylink' AND technology = 50
+                     AND serves_residential IS FALSE) THEN
+        RAISE EXCEPTION
+          'CenturyLink fibre is not marked non-residential, but boris said it operates no residential fibre.';
+    END IF;
+
+    -- And it must NOT have deleted the footprint. Marking is not removal:
+    -- CenturyLink still owns the fibre and serves business over it.
+    SELECT count(*) INTO n FROM carrier_tract_ext_tbl
+    WHERE provider_id = 130228 AND technology = 50;
+    IF n < 3 THEN
+        RAISE EXCEPTION
+          'CenturyLink fibre footprint shrank to % rows. The non-residential marking must mark, not delete, because the business coverage is real.', n;
+    END IF;
+
+    -- Copper must not be marked by accident. CenturyLink still retails DSL.
+    IF EXISTS (SELECT 1 FROM carrier_tech_service_tbl
+               WHERE brand_key = 'centurylink' AND technology = 10
+                 AND serves_residential IS FALSE) THEN
+        RAISE EXCEPTION
+          'CenturyLink copper was marked non-residential. boris says CenturyLink still operates DSL to households.';
+    END IF;
+
+    RAISE NOTICE 'all 3 service character assertions pass';
+END
+$service_assert$;

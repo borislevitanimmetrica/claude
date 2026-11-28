@@ -24,10 +24,21 @@
 -- TECHNOLOGY 50 ONLY. AT&T bought the fibre, not the copper, so CenturyLink
 -- keeps its technology 10 footprint entirely.
 --
--- NOTHING IS TAKEN AWAY. CenturyLink keeps every tract it files, consistent
--- with the earlier ruling to add rather than move. A tract can belong to both
--- carriers, which is the truthful description of a network one of them owns
--- and the other still bills for.
+-- NOTHING IS TAKEN AWAY, AND HERE IS THE REAL REASON. boris: "CenturyLink
+-- retained all the infrastructure needed to serve business, enterprise,
+-- wholesale, backbones and metro rings."
+--
+-- So the fibre plant in those tracts is still CenturyLink's. What transferred
+-- was the residential retail business, not the glass. That is a stronger
+-- justification for append over move than the one I originally gave, which
+-- was merely that moving lost 341 placed pairs. Even if moving had cost
+-- nothing, it would still have been wrong, because it would have claimed
+-- CenturyLink has no presence in a tract where it owns the fibre and sells
+-- business, wholesale and transit over it.
+--
+-- A tract can therefore belong to both carriers, and that is not a fudge: one
+-- owns the infrastructure and serves business and wholesale from it, the
+-- other retails residential service over it.
 --
 -- ON THE WORD RESIDENTIAL. Boris says the residential fibre business. We
 -- CANNOT split residential from business in this data: every fibre row for
@@ -54,7 +65,7 @@ BEGIN
     SELECT string_agg(n, ', ') INTO missing
     FROM (VALUES ('carrier_tract_tbl'), ('brand_family_key_tbl'),
                  ('brand_tech_tbl'), ('bdc_carrier_tbl'),
-                 ('census_tract_tbl')) AS v(n)
+                 ('census_tract_tbl'), ('bdc_availability_tbl')) AS v(n)
     WHERE to_regclass(v.n) IS NULL;
     IF missing IS NOT NULL THEN
         RAISE EXCEPTION
@@ -404,6 +415,90 @@ WHERE src.technology = 50
                     AND sc.state_usps = ctr.state_usps)
 GROUP BY ctr.state_usps
 ORDER BY centurylink_fibre_tracts DESC;
+
+-- ---------------------------------------------------------------------------
+-- WHETHER A RETAINED FOOTPRINT SERVES HOUSEHOLDS OR ONLY BUSINESSES.
+--
+-- boris: "CenturyLink no longer operates any residential fiber" and
+-- "CenturyLink retained all the infrastructure needed to serve business,
+-- enterprise, wholesale, backbones and metro rings."
+--
+-- WHY THIS MATTERS TO THE DELIVERABLE. The purpose of this subsystem is
+-- geotargeting by ZIP code, which is aimed at households. A CenturyLink fibre
+-- tract is a real tract with real CenturyLink fibre in it, so it belongs in
+-- the footprint, but the customers on that fibre are businesses, wholesale
+-- buyers and transit. Targeting households on it would reach offices.
+--
+-- SO IT IS MARKED, NOT DELETED. The footprint stays, and this table records
+-- that its residential character is false, which lets the ZIP deliverable
+-- exclude it with a join rather than needing the tracts removed. Deleting
+-- would also destroy CenturyLink business coverage, which is genuine.
+--
+-- THIS CONTRADICTS WHAT BDC SAYS, and the contradiction is reported below
+-- rather than reconciled quietly. Every one of CenturyLink's 150,716 fibre
+-- rows carries business_residential_code = X, meaning business AND
+-- residential. The column is not broken, since a sample of the whole table
+-- returned X 4,361,197, R 516,793 and B 122,010. So BDC asserts residential
+-- availability on this fibre and boris says there is none. The likely
+-- explanation is that the filing describes the plant rather than who retails
+-- over it, but that is a HYPOTHESIS. What is certain is that the two
+-- disagree, and this table takes boris as authoritative.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS carrier_tech_service_tbl (
+    brand_key          text     NOT NULL,
+    technology         smallint NOT NULL,
+    serves_residential boolean  NOT NULL,
+    note               text     NOT NULL,
+    PRIMARY KEY (brand_key, technology));
+
+COMMENT ON TABLE carrier_tech_service_tbl IS
+'Whether a carrier technology reaches households or only businesses and wholesale buyers. Used by the ZIP deliverable to exclude footprint that is real but not residential. Only boris adds rows.';
+
+INSERT INTO carrier_tech_service_tbl
+       (brand_key, technology, serves_residential, note)
+SELECT 'centurylink', 50::smallint, false,
+       'boris 2026-11-28: CenturyLink no longer operates any residential fibre, and retained all the infrastructure needed to serve business, enterprise, wholesale, backbones and metro rings. The fibre and the tracts are real; the customers on it are not households.'
+WHERE NOT EXISTS (SELECT 1 FROM carrier_tech_service_tbl k
+                  WHERE k.brand_key = 'centurylink' AND k.technology = 50);
+
+\echo
+\echo ===========================================================
+\echo FOOTPRINT THAT IS REAL BUT NOT RESIDENTIAL. These tracts keep their
+\echo carrier, because the fibre and the business customers on it are real,
+\echo but they should be excluded from household targeting.
+\echo
+\echo pairs_affected is what a residential ZIP deliverable would wrongly
+\echo include today. Excluding it is a join against carrier_tech_service_tbl,
+\echo not a deletion, so CenturyLink business coverage survives.
+\echo ===========================================================
+\echo
+SELECT sv.brand_key, sv.technology, sv.serves_residential,
+       (SELECT count(*) FROM carrier_tract_ext_tbl e
+        JOIN brand_family_key_tbl b ON b.provider_id = e.provider_id
+        WHERE b.brand_key = sv.brand_key
+          AND e.technology = sv.technology) AS pairs_affected
+FROM carrier_tech_service_tbl sv
+WHERE sv.serves_residential IS FALSE
+ORDER BY sv.brand_key, sv.technology;
+
+\echo
+\echo THE DISAGREEMENT WITH BDC, stated rather than hidden. BDC asserts
+\echo residential availability on this same fibre. boris says there is none.
+\echo This table takes boris as authoritative; the row below is what BDC
+\echo claims, so the conflict is on the record.
+\echo
+SELECT sv.brand_key, sv.technology,
+       a.business_residential_code,
+       count(*) AS bdc_rows
+FROM carrier_tech_service_tbl sv
+JOIN brand_family_key_tbl b ON b.brand_key = sv.brand_key
+JOIN bdc_carrier_tbl c
+  ON c.provider_id = b.provider_id AND c.brand_name = b.brand_name
+JOIN bdc_availability_tbl a
+  ON a.carrier_key = c.carrier_key AND a.technology = sv.technology
+WHERE sv.serves_residential IS FALSE
+GROUP BY sv.brand_key, sv.technology, a.business_residential_code
+ORDER BY bdc_rows DESC;
 
 \echo
 \echo ===========================================================
