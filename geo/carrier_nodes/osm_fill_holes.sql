@@ -65,7 +65,10 @@ BEGIN
                  ('brand_family_key_tbl'), ('osm_site_config_tbl'),
                  ('carrier_alias_tbl'), ('brand_tech_tbl'),
                  ('provider_tech_site_tbl'), ('carrier_tract_tbl'),
-                 ('census_tract_tbl'), ('bdc_carrier_tbl')) AS v(n)
+                 ('census_tract_tbl'), ('bdc_carrier_tbl'),
+                 ('carrier_brand_scope_tbl'),
+                 ('provider_brand_tract_tech_tbl'),
+                 ('step4_tech_tbl')) AS v(n)
     WHERE to_regclass(v.n) IS NULL;
     IF missing IS NOT NULL THEN
         RAISE EXCEPTION
@@ -79,7 +82,7 @@ $precheck$;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 1 of 6. Record the pairings you confirmed. EXPECT UNDER FIVE
+\echo STATEMENT 1 of 7. Record the pairings you confirmed. EXPECT UNDER FIVE
 \echo SECONDS. The action column says what happened to each.
 \echo ===========================================================
 \echo
@@ -234,7 +237,7 @@ LIMIT 30;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 2 of 6. Re-attribute the buildings with the new pairings.
+\echo STATEMENT 2 of 7. Re-attribute the buildings with the new pairings.
 \echo EXPECT UNDER THIRTY SECONDS.
 \echo ===========================================================
 \echo
@@ -289,7 +292,7 @@ GROUP BY c.brand_name ORDER BY osm_buildings DESC;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 3 of 6. Set the rule to fill_holes and rebuild the combined
+\echo STATEMENT 3 of 7. Set the rule to fill_holes and rebuild the combined
 \echo inventory. EXPECT UNDER A MINUTE.
 \echo ===========================================================
 \echo
@@ -364,6 +367,12 @@ SELECT count(*) AS exceptions_recorded FROM osm_tech_exception_tbl;
 \echo tracts_40. A cable operator shows little or none. Where you want the
 \echo buildings admitted as cable, the ruling is one INSERT into
 \echo osm_tech_exception_tbl.
+\echo
+\echo READ tracts_40_not_50 FIRST. You told me these rural telcos overbuilt
+\echo their cable systems with fibre. Fibre is already admitted, so a cable
+\echo exception can only ever add tracts that are filed as 40 and NOT as 50.
+\echo Where tracts_40_not_50 is 0, an exception would place nothing and the
+\echo ruling is not worth your time.
 \echo ===========================================================
 \echo
 SELECT c.provider_id, c.brand_name,
@@ -376,7 +385,15 @@ SELECT c.provider_id, c.brand_name,
           AND f.technology = 40) AS tracts_40,
        (SELECT count(DISTINCT f.tract_geoid) FROM provider_brand_tract_tech_tbl f
         WHERE f.provider_id = c.provider_id AND f.brand_name = c.brand_name
-          AND f.technology = 50) AS tracts_50
+          AND f.technology = 50) AS tracts_50,
+       (SELECT count(DISTINCT f.tract_geoid) FROM provider_brand_tract_tech_tbl f
+        WHERE f.provider_id = c.provider_id AND f.brand_name = c.brand_name
+          AND f.technology = 40
+          AND NOT EXISTS (SELECT 1 FROM provider_brand_tract_tech_tbl g
+                          WHERE g.provider_id = f.provider_id
+                            AND g.brand_name  = f.brand_name
+                            AND g.tract_geoid = f.tract_geoid
+                            AND g.technology  = 50)) AS tracts_40_not_50
 FROM osm_carrier_tbl c
 WHERE EXISTS (SELECT 1 FROM brand_tech_tbl bt
               WHERE bt.provider_id = c.provider_id
@@ -445,7 +462,7 @@ FROM provider_tech_site_osm_tbl GROUP BY source ORDER BY sites DESC;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 4 of 6. Coordinate extremes of admitted buildings, so a point
+\echo STATEMENT 4 of 7. Coordinate extremes of admitted buildings, so a point
 \echo outside the country is visible rather than assumed absent. EXPECT UNDER
 \echo FIVE SECONDS.
 \echo
@@ -463,20 +480,72 @@ SELECT round(min(lat)::numeric, 3) AS min_lat,
 FROM provider_tech_site_osm_tbl WHERE source = 'osm_exchange';
 
 \echo
-\echo Any admitted building north of the forty-ninth parallel, which outside
-\echo Alaska and a few border towns would be Canada.
+\echo Any admitted building north of the forty-ninth parallel.
+\echo
+\echo HONEST LIMIT OF THIS TEST. It catches western and central Canada only.
+\echo Southern Ontario and Quebec sit BELOW 49 degrees, so Toronto, Windsor
+\echo and Chatham would pass it. It is therefore not a Canada detector on its
+\echo own. The distance test that follows is the one that generalises.
 \echo
 SELECT DISTINCT o.brand_name, o.osm_id,
        round(o.lat::numeric, 3) AS lat, round(o.lon::numeric, 3) AS lon
 FROM provider_tech_site_osm_tbl o
 WHERE o.source = 'osm_exchange' AND o.lat > 49.0 AND o.lon > -130.0
-ORDER BY o.lat DESC
+ORDER BY 3 DESC
 LIMIT 15;
+
+\echo
+\echo HOW FAR EACH ADMITTED BUILDING SITS FROM THE NEAREST US CENSUS TRACT
+\echo CENTROID. EXPECT UP TO A MINUTE. A building inside the country sits a
+\echo few km from one. A building in another country, or at a broken
+\echo coordinate, sits far from any. This uses only data we already hold, so
+\echo it is evidence, not an invented bounding box.
+\echo
+CREATE INDEX IF NOT EXISTS census_tract_lat_ix ON census_tract_tbl (lat);
+ANALYZE census_tract_tbl;
+
+DROP TABLE IF EXISTS osm_offshore_tbl;
+CREATE TABLE osm_offshore_tbl AS
+WITH bldg AS (
+    SELECT DISTINCT o.osm_id, o.brand_name, o.lat, o.lon
+    FROM provider_tech_site_osm_tbl o
+    WHERE o.source = 'osm_exchange')
+SELECT b.osm_id, b.brand_name, b.lat, b.lon, n.km AS nearest_us_tract_km
+FROM bldg b
+LEFT JOIN LATERAL (
+    SELECT min(6371 * sqrt(pow(radians(t.lat - b.lat), 2) +
+             pow(radians(((t.lon - b.lon + 540) -
+               floor((t.lon - b.lon + 540) / 360) * 360) - 180)
+             * cos(radians(b.lat)), 2))) AS km
+    FROM census_tract_tbl t
+    WHERE t.lat BETWEEN b.lat - 2.0 AND b.lat + 2.0
+      AND t.lon BETWEEN b.lon - 2.5 AND b.lon + 2.5) n ON true;
+
+SELECT CASE WHEN nearest_us_tract_km IS NULL
+                 THEN 'z. no US tract within the search window at all'
+            WHEN nearest_us_tract_km < 5   THEN 'a. under 5 km'
+            WHEN nearest_us_tract_km < 25  THEN 'b. 5 to 25 km'
+            WHEN nearest_us_tract_km < 100 THEN 'c. 25 to 100 km'
+            ELSE 'd. over 100 km' END AS distance_to_us,
+       count(*) AS buildings
+FROM osm_offshore_tbl GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo Every admitted building 25 km or more from US ground, named, so a
+\echo foreign or broken one is visible rather than buried in a count.
+\echo
+SELECT brand_name, osm_id, round(lat::numeric, 3) AS lat,
+       round(lon::numeric, 3) AS lon,
+       round(nearest_us_tract_km::numeric, 1) AS km_to_us
+FROM osm_offshore_tbl
+WHERE nearest_us_tract_km IS NULL OR nearest_us_tract_km >= 25
+ORDER BY nearest_us_tract_km DESC NULLS FIRST, brand_name
+LIMIT 25;
 
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 5 of 6. Step 4 with the fill_holes rule. EXPECT TWO TO FOUR
+\echo STATEMENT 5 of 7. Step 4 with the fill_holes rule. EXPECT TWO TO FOUR
 \echo MINUTES. A pair takes its nearest NODE site when one is in range, and
 \echo falls back to the nearest OSM building only when none is.
 \echo ===========================================================
@@ -552,9 +621,10 @@ ANALYZE step4_osm_tbl;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 6 of 6. THE HEADLINE. EXPECT UNDER A MINUTE.
+\echo STATEMENT 6 of 7. THE HEADLINE. EXPECT UNDER A MINUTE.
 \echo
-\echo THE COMPLETION SIGNAL is the per-carrier table followed by your prompt.
+\echo The per-carrier table is the last thing statement 6 prints. One more
+\echo statement follows it, so this is NOT the end of the run.
 \echo ===========================================================
 \echo
 SELECT 'node sites only' AS build, count(*) AS pairs,
@@ -600,3 +670,145 @@ HAVING count(*) FILTER (WHERE n.nearest_km IS NULL)
 ORDER BY (count(*) FILTER (WHERE n.nearest_km IS NULL)
         - count(*) FILTER (WHERE o.nearest_km IS NULL)) DESC
 LIMIT 25;
+
+
+-- ---------------------------------------------------------------------------
+-- STATEMENT 7. THE CENTURYLINK RETAIL FIBRE QUESTION.
+--
+-- boris 2026-11-28: "CenturyLink no longer operates retail fiber; it (Lumen)
+-- sold this to AT&T. The operator is AT&T. But the operator's name may remain
+-- CenturyLink for a long time."
+--
+-- This is consistent with his earlier point that an acquired network keeps the
+-- old name on the ground indefinitely, which is exactly why the OSM operator
+-- tag still reads CenturyLink or Qwest.
+--
+-- WHY THIS STATEMENT ONLY MEASURES AND CHANGES NOTHING. Step 4 pairs a
+-- (provider_id, technology, tract) taken from BDC with a site held for that
+-- same provider and technology. Moving the fibre buildings from CenturyLink to
+-- AT&T helps ONLY if the BDC snapshot already shows AT&T filing fibre in that
+-- territory. If the snapshot predates the sale and still shows CenturyLink
+-- filing it, the same move strips CenturyLink fibre tracts of their only site
+-- and hands AT&T buildings in tracts AT&T does not file, which places FEWER
+-- pairs, not more. Which of those is true is a fact in the data, so it is
+-- measured here rather than assumed, and the reattribution waits for the
+-- numbers.
+--
+-- Nothing below is hardcoded to a provider_id. The two carriers are found by
+-- their compact name key, so the query cannot point at an id I invented.
+-- ---------------------------------------------------------------------------
+
+\echo
+\echo ===========================================================
+\echo STATEMENT 7 of 7. THE CENTURYLINK RETAIL FIBRE QUESTION. EXPECT UNDER
+\echo A MINUTE. READ ONLY. This statement reattributes nothing.
+\echo
+\echo Your ruling is that the fibre operator is AT&T even where the building
+\echo is still labelled CenturyLink or Qwest. Whether acting on it ADDS
+\echo placement depends on which side of the sale our BDC snapshot sits, and
+\echo that is a fact, so it is measured before anything is moved.
+\echo ===========================================================
+\echo
+\echo What the two carriers actually file, by technology.
+\echo
+SELECT carrier_name_compact(b.brand_name) AS brand_key, b.provider_id,
+       min(b.brand_name) AS a_brand,
+       count(DISTINCT f.tract_geoid) FILTER (WHERE f.technology = 10)
+         AS tracts_10,
+       count(DISTINCT f.tract_geoid) FILTER (WHERE f.technology = 50)
+         AS tracts_50
+FROM bdc_carrier_tbl b
+JOIN provider_brand_tract_tech_tbl f
+  ON f.provider_id = b.provider_id AND f.brand_name = b.brand_name
+WHERE carrier_name_compact(b.brand_name) IN ('centurylink', 'att')
+GROUP BY 1, 2
+ORDER BY 1, 2;
+
+\echo
+\echo The CenturyLink buildings at issue, by technology.
+\echo
+SELECT o.brand_name, o.technology, count(DISTINCT o.osm_id) AS buildings
+FROM provider_tech_site_osm_tbl o
+WHERE o.source = 'osm_exchange'
+  AND carrier_name_compact(o.brand_name) = 'centurylink'
+GROUP BY 1, 2
+ORDER BY 1, 2;
+
+\echo
+\echo THE UPSIDE. AT and T fibre tracts that no site reaches today, and how
+\echo many of them have a CenturyLink labelled building within 100 miles.
+\echo The second number is what your ruling would actually buy.
+\echo
+WITH att AS (
+    SELECT DISTINCT b.provider_id
+    FROM bdc_carrier_tbl b
+    WHERE carrier_name_compact(b.brand_name) = 'att'
+      AND b.provider_id IS NOT NULL),
+cl_site AS (
+    SELECT o.lat, o.lon
+    FROM provider_tech_site_osm_tbl o
+    WHERE o.source = 'osm_exchange' AND o.technology = 50
+      AND carrier_name_compact(o.brand_name) = 'centurylink'),
+unplaced AS (
+    SELECT s.tract_geoid, t.lat, t.lon
+    FROM step4_osm_tbl s
+    JOIN census_tract_tbl t ON t.tract_geoid = s.tract_geoid
+    WHERE s.technology = 50
+      AND s.nearest_km IS NULL
+      AND s.provider_id IN (SELECT provider_id FROM att))
+SELECT count(*) AS att_fibre_tracts_unplaced,
+       count(g.near) AS would_gain_from_your_ruling
+FROM unplaced u
+LEFT JOIN LATERAL (
+    SELECT true AS near
+    FROM cl_site c
+    WHERE 6371 * sqrt(pow(radians(c.lat - u.lat), 2) +
+            pow(radians(((c.lon - u.lon + 540) -
+              floor((c.lon - u.lon + 540) / 360) * 360) - 180)
+            * cos(radians(u.lat)), 2)) <= 160.9344
+    LIMIT 1) g ON true;
+
+\echo
+\echo THE DOWNSIDE. CenturyLink fibre tracts whose ONLY site today is one of
+\echo those same buildings. Moving the buildings to AT and T would unplace
+\echo exactly these.
+\echo
+SELECT count(*) AS centurylink_fibre_pairs_placed_only_by_osm
+FROM step4_osm_tbl s
+WHERE s.technology = 50
+  AND s.site_source = 'osm_exchange'
+  AND s.provider_id IN (SELECT DISTINCT b.provider_id FROM bdc_carrier_tbl b
+                        WHERE carrier_name_compact(b.brand_name) = 'centurylink'
+                          AND b.provider_id IS NOT NULL);
+
+
+-- ---------------------------------------------------------------------------
+-- TWO POINTS FROM BORIS RECORDED HERE SO THEY SURVIVE THE SESSION.
+--
+-- 1. COMCAST IS A CLEC AND A MAJOR VOIP PROVIDER, and sells mobile under
+--    contract, so it may carry filing obligations that are not those of a
+--    cable operator. Taken as a caution against reading any technology 10
+--    filing as proof of a telephone exchange. The cable decision table above
+--    survives the caution on its own evidence rather than by my assurance:
+--    Xfinity shows tracts_10 = 0 against tracts_40 = 34,572, and Cox shows
+--    tracts_10 = 1 against 6,400. So the discriminator in use is a
+--    SUBSTANTIAL technology 10 footprint, not the mere presence of one.
+--    NOT VERIFIED BY ME, and not relied on anywhere: whether BDC voice or
+--    mobile filings would ever surface as a fixed technology 10 row. The
+--    observed zero for Comcast is consistent with them not doing so, which is
+--    evidence but not proof.
+--
+-- 2. SMALL TELCOS THAT ADDED CABLE ARE TYPICAL, not exceptional. His examples,
+--    all of which he states have since overbuilt their cable with fibre:
+--      RTI, Rural Telecom Inc, in ID, NV, WA and OR
+--      West Carolina Rural Telephone Cooperative, WCTEL, in SC
+--      Pioneer Telephone Cooperative, OK
+--      Webster-Calhoun Cooperative Telephone Association, IA
+--      Ben Lomand Connect, TN
+--      Brooke Telecom Co-operative, Ontario, Canada
+--    The fibre overbuild is why the tracts_40_not_50 column was added above.
+--    Where a carrier has overbuilt, its fibre filing already admits the
+--    building and a cable exception buys nothing. Brooke Telecom is Canadian
+--    and so has no BDC filing; it cannot be admitted by this pipeline at all,
+--    which is the attribution rule working as intended.
+-- ---------------------------------------------------------------------------
