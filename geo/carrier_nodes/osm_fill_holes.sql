@@ -245,21 +245,81 @@ FROM (VALUES
 WHERE NOT EXISTS (SELECT 1 FROM osm_tech_allowed_tbl k
                   WHERE k.technology = v.technology);
 
+-- Boris 2026-11-28, qualifying the exclusion of cable:
+--   "IIRC, OSM is COs only, not headends or cable-specific plant. If so,
+--    cable may be at OSM exchanges only at small local service providers that
+--    are telcos historically but added cable for lack of any other
+--    contenders. REA companies are a case in point, although non-REA
+--    companies can behave identically."
+--
+-- So the blanket exclusion of 40 is right for a cable operator and wrong for
+-- a rural telephone company that added cable. The obvious discriminator,
+-- whether the brand also files technology 10, does NOT separate them cleanly:
+-- Cox files some 10 and is plainly not a rural telco. So this is an
+-- EXCEPTION TABLE he rules on, seeded empty, rather than a rule I inferred.
+-- Default behaviour is unchanged until a row is added.
+CREATE TABLE IF NOT EXISTS osm_tech_exception_tbl (
+    provider_id integer NOT NULL,
+    brand_name  text NOT NULL,
+    technology  smallint NOT NULL,
+    note        text NOT NULL,
+    PRIMARY KEY (provider_id, brand_name, technology));
+
+COMMENT ON TABLE osm_tech_exception_tbl IS
+'Providers whose OSM exchange buildings may serve a technology outside osm_tech_allowed_tbl. The case it exists for, per boris: a historically telephone company that added cable because nobody else would serve the area, where the cable plant genuinely sits in the exchange building. Only boris adds rows.';
+
 SELECT setting, value FROM osm_site_config_tbl ORDER BY setting;
 SELECT technology, note FROM osm_tech_allowed_tbl ORDER BY technology;
+SELECT count(*) AS exceptions_recorded FROM osm_tech_exception_tbl;
 
 \echo
-\echo What excluding cable removes: buildings whose brand files technology 40,
-\echo which would have become cable sites under the first build.
+\echo ===========================================================
+\echo THE CABLE DECISION TABLE. Every brand with OSM buildings that files
+\echo technology 40, with the evidence for telling a rural telco that added
+\echo cable from a cable operator.
 \echo
-SELECT c.brand_name, count(DISTINCT c.osm_id) AS buildings_not_admitted_as_cable
+\echo A historic telephone company shows a SUBSTANTIAL tracts_10 beside its
+\echo tracts_40. A cable operator shows little or none. Where you want the
+\echo buildings admitted as cable, the ruling is one INSERT into
+\echo osm_tech_exception_tbl.
+\echo ===========================================================
+\echo
+SELECT c.provider_id, c.brand_name,
+       count(DISTINCT c.osm_id) AS osm_buildings,
+       (SELECT count(DISTINCT f.tract_geoid) FROM provider_brand_tract_tech_tbl f
+        WHERE f.provider_id = c.provider_id AND f.brand_name = c.brand_name
+          AND f.technology = 10) AS tracts_10,
+       (SELECT count(DISTINCT f.tract_geoid) FROM provider_brand_tract_tech_tbl f
+        WHERE f.provider_id = c.provider_id AND f.brand_name = c.brand_name
+          AND f.technology = 40) AS tracts_40,
+       (SELECT count(DISTINCT f.tract_geoid) FROM provider_brand_tract_tech_tbl f
+        WHERE f.provider_id = c.provider_id AND f.brand_name = c.brand_name
+          AND f.technology = 50) AS tracts_50
 FROM osm_carrier_tbl c
-JOIN brand_tech_tbl bt
-  ON bt.provider_id = c.provider_id AND bt.brand_name = c.brand_name
-WHERE bt.technology = 40
-GROUP BY c.brand_name
-ORDER BY buildings_not_admitted_as_cable DESC
-LIMIT 15;
+WHERE EXISTS (SELECT 1 FROM brand_tech_tbl bt
+              WHERE bt.provider_id = c.provider_id
+                AND bt.brand_name = c.brand_name
+                AND bt.technology = 40)
+GROUP BY c.provider_id, c.brand_name
+ORDER BY osm_buildings DESC
+LIMIT 25;
+
+\echo
+\echo TESTING YOUR RECOLLECTION THAT OSM IS COS ONLY. Buildings attributed to
+\echo a brand that files 40 but NO 10, which cannot be a telephone company.
+\echo If this list is long, telecom=exchange is being used for headends too.
+\echo
+SELECT c.brand_name, c.raw_text AS osm_said, count(DISTINCT c.osm_id) AS buildings
+FROM osm_carrier_tbl c
+WHERE EXISTS (SELECT 1 FROM brand_tech_tbl bt
+              WHERE bt.provider_id = c.provider_id
+                AND bt.brand_name = c.brand_name AND bt.technology = 40)
+  AND NOT EXISTS (SELECT 1 FROM brand_tech_tbl bt
+                  WHERE bt.provider_id = c.provider_id
+                    AND bt.brand_name = c.brand_name AND bt.technology = 10)
+GROUP BY c.brand_name, c.raw_text
+ORDER BY buildings DESC
+LIMIT 20;
 
 DROP TABLE IF EXISTS provider_tech_site_osm_tbl;
 CREATE TABLE provider_tech_site_osm_tbl AS
@@ -271,7 +331,12 @@ WITH osm_site AS (
     JOIN osm_exchange_stage_tbl s ON s.osm_id = c.osm_id
     JOIN brand_tech_tbl bt
       ON bt.provider_id = c.provider_id AND bt.brand_name = c.brand_name
-    JOIN osm_tech_allowed_tbl a ON a.technology = bt.technology
+    WHERE EXISTS (SELECT 1 FROM osm_tech_allowed_tbl a
+                  WHERE a.technology = bt.technology)
+       OR EXISTS (SELECT 1 FROM osm_tech_exception_tbl e
+                  WHERE e.provider_id = c.provider_id
+                    AND e.brand_name = c.brand_name
+                    AND e.technology = bt.technology)
 )
 SELECT row_number() OVER (ORDER BY provider_id, technology, source, city,
                                    osm_id) AS site_key,
