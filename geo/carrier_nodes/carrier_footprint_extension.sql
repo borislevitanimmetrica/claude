@@ -327,7 +327,12 @@ ORDER BY ex.from_brand_key, ex.to_brand_key;
 \echo would have been appended to AT&T without your 32 state list, in states
 \echo where AT&T sells no fibre. Every row here is an error your list caught.
 \echo
-SELECT ctr.state_usps, count(DISTINCT src.tract_geoid) AS tracts_excluded
+-- GROUPED BY RULE, which the first version of this report was not. Each rule
+-- has its own scope, so the Virginia rule legitimately excludes every state
+-- except Virginia. Reporting the union made that look like a national
+-- exclusion by the AT&T rule, which it is not.
+SELECT ex.to_brand_key AS rule_target, ctr.state_usps,
+       count(DISTINCT src.tract_geoid) AS tracts_excluded
 FROM carrier_tract_extension_tbl ex
 JOIN brand_family_key_tbl bsrc ON bsrc.brand_key = ex.from_brand_key
 JOIN carrier_tract_tbl src
@@ -337,22 +342,36 @@ WHERE NOT EXISTS (SELECT 1 FROM carrier_tech_state_scope_tbl sc
                   WHERE sc.brand_key = ex.to_brand_key
                     AND sc.technology = ex.technology
                     AND sc.state_usps = ctr.state_usps)
-GROUP BY ctr.state_usps
-ORDER BY tracts_excluded DESC;
+GROUP BY ex.to_brand_key, ctr.state_usps
+ORDER BY ex.to_brand_key, tracts_excluded DESC;
 
 \echo
 \echo SAFETY CHECK ZERO. No appended tract may sit outside the state scope.
 \echo Any row here is a bug.
 \echo
+-- THIS CHECK WAS WRONG AND REPORTED 2,141 FALSE FAILURES on 2026-11-28.
+-- It joined brand_family_key_tbl on provider_id alone. Provider 130077 files
+-- under both AT&T and Quantum Fiber, so every appended tract produced a
+-- second row keyed quantumfiber, which has no scope, which then failed the
+-- NOT EXISTS. The built data was correct throughout; only the check was
+-- broken. It now tests against the scope of the rule that did the appending,
+-- found through carrier_tract_extension_tbl, rather than against any brand
+-- the receiving provider happens to use.
 SELECT ctr.state_usps, count(*) AS appended_out_of_scope
 FROM carrier_tract_ext_tbl e
 JOIN census_tract_tbl ctr ON ctr.tract_geoid = e.tract_geoid
-JOIN brand_family_key_tbl b ON b.provider_id = e.provider_id
 WHERE e.footprint_source = 'extension'
-  AND NOT EXISTS (SELECT 1 FROM carrier_tech_state_scope_tbl sc
-                  WHERE sc.brand_key = b.brand_key
-                    AND sc.technology = e.technology
-                    AND sc.state_usps = ctr.state_usps)
+  AND NOT EXISTS (
+        SELECT 1
+        FROM carrier_tract_extension_tbl ex
+        JOIN brand_family_key_tbl bdst
+          ON bdst.brand_key = ex.to_brand_key
+         AND bdst.provider_id = e.provider_id
+        JOIN carrier_tech_state_scope_tbl sc
+          ON sc.brand_key = ex.to_brand_key
+         AND sc.technology = ex.technology
+         AND sc.state_usps = ctr.state_usps
+        WHERE ex.technology = e.technology)
 GROUP BY ctr.state_usps;
 
 \echo

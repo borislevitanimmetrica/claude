@@ -185,15 +185,22 @@ ORDER BY coalesce(u.att_fibre_unplaced, 0) DESC,
 \echo whether the column has any variance anywhere, which distinguishes
 \echo "BDC files it this way" from "our loader flattened it".
 \echo
-\echo NOT YET KNOWN which of those two it is. This statement narrows it but
-\echo does not settle it; settling it means reading a raw BDC csv.
+\echo ANSWERED, 2026-11-28. The column is NOT flattened. The loader is fine,
+\echo so CenturyLink fibre being wholly X is real and BDC does assert
+\echo residential availability on it.
+\echo
+\echo MY SAMPLING WAS SLOPPY AND IS NOW FIXED. A bare LIMIT with no ORDER BY
+\echo returns whatever rows the scan reaches first, so two runs gave two
+\echo different answers: X 4,361,197 R 516,793 B 122,010, then R 2,552,564
+\echo X 1,881,904 B 565,532. The conclusion held either way, but a figure
+\echo that changes between runs should not be quoted as a measurement. This
+\echo now counts the whole column, which costs more and means something.
 \echo ===========================================================
 \echo
-SELECT business_residential_code, count(*) AS rows_in_sample
-FROM (SELECT business_residential_code FROM bdc_availability_tbl
-      LIMIT 5000000) q
+SELECT business_residential_code, count(*) AS rows_total
+FROM bdc_availability_tbl
 GROUP BY business_residential_code
-ORDER BY rows_in_sample DESC;
+ORDER BY rows_total DESC;
 
 
 -- ---------------------------------------------------------------------------

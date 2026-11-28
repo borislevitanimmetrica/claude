@@ -184,3 +184,43 @@ BEGIN
     RAISE NOTICE 'all 3 service character assertions pass';
 END
 $service_assert$;
+
+DO $multibrand_assert$
+DECLARE n integer;
+BEGIN
+    -- REGRESSION TEST for the false failure of 2026-11-28. Safety check zero
+    -- joined brand_family_key_tbl on provider_id alone. Provider 130077 files
+    -- under both AT&T and Quantum Fiber, so every appended tract produced an
+    -- extra row keyed quantumfiber, which has no state scope, and the check
+    -- reported 2,141 out-of-scope appends that did not exist. The fixture
+    -- gives 130077 a second brand precisely so this cannot regress unseen.
+    IF NOT EXISTS (SELECT 1 FROM brand_family_key_tbl
+                   WHERE provider_id = 130077 AND brand_key = 'quantumfiber')
+    THEN
+        RAISE EXCEPTION
+          'the fixture no longer gives provider 130077 a second brand, so the multi-brand regression is not being tested at all.';
+    END IF;
+
+    SELECT count(*) INTO n
+    FROM carrier_tract_ext_tbl e
+    JOIN census_tract_tbl ctr ON ctr.tract_geoid = e.tract_geoid
+    WHERE e.footprint_source = 'extension'
+      AND NOT EXISTS (
+            SELECT 1
+            FROM carrier_tract_extension_tbl ex
+            JOIN brand_family_key_tbl bdst
+              ON bdst.brand_key = ex.to_brand_key
+             AND bdst.provider_id = e.provider_id
+            JOIN carrier_tech_state_scope_tbl sc
+              ON sc.brand_key = ex.to_brand_key
+             AND sc.technology = ex.technology
+             AND sc.state_usps = ctr.state_usps
+            WHERE ex.technology = e.technology);
+    IF n <> 0 THEN
+        RAISE EXCEPTION
+          'safety check zero reports % out-of-scope appends. Either the append really is out of scope, or the check has regressed to keying on any brand of the provider rather than the brand the rule names.', n;
+    END IF;
+
+    RAISE NOTICE 'multi-brand regression assertion passes';
+END
+$multibrand_assert$;

@@ -188,3 +188,15 @@ INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
 -- covers technology 10, so AT&T must not inherit it.
 INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
  (130228, 10, '30001000100');
+
+-- Provider 130077 files under a SECOND brand, Quantum Fiber, with no state
+-- scope of its own. This is not decoration: on 2026-11-28 it caused safety
+-- check zero to report 2,141 out-of-scope appends that did not exist, because
+-- the check keyed on any brand of the receiving provider instead of the brand
+-- the rule names. Keeping it here keeps that bug from coming back unseen.
+INSERT INTO bdc_carrier_tbl (frn, provider_id, brand_name) VALUES
+ ('0004', 130077, 'Quantum Fiber');
+INSERT INTO brand_family_key_tbl (provider_id, brand_name, brand_key, family)
+VALUES (130077, 'Quantum Fiber', 'quantumfiber', NULL);
+INSERT INTO brand_tech_tbl (provider_id, brand_name, technology) VALUES
+ (130077, 'Quantum Fiber', 50);
