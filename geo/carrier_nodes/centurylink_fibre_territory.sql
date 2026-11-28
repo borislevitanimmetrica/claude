@@ -60,7 +60,7 @@ $precheck$;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 1 of 3. THE DECISIVE TEST. Does AT&T file fibre inside
+\echo STATEMENT 1 of 4. THE DECISIVE TEST. Does AT&T file fibre inside
 \echo CenturyLink incumbent territory. EXPECT UNDER A MINUTE.
 \echo
 \echo Incumbency is taken as the copper footprint, because the incumbent owns
@@ -129,7 +129,7 @@ ORDER BY c.cl_copper_tracts DESC;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 2 of 3. Where the 2,824 unplaced AT&T fibre tracts actually
+\echo STATEMENT 2 of 4. Where the 2,824 unplaced AT&T fibre tracts actually
 \echo are, against where the CenturyLink buildings actually are. EXPECT
 \echo UNDER A MINUTE.
 \echo
@@ -174,7 +174,7 @@ ORDER BY coalesce(u.att_fibre_unplaced, 0) DESC,
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 3 of 3. The business and residential code, which turned out
+\echo STATEMENT 3 of 4. The business and residential code, which turned out
 \echo to carry no signal at all. EXPECT UNDER FIVE SECONDS.
 \echo
 \echo Every fibre row for both carriers came back as X, both business and
@@ -194,3 +194,92 @@ FROM (SELECT business_residential_code FROM bdc_availability_tbl
       LIMIT 5000000) q
 GROUP BY business_residential_code
 ORDER BY rows_in_sample DESC;
+
+
+-- ---------------------------------------------------------------------------
+-- STATEMENT 4. RECONCILING A CONTRADICTION BETWEEN MY OWN TWO QUERIES.
+--
+-- In the run of 2026-11-28 statement 1 reported AT&T filing ZERO fibre tracts
+-- in Utah, while statement 2 reported 511 UNPLACED AT&T fibre tracts in Utah.
+-- Both cannot be true, so at least one of those queries is measuring
+-- something other than what its heading claims. The same disagreement shows
+-- in Washington, Oregon and Nebraska.
+--
+-- THE LIKELY CAUSE, and it is a hypothesis until this statement runs.
+-- Statement 1 selects on BRAND, by carrier_name_compact(brand_name) = 'att'.
+-- Statement 2 selects on PROVIDER id, because step4_osm_tbl inherits
+-- carrier_tract_tbl, which is built per provider. If AT&T's provider files
+-- some of its fibre under a brand string whose compact key is not exactly
+-- 'att', then the brand query misses it and the provider query does not.
+--
+-- WHY IT MATTERS RATHER THAN BEING A CURIOSITY. Three things rest on it.
+-- The reading column in statement 1 may be wrong: a state marked "AT&T
+-- absent, snapshot predates the sale" could simply be a state where AT&T
+-- files under another brand name, which would reverse the conclusion.
+-- The extension rules are written on brand keys but resolve to provider ids,
+-- so the same gap decides what they actually reach.
+-- And it bears on the 18 providers already known to file two brand spellings
+-- for one compact key, which boris asked to have collapsed.
+--
+-- READ ONLY.
+-- ---------------------------------------------------------------------------
+
+\echo
+\echo ===========================================================
+\echo STATEMENT 4 of 4. Every brand name AT&T and CenturyLink file under,
+\echo with the fibre tracts behind each. EXPECT UNDER A MINUTE.
+\echo
+\echo If a provider shows several brand names, the brand level queries above
+\echo undercount it and their state readings cannot be trusted as they stand.
+\echo ===========================================================
+\echo
+WITH prov AS (
+    SELECT DISTINCT b.provider_id
+    FROM bdc_carrier_tbl b
+    WHERE carrier_name_compact(b.brand_name) IN ('att', 'centurylink')
+      AND b.provider_id IS NOT NULL
+)
+SELECT b.provider_id, b.brand_name,
+       carrier_name_compact(b.brand_name) AS brand_key,
+       count(DISTINCT f.tract_geoid) FILTER (WHERE f.technology = 50)
+         AS fibre_tracts,
+       count(DISTINCT f.tract_geoid) FILTER (WHERE f.technology = 10)
+         AS copper_tracts
+FROM prov p
+JOIN bdc_carrier_tbl b ON b.provider_id = p.provider_id
+LEFT JOIN provider_brand_tract_tech_tbl f
+  ON f.provider_id = b.provider_id AND f.brand_name = b.brand_name
+WHERE b.brand_name IS NOT NULL
+GROUP BY b.provider_id, b.brand_name
+ORDER BY b.provider_id, fibre_tracts DESC;
+
+\echo
+\echo THE UTAH CASE DIRECTLY. Fibre tracts in Utah for every brand of every
+\echo provider that files any fibre there, so the 0 against 511 disagreement
+\echo resolves to a named brand rather than staying a puzzle.
+\echo
+SELECT b.provider_id, b.brand_name,
+       carrier_name_compact(b.brand_name) AS brand_key,
+       count(DISTINCT f.tract_geoid) AS utah_fibre_tracts
+FROM provider_brand_tract_tech_tbl f
+JOIN bdc_carrier_tbl b
+  ON b.provider_id = f.provider_id AND b.brand_name = f.brand_name
+JOIN census_tract_tbl t ON t.tract_geoid = f.tract_geoid
+WHERE f.technology = 50 AND t.state_usps = 'UT'
+GROUP BY b.provider_id, b.brand_name
+ORDER BY utah_fibre_tracts DESC
+LIMIT 20;
+
+\echo
+\echo AND THE PROVIDER LEVEL COUNT FOR THE SAME STATE, which is what step 4
+\echo actually used. If this exceeds the sum above, the gap is brands that
+\echo carrier_tract_tbl includes and the brand level queries dropped.
+\echo
+SELECT ct.provider_id, count(DISTINCT ct.tract_geoid) AS utah_fibre_tracts
+FROM carrier_tract_tbl ct
+JOIN census_tract_tbl t ON t.tract_geoid = ct.tract_geoid
+WHERE ct.technology = 50 AND t.state_usps = 'UT'
+  AND ct.provider_id IN (SELECT DISTINCT b.provider_id FROM bdc_carrier_tbl b
+                         WHERE carrier_name_compact(b.brand_name) = 'att'
+                           AND b.provider_id IS NOT NULL)
+GROUP BY ct.provider_id;

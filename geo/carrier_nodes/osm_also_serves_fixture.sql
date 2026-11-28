@@ -93,10 +93,12 @@ INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
 INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
  (130228, 10, '08001000100');
 
--- A CenturyLink fibre tract in MONTANA, which is NOT among the 32 states
--- Boris listed for AT&T retail fibre. CenturyLink is the incumbent there, so
--- this is the real case, and the state scope must refuse to append it. Before
--- the scope existed, the extension would have handed this to AT&T.
+-- A CenturyLink fibre tract in MONTANA. This case INVERTED. Boris first gave
+-- a 32 state list that omitted Montana, so this was the refusal case. He then
+-- corrected it: "Montana, Wyoming, North Dakota, and South Dakota: AT&T
+-- Fiber." So Montana must now be APPENDED to AT&T, and the refusal case moved
+-- to a state outside both scopes further down. He also said CenturyLink still
+-- operates DSL in those four, which is why the rule is technology 50 only.
 INSERT INTO census_tract_tbl
        (tract_geoid, county_geoid, state_usps, aland_sqmi, lat, lon)
 VALUES ('30001000100', '30001', 'MT', 50.0, 46.000, -112.000);
@@ -144,3 +146,45 @@ VALUES
  ('99029999999', '99029', 'UT', 1.0, 38.0, -98.0),
  ('99030999999', '99030', 'WA', 1.0, 38.0, -98.0),
  ('99031999999', '99031', 'WI', 1.0, 38.0, -98.0);
+
+-- Brightspeed, the operator Boris named for Virginia.
+INSERT INTO bdc_carrier_tbl (frn, provider_id, brand_name) VALUES
+ ('0003', 470022, 'Brightspeed');
+INSERT INTO brand_family_key_tbl (provider_id, brand_name, brand_key, family)
+VALUES (470022, 'Brightspeed', 'brightspeed', NULL);
+INSERT INTO brand_tech_tbl (provider_id, brand_name, technology) VALUES
+ (470022, 'Brightspeed', 10), (470022, 'Brightspeed', 50);
+
+-- Remaining scope states, so the transcription guard can check all 36 plus
+-- Virginia against census_tract_tbl. Montana already has a tract above.
+INSERT INTO census_tract_tbl
+       (tract_geoid, county_geoid, state_usps, aland_sqmi, lat, lon)
+VALUES ('56001999999', '56001', 'WY', 1.0, 43.0, -107.0),
+       ('38001999999', '38001', 'ND', 1.0, 47.0, -100.0),
+       ('46001999999', '46001', 'SD', 1.0, 44.0, -100.0);
+
+-- VIRGINIA. CenturyLink fibre here must go to Brightspeed and NOT to AT&T,
+-- since Virginia is outside AT&T's 36 and inside Brightspeed's scope of one.
+INSERT INTO census_tract_tbl
+       (tract_geoid, county_geoid, state_usps, aland_sqmi, lat, lon)
+VALUES ('51001000100', '51001', 'VA', 8.0, 37.500, -77.400);
+INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
+ (130228, 50, '51001000100');
+
+-- THE REFUSAL CASE, now that Montana is in scope. A CenturyLink fibre tract
+-- in a state that appears in NEITHER scope, so no rule may append it and it
+-- must land in the ruling queue instead.
+--
+-- CONSTRUCTED, not a claim. West Virginia is used because it is absent from
+-- both scopes. This fixture asserts nothing about whether CenturyLink really
+-- has fibre there; the point is that an unruled state is refused.
+INSERT INTO census_tract_tbl
+       (tract_geoid, county_geoid, state_usps, aland_sqmi, lat, lon)
+VALUES ('54001000100', '54001', 'WV', 9.0, 39.000, -80.000);
+INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
+ (130228, 50, '54001000100');
+
+-- CenturyLink DSL in Montana, which Boris says it still operates. No rule
+-- covers technology 10, so AT&T must not inherit it.
+INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
+ (130228, 10, '30001000100');

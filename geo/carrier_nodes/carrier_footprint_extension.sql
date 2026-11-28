@@ -86,7 +86,9 @@ INSERT INTO carrier_tract_extension_tbl
 SELECT v.f, v.t, v.tech, v.note
 FROM (VALUES
  ('centurylink', 'att', 50::smallint,
-  'boris 2026-11-28: the CenturyLink residential fibre business kept its naming, which will change slowly if at all, and should be appended to AT&T native footprint as an extension. Technology 50 only, because AT&T bought the fibre and not the copper.')
+  'boris 2026-11-28: the CenturyLink residential fibre business kept its naming, which will change slowly if at all, and should be appended to AT&T native footprint as an extension. Technology 50 only, because AT&T bought the fibre and not the copper. He later added that CenturyLink no longer operates ANY residential fibre.'),
+ ('centurylink', 'brightspeed', 50::smallint,
+  'boris 2026-11-28: Virginia fibre is now operated by Brightspeed, not AT&T. Bounded to Virginia by the state scope, because Virginia is the only Brightspeed state he has ruled on.')
 ) AS v(f, t, tech, note)
 WHERE NOT EXISTS (SELECT 1 FROM carrier_tract_extension_tbl k
                   WHERE k.from_brand_key = v.f
@@ -129,27 +131,62 @@ CREATE TABLE IF NOT EXISTS carrier_tech_state_scope_tbl (
 COMMENT ON TABLE carrier_tech_state_scope_tbl IS
 'States where a carrier actually sells a technology at retail, used to bound an appended footprint. Only boris adds rows.';
 
+-- THE LIST WAS CORRECTED ONCE. boris first gave 32 states, then, when I
+-- named the CenturyLink incumbent states that were absent from it, said:
+--   "Montana, Wyoming, North Dakota, and South Dakota: AT&T Fiber. The list
+--    of states didn't include these."
+-- So AT&T fibre is 36 states, the 32 he listed plus those four. The four are
+-- marked with their own note so the correction is visible in the data and not
+-- just in this comment.
 INSERT INTO carrier_tech_state_scope_tbl (brand_key, technology, state_usps, note)
-SELECT 'att', 50::smallint, v.st,
-       'boris 2026-11-28: AT&T currently offers retail fibre internet across 32 states, 21 before acquisitions.'
+SELECT 'att', 50::smallint, v.st, n.note
 FROM (VALUES
- ('AL'), ('AZ'), ('AR'), ('CA'), ('CO'), ('FL'), ('GA'), ('ID'),
- ('IL'), ('IN'), ('IA'), ('KS'), ('KY'), ('LA'), ('MI'), ('MN'),
- ('MS'), ('MO'), ('NE'), ('NV'), ('NM'), ('NC'), ('OH'), ('OK'),
- ('OR'), ('PA'), ('SC'), ('TN'), ('TX'), ('UT'), ('WA'), ('WI')
-) AS v(st)
+ ('AL', 1), ('AZ', 1), ('AR', 1), ('CA', 1), ('CO', 1), ('FL', 1),
+ ('GA', 1), ('ID', 1), ('IL', 1), ('IN', 1), ('IA', 1), ('KS', 1),
+ ('KY', 1), ('LA', 1), ('MI', 1), ('MN', 1), ('MS', 1), ('MO', 1),
+ ('NE', 1), ('NV', 1), ('NM', 1), ('NC', 1), ('OH', 1), ('OK', 1),
+ ('OR', 1), ('PA', 1), ('SC', 1), ('TN', 1), ('TX', 1), ('UT', 1),
+ ('WA', 1), ('WI', 1),
+ ('MT', 2), ('WY', 2), ('ND', 2), ('SD', 2)
+) AS v(st, src)
+CROSS JOIN LATERAL (SELECT CASE WHEN v.src = 1
+  THEN 'boris 2026-11-28: AT&T offers retail fibre across these states, 21 before acquisitions.'
+  ELSE 'boris 2026-11-28, correcting the list: Montana, Wyoming, North Dakota and South Dakota are AT&T Fiber and were missing from it. CenturyLink still operates DSL in all four, so this applies to technology 50 only.'
+  END AS note) n
 WHERE NOT EXISTS (SELECT 1 FROM carrier_tech_state_scope_tbl k
                   WHERE k.brand_key = 'att' AND k.technology = 50
                     AND k.state_usps = v.st);
+
+-- boris: "Viriginia: now operated by Brightspeed." So Virginia's fibre is not
+-- AT&T's. It gets its own rule rather than being lumped in, because the
+-- operator is a different company.
+--
+-- ONLY VIRGINIA IS CLAIMED HERE. Brightspeed took over CenturyLink lines in
+-- more states than Virginia, but Virginia is the only one boris has ruled on,
+-- and the remaining CenturyLink fibre states are listed in the ruling queue
+-- at the end of this file rather than guessed at.
+INSERT INTO carrier_tech_state_scope_tbl (brand_key, technology, state_usps, note)
+SELECT 'brightspeed', 50::smallint, 'VA',
+       'boris 2026-11-28: Virginia fibre is now operated by Brightspeed, not AT&T.'
+WHERE NOT EXISTS (SELECT 1 FROM carrier_tech_state_scope_tbl k
+                  WHERE k.brand_key = 'brightspeed' AND k.technology = 50
+                    AND k.state_usps = 'VA');
 
 DO $scope_check$
 DECLARE n integer; bad text;
 BEGIN
     SELECT count(*) INTO n FROM carrier_tech_state_scope_tbl
     WHERE brand_key = 'att' AND technology = 50;
-    IF n <> 32 THEN
+    IF n <> 36 THEN
         RAISE EXCEPTION
-          'the AT&T fibre scope holds % states, and boris said 32. A transcription slip. Nothing was built.', n;
+          'the AT&T fibre scope holds % states, expected 36, being the 32 boris listed plus the Montana, Wyoming, North Dakota and South Dakota he added when correcting it. A transcription slip. Nothing was built.', n;
+    END IF;
+
+    SELECT count(*) INTO n FROM carrier_tech_state_scope_tbl
+    WHERE brand_key = 'brightspeed' AND technology = 50;
+    IF n <> 1 THEN
+        RAISE EXCEPTION
+          'the Brightspeed fibre scope holds % states, expected 1, Virginia being the only one boris has ruled on. Nothing was built.', n;
     END IF;
 
     SELECT string_agg(s.state_usps, ', ') INTO bad
@@ -173,7 +210,7 @@ BEGIN
           'these extension rules have no state scope, and a scope is mandatory so that an append cannot go national by default: %. Nothing was built.',
           bad;
     END IF;
-    RAISE NOTICE 'state scope checks passed, 32 states';
+    RAISE NOTICE 'state scope checks passed, 36 AT&T states and 1 Brightspeed state';
 END
 $scope_check$;
 
@@ -338,3 +375,55 @@ LIMIT 10;
 SELECT (SELECT count(*) FROM carrier_tract_tbl) AS carrier_tract_tbl_rows,
        (SELECT count(*) FROM carrier_tract_ext_tbl WHERE footprint_source = 'native')
          AS native_rows;
+
+\echo
+\echo ===========================================================
+\echo THE RULING QUEUE. CenturyLink fibre tracts in states that NO rule
+\echo covers, so we do not know who operates the fibre.
+\echo
+\echo You said CenturyLink no longer operates ANY residential fibre. If that
+\echo is so then every row here has an operator we have not named, and each
+\echo state needs one word from you: AT&T, Brightspeed, or someone else.
+\echo Until then these tracts stay with CenturyLink alone.
+\echo ===========================================================
+\echo
+SELECT ctr.state_usps,
+       count(DISTINCT src.tract_geoid) AS centurylink_fibre_tracts
+FROM carrier_tract_tbl src
+JOIN brand_family_key_tbl b
+  ON b.provider_id = src.provider_id AND b.brand_key = 'centurylink'
+JOIN census_tract_tbl ctr ON ctr.tract_geoid = src.tract_geoid
+WHERE src.technology = 50
+  AND NOT EXISTS (SELECT 1
+                  FROM carrier_tract_extension_tbl ex
+                  JOIN carrier_tech_state_scope_tbl sc
+                    ON sc.brand_key = ex.to_brand_key
+                   AND sc.technology = ex.technology
+                  WHERE ex.from_brand_key = 'centurylink'
+                    AND ex.technology = src.technology
+                    AND sc.state_usps = ctr.state_usps)
+GROUP BY ctr.state_usps
+ORDER BY centurylink_fibre_tracts DESC;
+
+\echo
+\echo ===========================================================
+\echo WHICH PROVIDER IDS AND BRAND NAMES THIS RULE ACTUALLY TOUCHES.
+\echo
+\echo Read this carefully. The rules are written against compact brand keys,
+\echo but carrier_tract_tbl is keyed on PROVIDER id, and one provider can
+\echo file under several brand names. So a rule naming the key att reaches
+\echo that provider entire fibre footprint, including tracts it files under
+\echo other brand names. That is almost certainly what you want, but it is
+\echo not what the rule literally says, so it is printed rather than assumed.
+\echo ===========================================================
+\echo
+SELECT ex.from_brand_key, ex.to_brand_key, ex.technology,
+       b.provider_id, b.brand_name,
+       carrier_name_compact(b.brand_name) AS brand_key
+FROM carrier_tract_extension_tbl ex
+JOIN brand_family_key_tbl bk ON bk.brand_key = ex.to_brand_key
+JOIN bdc_carrier_tbl b ON b.provider_id = bk.provider_id
+WHERE b.brand_name IS NOT NULL
+GROUP BY ex.from_brand_key, ex.to_brand_key, ex.technology,
+         b.provider_id, b.brand_name
+ORDER BY ex.to_brand_key, b.provider_id, b.brand_name;

@@ -85,38 +85,70 @@ $assert$;
 DO $scope_assert$
 DECLARE n integer;
 BEGIN
-    -- Montana is not among the 32 states, so it must NOT be appended.
-    IF EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
-               WHERE provider_id = 130077 AND technology = 50
-                 AND tract_geoid = '30001000100') THEN
-        RAISE EXCEPTION
-          'a Montana fibre tract was appended to AT&T. The state scope failed, and AT&T sells no fibre in Montana.';
-    END IF;
-
-    -- CenturyLink must still hold its Montana tract.
-    IF NOT EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
-                   WHERE provider_id = 130228 AND technology = 50
-                     AND tract_geoid = '30001000100'
-                     AND footprint_source = 'native') THEN
-        RAISE EXCEPTION
-          'CenturyLink lost its Montana tract. The scope must bound the append, not delete the original.';
-    END IF;
-
-    -- Colorado IS among the 32, so it must still be appended.
+    -- MONTANA. This assertion is inverted from its first version. Boris
+    -- corrected his own 32 state list to include Montana, Wyoming, North
+    -- Dakota and South Dakota as AT&T Fiber, so Montana must now be APPENDED.
     IF NOT EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
                    WHERE provider_id = 130077 AND technology = 50
-                     AND tract_geoid = '08001000200'
+                     AND tract_geoid = '30001000100'
                      AND footprint_source = 'extension') THEN
         RAISE EXCEPTION
-          'the Colorado fibre tract was not appended, but CO is among the 32 states. The scope is too strict.';
+          'the Montana fibre tract was not appended to AT&T, but boris corrected his list to include MT as AT&T Fiber.';
+    END IF;
+
+    -- Montana DSL must NOT move. Boris: CenturyLink still operates DSL there.
+    IF EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
+               WHERE provider_id = 130077 AND technology = 10
+                 AND tract_geoid = '30001000100') THEN
+        RAISE EXCEPTION
+          'AT&T inherited Montana DSL. CenturyLink still operates DSL in Montana and the rule is technology 50 only.';
+    END IF;
+
+    -- VIRGINIA goes to Brightspeed, not AT&T.
+    IF NOT EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
+                   WHERE provider_id = 470022 AND technology = 50
+                     AND tract_geoid = '51001000100'
+                     AND footprint_source = 'extension') THEN
+        RAISE EXCEPTION
+          'the Virginia fibre tract was not appended to Brightspeed, which boris named as its operator.';
+    END IF;
+    IF EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
+               WHERE provider_id = 130077 AND technology = 50
+                 AND tract_geoid = '51001000100') THEN
+        RAISE EXCEPTION
+          'AT&T was given the Virginia fibre tract. Virginia is Brightspeed and is outside AT&T 36 state scope.';
+    END IF;
+
+    -- AN UNRULED STATE must be refused by every rule.
+    IF EXISTS (SELECT 1 FROM carrier_tract_ext_tbl
+               WHERE technology = 50 AND tract_geoid = '54001000100'
+                 AND footprint_source = 'extension') THEN
+        RAISE EXCEPTION
+          'a fibre tract in a state covered by NO rule was appended. An unruled state must be refused and left in the ruling queue.';
+    END IF;
+
+    -- CenturyLink keeps all of it, in every case.
+    SELECT count(*) INTO n FROM carrier_tract_ext_tbl
+    WHERE provider_id = 130228 AND technology = 50
+      AND tract_geoid IN ('30001000100', '51001000100', '54001000100')
+      AND footprint_source = 'native';
+    IF n <> 3 THEN
+        RAISE EXCEPTION
+          'CenturyLink retained only % of its 3 fibre tracts. The ruling is append, not move.', n;
     END IF;
 
     SELECT count(*) INTO n FROM carrier_tech_state_scope_tbl
     WHERE brand_key = 'att' AND technology = 50;
-    IF n <> 32 THEN
-        RAISE EXCEPTION 'the AT&T fibre scope holds % states, expected 32.', n;
+    IF n <> 36 THEN
+        RAISE EXCEPTION 'the AT&T fibre scope holds % states, expected 36.', n;
     END IF;
 
-    RAISE NOTICE 'all 4 state scope assertions pass';
+    SELECT count(*) INTO n FROM carrier_tech_state_scope_tbl
+    WHERE brand_key = 'brightspeed' AND technology = 50;
+    IF n <> 1 THEN
+        RAISE EXCEPTION 'the Brightspeed fibre scope holds % states, expected 1.', n;
+    END IF;
+
+    RAISE NOTICE 'all 8 state scope assertions pass';
 END
 $scope_assert$;
