@@ -473,7 +473,8 @@ INSERT INTO carrier_name_regression_tbl VALUES
  ('State of Alaska','Fibre Alaska','reject','boris 2026-11-23: no relation to any Alaska carrier'),
  -- The control for that ruling. A real carrier named after the state must
  -- still reach its own brand, so the fix cannot be a stopword on alaska.
- ('Alaska Communications System','ALASKA COMMUNICATIONS','needs_pairing','same company, both reduce to the state name'),
+ ('Alaska Communications System','ALASKA COMMUNICATIONS','accept_recorded','same company, both reduce to the state name'),
+ ('Citizens Telephone Cooperative','Citizens Telephone Corporation','needs_pairing','boris 2026-11-26: the LLM would not decide this one, so it waits for you'),
  ('Wave Broadband','Wave 7 Communications','reject','boris: research case by case'),
  ('United States Department of Defense','United Communications','reject','boris: United is a modifier'),
  ('United States Department of Defense','United Fiber','reject','boris: United is a modifier'),
@@ -487,18 +488,18 @@ INSERT INTO carrier_name_regression_tbl VALUES
  ('Windstream Communications LLC','Georgia Windstream, LLC.','reject','subsidiary reached by one word'),
  -- These must keep working.
  ('Cox Communications Inc.','Cox Communications','accept_complete','same company'),
- ('Frontier Communications Solutions','Frontier','needs_pairing','same company'),
- ('AT&T Enterprises, LLC','AT&T','needs_pairing','same company'),
+ ('Frontier Communications Solutions','Frontier','accept_recorded','same company'),
+ ('AT&T Enterprises, LLC','AT&T','accept_recorded','same company'),
  ('123.Net, Inc.','123.NET Inc','accept_complete','same company'),
- ('Windstream Communications LLC','Windstream','needs_pairing','same company'),
+ ('Windstream Communications LLC','Windstream','accept_recorded','same company'),
  ('Verizon Business','Verizon','accept_recorded','same company'),
- ('CenturyLink Communications, LLC','CenturyLink','needs_pairing','same company'),
- ('Zayo Bandwidth','ZAYO GROUP LLC','needs_pairing','same company'),
- ('Cogent Communications','Cogent Communication','needs_pairing','same company'),
- ('Google LLC','Google Fiber','needs_pairing','same company'),
+ ('CenturyLink Communications, LLC','CenturyLink','accept_recorded','same company'),
+ ('Zayo Bandwidth','ZAYO GROUP LLC','accept_recorded','same company'),
+ ('Cogent Communications','Cogent Communication','accept_recorded','same company'),
+ ('Google LLC','Google Fiber','accept_recorded','same company'),
  ('USA COMMUNICATIONS','USA COMMUNICATIONS','accept_complete','identical'),
  ('CABLE ONE, INC.','Cable One','accept_complete','same company, suffix dropped'),
- ('T-Mobile USA, Inc.','T-Mobile','needs_pairing','same company'),
+ ('T-Mobile USA, Inc.','T-Mobile','accept_recorded','same company'),
  ('TDS TELECOM','TDS Telecom','accept_complete','identical'),
  ('Breezeline','Breezeline','accept_complete','identical');
 
@@ -1477,6 +1478,13 @@ WITH todo AS (
     SELECT DISTINCT t.asn, b.brand_name, b.provider_id
     FROM todo t JOIN brand b
       ON carrier_name_compact(b.brand_name) = carrier_name_compact(t.as_operator)
+    UNION
+    SELECT DISTINCT t.asn, b.brand_name, b.provider_id
+    FROM todo t
+    JOIN carrier_alias_tbl al
+      ON al.ipapi_key = carrier_name_compact(t.as_operator)
+     AND al.status IN ('confirmed', 'llm')
+    JOIN brand b ON b.brand_name = al.bdc_side
 ), fp AS (
     -- How big the candidate brand's footprint is, PER TECHNOLOGY and over
     -- the wireline technologies only.
