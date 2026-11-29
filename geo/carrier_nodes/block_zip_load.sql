@@ -135,7 +135,7 @@ FROM (SELECT geoid_block
       HAVING count(DISTINCT geoid_zcta) > 1) q;
 
 \echo
-\echo And whether a block's part area equals its whole area, which is the
+\echo And whether the part area of a block equals its whole area, which is
 \echo same question asked a second way.
 \echo
 SELECT CASE WHEN arealand_part = arealand_block THEN 'a. part equals whole, not split'

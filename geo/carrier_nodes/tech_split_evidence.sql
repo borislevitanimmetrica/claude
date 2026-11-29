@@ -144,7 +144,7 @@ LIMIT 20;
 \echo STATEMENT 3 of 6. Rebuild the sites with the evidence-based rule, under
 \echo a new name. EXPECT TWO TO FOUR MINUTES.
 \echo
-\echo A node is restricted to its ASN's technology ONLY where its brand shows
+\echo A node is restricted to the technology of its ASN ONLY where the brand
 \echo more than one verdict. Everywhere else the brand fan-out is unchanged.
 \echo ===========================================================
 \echo

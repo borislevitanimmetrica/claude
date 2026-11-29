@@ -427,7 +427,7 @@ FROM step4_carrier_tract_site_tbl GROUP BY 1 ORDER BY 1;
 \echo
 \echo For each census tract, the nearest and second-nearest serving site of
 \echo ANY carrier. This cannot answer "which carrier serves this tract",
-\echo which is step 4's actual question; it measures whether step 5's
+\echo which is the actual question for step 4; it measures whether the
 \echo twice-the-distance rule can discriminate.
 \echo
 \echo A BOUNDING BOX PREFILTER IS USED. There are 85,396 tracts and some

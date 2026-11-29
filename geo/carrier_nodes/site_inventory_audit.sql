@@ -362,7 +362,7 @@ LIMIT 40;
 \echo
 \echo ================================================================
 \echo WHY NO SITE IS AT FACILITY GRADE. Not a bug. node_location.sql
-\echo assigns facility ONLY from the ITDK 'ix' method, which locates a
+\echo assigns facility ONLY from the ITDK ix method, which locates a
 \echo router inside an internet exchange. Access routers are not in
 \echo exchanges, so the serving sites of a carrier never carry that
 \echo grade. Every site here is operator_named or site_subcity, which

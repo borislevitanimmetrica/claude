@@ -1,3 +1,53 @@
+-- ===========================================================================
+-- RETRACTED 2026-11-28, BY THE OUTPUT OF THIS VERY FILE. The theory set out
+-- below is WRONG. It is kept rather than deleted because the refutation is
+-- more useful than a clean file, and because the error was mine.
+--
+-- THE THEORY WAS: Quantum Fiber sits under AT&T provider id, therefore the
+-- acquired residential fibre is already inside AT&T footprint, therefore the
+-- extension appends CenturyLink RETAINED BUSINESS fibre and is a mistake.
+--
+-- WHAT REFUTES IT, all three from the run of this file:
+--
+-- 1. THE DECISIVE ONE. AT&T and Quantum Fiber together cover 32 states, not
+--    36. In Montana, Wyoming, North Dakota and South Dakota BOTH file ZERO
+--    fibre tracts, and only CenturyLink files any: 127, 59, 52 and 77. Those
+--    are exactly the four states boris added when correcting his own list to
+--    36. So in the four states where AT&T demonstrably sells fibre, the only
+--    carrier filing it is CenturyLink. The acquired network is still under
+--    the CenturyLink name in BDC, which is what boris said, and the
+--    extension is the mechanism that makes those four states appear at all.
+--    32 filed plus 4 reached only through the extension is 36, his number.
+--
+-- 2. MY URBAN PROXY POINTED THE OTHER WAY and I had it backwards. Median
+--    land area is CenturyLink 10.25 square miles against Quantum Fiber 1.04.
+--    Business and metro ring fibre lives in SMALL dense urban tracts, so on
+--    my own stated proxy the small-tract carrier is the business-like one,
+--    and that is Quantum Fiber, which is certainly residential. The proxy
+--    measures population density, not land use, so it cannot separate
+--    business from residential at all. What it does show is that
+--    CenturyLink named fibre is RURAL and Quantum Fiber is urban, consistent
+--    with one being ILEC territory and the other a greenfield city build.
+--    Statement 3 was a badly conceived test and is marked as such below.
+--
+-- 3. THE 65.2 km MEDIAN IS NOT EVIDENCE OF ERROR. I offered it as a sign the
+--    appended tracts were wrong. Given point 2, those tracts are rural, with
+--    a median land area ten times the Quantum Fiber figure, so a long
+--    distance to the nearest exchange is what rural territory looks like.
+--
+-- AND THE ARGUMENT I SHOULD HAVE TESTED THE THEORY AGAINST BEFORE RAISING
+-- IT, which boris supplied: the Quantum Fiber and CenturyLink residential
+-- acquisitions are DIFFERENT TRANSACTIONS and need not be handled alike as
+-- to naming, and an immediate re-registration of CenturyLink assets to AT&T
+-- in ARIN and the FCC would be both unexpected and technically demanding.
+-- My theory silently required exactly that re-registration to have already
+-- happened. I treated one brand appearing under one provider id as proof of
+-- a general renaming, which it is not.
+--
+-- CONSEQUENCE: the footprint extension and the also-serves rule both STAND.
+-- Nothing is reverted.
+-- ===========================================================================
+
 -- ---------------------------------------------------------------------------
 -- QUANTUM FIBER IS ALREADY FILED UNDER AT&T, WHICH MAY MAKE THE FOOTPRINT
 -- EXTENSION A MISTAKE.
@@ -117,7 +167,7 @@ WHERE f.technology = 50
 \echo tracts or different ones. EXPECT UNDER A MINUTE.
 \echo
 \echo Nearly disjoint means CenturyLink retained business fibre in different
-\echo places from the residential fibre that left, which is boris's account
+\echo places from the residential fibre that left, which is the account he gave
 \echo and makes the extension an appending of business territory.
 \echo ===========================================================
 \echo
@@ -147,10 +197,14 @@ SELECT (SELECT count(*) FROM qf) AS quantum_fiber_tracts,
 \echo STATEMENT 3 of 4. How urban the two footprints are, as a second line of
 \echo evidence on business against residential. EXPECT UNDER A MINUTE.
 \echo
-\echo Business and metro ring fibre concentrates in small dense tracts.
-\echo Residential fibre spreads across larger ones. This is suggestive only,
-\echo NOT a test, and it is labelled that way because tract size is a weak
-\echo proxy for land use.
+\echo THIS TEST WAS BADLY CONCEIVED AND ITS RESULT REFUTED MY OWN THEORY.
+\echo I claimed small dense tracts indicate business and metro ring fibre.
+\echo The result was CenturyLink 10.25 square miles against Quantum Fiber
+\echo 1.04, so by my own proxy the business-like carrier is Quantum Fiber,
+\echo which is plainly a residential brand. Tract area measures POPULATION
+\echo DENSITY, not land use, and cannot separate business from residential.
+\echo What it does show is that CenturyLink named fibre is RURAL and Quantum
+\echo Fiber is urban, which fits ILEC territory against a city build.
 \echo ===========================================================
 \echo
 WITH tagged AS (
