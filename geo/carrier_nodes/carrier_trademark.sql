@@ -113,6 +113,8 @@ WHERE NOT EXISTS (SELECT 1 FROM carrier_trademark_tbl k WHERE k.mark = v.mark);
 SELECT coalesce(r.basis, 'registrant not scored at all') AS basis,
        count(DISTINCT o.node_ip) AS nodes,
        count(DISTINCT o.registrant) AS registrants
+-- forward-ref-ok: reads the table as it stands, built by carrier_asn_match.sql,
+-- to report the BEFORE state. The rebuild later in this file is the point.
 FROM node_out_of_scope_tbl o
 LEFT JOIN registrant_carrier_tbl r ON r.registrant = o.registrant
 GROUP BY 1
@@ -123,6 +125,7 @@ ORDER BY nodes DESC;
 \echo
 SELECT k.registrant, k.note, count(DISTINCT o.node_ip) AS nodes
 FROM carrier_registrant_ruling_tbl k
+-- forward-ref-ok: same BEFORE state as above.
 LEFT JOIN node_out_of_scope_tbl o ON o.registrant = k.registrant
 WHERE k.in_scope IS FALSE
 GROUP BY k.registrant, k.note
@@ -220,6 +223,8 @@ SELECT * FROM registrant_carrier_tbl;
 
 DROP TABLE IF EXISTS node_out_of_scope_before_trademark_tbl;
 CREATE TABLE node_out_of_scope_before_trademark_tbl AS
+-- forward-ref-ok: this IS the before snapshot. It must read the table as it
+-- stands, built by carrier_asn_match.sql, before this file rebuilds it below.
 SELECT * FROM node_out_of_scope_tbl;
 
 UPDATE registrant_carrier_tbl r

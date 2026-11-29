@@ -57,6 +57,10 @@ for f in $files; do
         echo "$doubled" | sed 's/^/    /'
         status=1
     fi
+    if ! python3 geo/sessions/check_forward_refs.py "$f"; then
+        status=1
+    fi
+
 done
 
 if [ "$status" -eq 0 ]; then

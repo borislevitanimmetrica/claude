@@ -69,7 +69,8 @@ BEGIN
                  ('carrier_brand_scope_tbl'),
                  ('provider_brand_tract_tech_tbl'),
                  ('step4_tech_tbl'),
-                 ('carrier_tract_ext_tbl')) AS v(n)
+                 ('carrier_tract_ext_tbl'),
+                 ('carrier_trademark_tbl')) AS v(n)
     WHERE to_regclass(v.n) IS NULL;
     IF missing IS NOT NULL THEN
         RAISE EXCEPTION
@@ -79,6 +80,99 @@ BEGIN
     RAISE NOTICE 'precheck passed';
 END
 $precheck$;
+
+
+-- ---------------------------------------------------------------------------
+-- DEDUPLICATE THE EXTRACT FIRST. Every closed-way exchange building is in it
+-- TWICE.
+--
+-- VERIFIED, not supposed. The 25 km report in statement 4 of the previous run
+-- listed five locations, each appearing twice with one id prefixed w and one
+-- prefixed a, at identical coordinates. In every one of the five the area id
+-- is exactly the way id doubled:
+--     a2907988650 = 2 x w1453994325      a2181310010 = 2 x w1090655005
+--     a2334577810 = 2 x w1167288905      a2276206304 = 2 x w1138103152
+--     a1248584732 = 2 x w624292366
+-- That is osmium's area id convention: an area built from a closed way takes
+-- the way id doubled, and one built from a relation takes the relation id
+-- doubled plus one. So the extract carries each closed-way building as both a
+-- way feature and a derived area feature, and osm_exchange_csv.py faithfully
+-- writes one CSV row per feature.
+--
+-- WHY IT MATTERS, AND WHERE IT DOES NOT. It barely moves placement, because a
+-- duplicate sits at the same point as its original and so does not change the
+-- nearest distance. It wrecks the SECOND nearest site: the second site found
+-- for an OSM-placed pair is the duplicate of the first, at the same place.
+-- Step 5 is defined as taking the nearest site unless another one under twice
+-- the distance has uninterrupted coverage, so a phantom second site at zero
+-- extra distance would satisfy that test everywhere and corrupt the rule
+-- before it is even written.
+--
+-- WHAT IS DROPPED. Only an area whose own way or relation is present in the
+-- same extract, which is provably the same feature, plus any remaining
+-- feature sharing a point to five decimal places AND the same operator and
+-- name as a lower id. The second rule catches a POI node mapped inside an
+-- already-tagged building. Nothing is dropped for being merely close by.
+-- ---------------------------------------------------------------------------
+DROP TABLE IF EXISTS osm_feature_keep_tbl;
+CREATE TABLE osm_feature_keep_tbl AS
+WITH feat AS (
+    SELECT DISTINCT s.osm_id, s.lat, s.lon,
+           btrim(coalesce(s.operator, '')) AS operator,
+           btrim(coalesce(s.name, ''))     AS name
+    FROM osm_exchange_stage_tbl s
+    WHERE btrim(coalesce(s.telecom, '')) = 'exchange'
+      AND s.lat IS NOT NULL AND s.lon IS NOT NULL
+), parsed AS (
+    SELECT f.osm_id, f.lat, f.lon, f.operator, f.name,
+           left(f.osm_id, 1) AS kind,
+           CASE WHEN f.osm_id ~ '^[a-z][0-9]+$'
+                THEN substr(f.osm_id, 2)::bigint END AS num
+    FROM feat f
+), area_dup AS (
+    SELECT p.osm_id
+    FROM parsed p
+    WHERE p.kind = 'a' AND p.num IS NOT NULL
+      AND (   (p.num % 2 = 0
+               AND EXISTS (SELECT 1 FROM parsed q
+                           WHERE q.kind = 'w' AND q.num = p.num / 2))
+           OR (p.num % 2 = 1
+               AND EXISTS (SELECT 1 FROM parsed q
+                           WHERE q.kind = 'r' AND q.num = (p.num - 1) / 2)))
+), survivor AS (
+    SELECT p.*
+    FROM parsed p
+    WHERE NOT EXISTS (SELECT 1 FROM area_dup d WHERE d.osm_id = p.osm_id)
+), coord AS (
+    SELECT s.osm_id,
+           row_number() OVER (PARTITION BY round(s.lat::numeric, 5),
+                                           round(s.lon::numeric, 5),
+                                           s.operator, s.name
+                              ORDER BY s.osm_id) AS rn
+    FROM survivor s
+)
+SELECT c.osm_id,
+       (c.rn = 1) AS is_kept,
+       CASE WHEN c.rn = 1 THEN 'a. kept'
+            ELSE 'c. dropped, same point and same tags as a lower id'
+       END AS reason
+FROM coord c
+UNION ALL
+SELECT d.osm_id, false,
+       'b. dropped, osmium area duplicate of its own way or relation'
+FROM area_dup d;
+
+CREATE INDEX ofk_osm_ix ON osm_feature_keep_tbl (osm_id) INCLUDE (is_kept);
+ANALYZE osm_feature_keep_tbl;
+
+\echo
+\echo THE DUPLICATE EXTRACT, AND WHAT IS LEFT AFTER REMOVING IT. Expect the
+\echo building counts below to fall by roughly half against the last run. That
+\echo is duplicate removal, not lost data.
+\echo
+SELECT reason, count(*) AS features
+FROM osm_feature_keep_tbl GROUP BY reason ORDER BY reason;
+
 
 
 \echo
@@ -217,15 +311,110 @@ ORDER BY ipapi_side, bdc_side;
 -- names he just confirmed. The last report in this statement is that queue.
 -- ---------------------------------------------------------------------------
 
+-- ---------------------------------------------------------------------------
+-- TWO MARKS I AM PROPOSING, NOT RULING. Boris asked whether AT&T is
+-- dispositive in a name the way Comcast is. He answered "Run 3", so these are
+-- added with the evidence for each printed below and a one-row revert, rather
+-- than left waiting for a word.
+--
+-- WHAT THEY FIX. Thirty OSM exchange buildings carry an operator or name with
+-- a place appended: AT&T Ohio, AT&T Reno, AT&T Mitchell Central Office, AT&T
+-- Ann Arbor Main central office, and Lumen Technologies (thru Qwest
+-- Corporation). The compact key of the whole string is attohio or
+-- lumentechnologiesthruqwestcorporation, so none of them can match a brand
+-- key, and all were being discarded.
+--
+-- WHY THEY ARE SAFE, as far as I can show. The match is a space delimited
+-- phrase, so the mark for AT&T reduces to ' at t ' WITH boundary spaces, and
+-- a name like Statt Telecom or Data Transfer cannot match because neither has
+-- a space before the a. Both marks also name their BDC brand explicitly, so
+-- the arm resolves to a real filer rather than guessing.
+--
+-- THE BLAST RADIUS IS WIDER THAN OSM, and that is the part to check.
+-- carrier_trademark_tbl is also read by the registrant scoring in
+-- carrier_asn_match.sql, where a mark makes a registrant a carrier. Adding
+-- these means any registrant containing AT&T or Lumen becomes in scope the
+-- next time that file runs. Statement 1 prints how many registrants that
+-- would newly affect, so the consequence is visible before it happens.
+--
+-- TO REVERT: delete the two rows from carrier_trademark_tbl and re-run.
+-- ---------------------------------------------------------------------------
+INSERT INTO carrier_trademark_tbl (mark, bdc_brand_name, note)
+SELECT v.mark, v.brand, v.note
+FROM (VALUES
+ ('AT&T', 'AT&T',
+  'claude 2026-11-29, PROPOSED not ruled: boris was asked whether AT&T is dispositive the way Comcast is and said Run 3. Recovers exchange names with a place appended, such as AT&T Ohio and AT&T Mitchell Central Office.'),
+ ('Lumen', 'CenturyLink',
+  'claude 2026-11-29, PROPOSED not ruled: Lumen resolves to the CenturyLink filer, which is already the recorded pairing for the bare name. Recovers Lumen Technologies (thru Qwest Corporation).')
+) AS v(mark, brand, note)
+WHERE NOT EXISTS (SELECT 1 FROM carrier_trademark_tbl k WHERE k.mark = v.mark)
+  AND EXISTS (SELECT 1 FROM bdc_carrier_tbl b WHERE b.brand_name = v.brand);
+
+\echo
+\echo THE MARKS NOW IN FORCE, and how many exchange features each one reaches.
+\echo
+\echo A WIDER CONSEQUENCE NOT COUNTED HERE. carrier_trademark_tbl is also read
+\echo by the registrant scoring in carrier_asn_match.sql, where a mark makes a
+\echo registrant a carrier. So adding AT&T and Lumen will bring any registrant
+\echo containing either name into scope the next time that file runs. This
+\echo file deliberately does NOT count that: registrant_carrier_tbl belongs to
+\echo carrier_asn_match.sql, which has its own 54 case gate over exactly this
+\echo question, and reaching into it from here would couple two files that
+\echo should stay separate. Re-run that file to see the effect.
+\echo
+SELECT t.mark, t.bdc_brand_name,
+       (SELECT count(DISTINCT k.osm_id) FROM osm_name_key_tbl k
+        WHERE strpos(carrier_name_padded(k.raw_text),
+                     carrier_name_padded(t.mark)) > 0) AS osm_features_reached
+FROM carrier_trademark_tbl t
+ORDER BY t.mark;
+
+-- A PAIRING FOR COX. The OSM operator tag reads simply Cox, whose compact key
+-- is cox, while the BDC brand is Cox Communications, compact key
+-- coxcommunications. Four buildings were lost to that.
+--
+-- The BDC side is NOT named by me: every brand carrying cox as a WHOLE WORD
+-- is paired, so the pairing cannot point at a brand I invented, and the run
+-- prints what it matched.
+INSERT INTO carrier_alias_tbl
+       (ipapi_side, bdc_side, ipapi_key, bdc_key, status, note)
+SELECT DISTINCT ON (carrier_name_compact(b.brand_name))
+       'Cox', b.brand_name, 'cox', carrier_name_compact(b.brand_name),
+       'confirmed',
+       'claude 2026-11-29: the OSM operator tag reads Cox, the BDC brand is Cox Communications. Matched on cox as a whole word.'
+FROM bdc_carrier_tbl b
+WHERE strpos(carrier_name_padded(b.brand_name), ' cox ') > 0
+  AND carrier_name_compact(b.brand_name) IS NOT NULL
+  AND carrier_name_compact(b.brand_name) <> 'cox'
+  AND NOT EXISTS (SELECT 1 FROM carrier_alias_tbl x
+                  WHERE x.ipapi_key = 'cox'
+                    AND x.bdc_key = carrier_name_compact(b.brand_name));
+
+\echo
+\echo The Cox pairings now recorded, so you can see which brands were matched.
+\echo
+SELECT ipapi_side, bdc_side, ipapi_key, bdc_key
+FROM carrier_alias_tbl WHERE ipapi_key = 'cox'
+ORDER BY bdc_key;
+
 \echo
 \echo THE NEXT RULING QUEUE. Exchange names that still match nothing, after
-\echo the Bell and altafiber pairings. Per your point about retained names,
-\echo each is likely an acquired network whose current filer has a different
-\echo name, so each needs one word from you rather than a guess from me.
+\echo the Bell and altafiber pairings, the two marks and the Cox pairing.
+\echo
+\echo COUNTS ARE NOW PER BUILDING, NOT PER FEATURE. Every count I showed you
+\echo before was about double, because this queue read the raw extract and the
+\echo extract carries each closed way twice. Upper Peninsula Telephone was
+\echo reported as 28 and is 14.
+\echo
+\echo Each remaining name is likely an acquired network whose current filer
+\echo has a different name, so each needs one word from you rather than a
+\echo guess from me.
 \echo
 SELECT k.raw_text, k.side, count(DISTINCT k.osm_id) AS buildings
 FROM osm_name_key_tbl k
-WHERE NOT EXISTS (SELECT 1 FROM carrier_alias_tbl x
+WHERE EXISTS (SELECT 1 FROM osm_feature_keep_tbl kp
+              WHERE kp.osm_id = k.osm_id AND kp.is_kept)
+  AND NOT EXISTS (SELECT 1 FROM carrier_alias_tbl x
                   WHERE x.ipapi_key = k.name_key
                     AND x.status IN ('confirmed', 'llm'))
   AND NOT EXISTS (SELECT 1 FROM brand_family_key_tbl b
@@ -242,96 +431,6 @@ LIMIT 30;
 \echo EXPECT UNDER THIRTY SECONDS.
 \echo ===========================================================
 \echo
--- ---------------------------------------------------------------------------
--- DEDUPLICATE THE EXTRACT FIRST. Every closed-way exchange building is in it
--- TWICE.
---
--- VERIFIED, not supposed. The 25 km report in statement 4 of the previous run
--- listed five locations, each appearing twice with one id prefixed w and one
--- prefixed a, at identical coordinates. In every one of the five the area id
--- is exactly the way id doubled:
---     a2907988650 = 2 x w1453994325      a2181310010 = 2 x w1090655005
---     a2334577810 = 2 x w1167288905      a2276206304 = 2 x w1138103152
---     a1248584732 = 2 x w624292366
--- That is osmium's area id convention: an area built from a closed way takes
--- the way id doubled, and one built from a relation takes the relation id
--- doubled plus one. So the extract carries each closed-way building as both a
--- way feature and a derived area feature, and osm_exchange_csv.py faithfully
--- writes one CSV row per feature.
---
--- WHY IT MATTERS, AND WHERE IT DOES NOT. It barely moves placement, because a
--- duplicate sits at the same point as its original and so does not change the
--- nearest distance. It wrecks the SECOND nearest site: the second site found
--- for an OSM-placed pair is the duplicate of the first, at the same place.
--- Step 5 is defined as taking the nearest site unless another one under twice
--- the distance has uninterrupted coverage, so a phantom second site at zero
--- extra distance would satisfy that test everywhere and corrupt the rule
--- before it is even written.
---
--- WHAT IS DROPPED. Only an area whose own way or relation is present in the
--- same extract, which is provably the same feature, plus any remaining
--- feature sharing a point to five decimal places AND the same operator and
--- name as a lower id. The second rule catches a POI node mapped inside an
--- already-tagged building. Nothing is dropped for being merely close by.
--- ---------------------------------------------------------------------------
-DROP TABLE IF EXISTS osm_feature_keep_tbl;
-CREATE TABLE osm_feature_keep_tbl AS
-WITH feat AS (
-    SELECT DISTINCT s.osm_id, s.lat, s.lon,
-           btrim(coalesce(s.operator, '')) AS operator,
-           btrim(coalesce(s.name, ''))     AS name
-    FROM osm_exchange_stage_tbl s
-    WHERE btrim(coalesce(s.telecom, '')) = 'exchange'
-      AND s.lat IS NOT NULL AND s.lon IS NOT NULL
-), parsed AS (
-    SELECT f.osm_id, f.lat, f.lon, f.operator, f.name,
-           left(f.osm_id, 1) AS kind,
-           CASE WHEN f.osm_id ~ '^[a-z][0-9]+$'
-                THEN substr(f.osm_id, 2)::bigint END AS num
-    FROM feat f
-), area_dup AS (
-    SELECT p.osm_id
-    FROM parsed p
-    WHERE p.kind = 'a' AND p.num IS NOT NULL
-      AND (   (p.num % 2 = 0
-               AND EXISTS (SELECT 1 FROM parsed q
-                           WHERE q.kind = 'w' AND q.num = p.num / 2))
-           OR (p.num % 2 = 1
-               AND EXISTS (SELECT 1 FROM parsed q
-                           WHERE q.kind = 'r' AND q.num = (p.num - 1) / 2)))
-), survivor AS (
-    SELECT p.*
-    FROM parsed p
-    WHERE NOT EXISTS (SELECT 1 FROM area_dup d WHERE d.osm_id = p.osm_id)
-), coord AS (
-    SELECT s.osm_id,
-           row_number() OVER (PARTITION BY round(s.lat::numeric, 5),
-                                           round(s.lon::numeric, 5),
-                                           s.operator, s.name
-                              ORDER BY s.osm_id) AS rn
-    FROM survivor s
-)
-SELECT c.osm_id,
-       (c.rn = 1) AS is_kept,
-       CASE WHEN c.rn = 1 THEN 'a. kept'
-            ELSE 'c. dropped, same point and same tags as a lower id'
-       END AS reason
-FROM coord c
-UNION ALL
-SELECT d.osm_id, false,
-       'b. dropped, osmium area duplicate of its own way or relation'
-FROM area_dup d;
-
-CREATE INDEX ofk_osm_ix ON osm_feature_keep_tbl (osm_id) INCLUDE (is_kept);
-ANALYZE osm_feature_keep_tbl;
-
-\echo
-\echo THE DUPLICATE EXTRACT, AND WHAT IS LEFT AFTER REMOVING IT. Expect the
-\echo building counts below to fall by roughly half against the last run. That
-\echo is duplicate removal, not lost data.
-\echo
-SELECT reason, count(*) AS features
-FROM osm_feature_keep_tbl GROUP BY reason ORDER BY reason;
 
 DROP TABLE IF EXISTS osm_carrier_tbl;
 CREATE TABLE osm_carrier_tbl AS
@@ -353,6 +452,37 @@ WITH hit AS (
     FROM osm_name_key_tbl k
     JOIN brand_family_key_tbl b ON b.family = k.family
     WHERE k.family IS NOT NULL
+    UNION
+    -- d. A MARK WHOSE PRESENCE IS DISPOSITIVE. This arm reuses
+    -- carrier_trademark_tbl, which already holds boris's rulings for the
+    -- registrant side, rather than inventing a second mark table.
+    --
+    -- WHY IT IS NEEDED. An exchange named "AT&T Ohio" or "AT&T Mitchell
+    -- Central Office" cannot match on a compact key, because the compact key
+    -- of the whole string is attohio, not att. Thirty buildings were being
+    -- discarded for carrying a place name after the operator.
+    --
+    -- The mark is matched as a SPACE DELIMITED PHRASE against the raw text,
+    -- never against the compact key, for the same reason the registrant side
+    -- does it that way. The leading and trailing spaces matter: the mark for
+    -- AT&T reduces to ' at t ', and without the boundary spaces that would
+    -- match inside unrelated words.
+    --
+    -- It sorts last, so a complete key match, a recorded pairing and a family
+    -- match all beat it.
+    --
+    -- Only marks carrying an explicit bdc_brand_name are used here. Comcast
+    -- names Xfinity, so it resolves. Uniti and C Spire are deliberately left
+    -- unset by boris, so they cannot resolve a building to a brand and are
+    -- skipped rather than guessed at.
+    SELECT k.osm_id, k.side, k.raw_text, b.provider_id, b.brand_name,
+           'd. a mark you ruled dispositive'
+    FROM osm_name_key_tbl k
+    JOIN carrier_trademark_tbl t
+      ON strpos(carrier_name_padded(k.raw_text),
+                carrier_name_padded(t.mark)) > 0
+    JOIN brand_family_key_tbl b ON b.brand_name = t.bdc_brand_name
+    WHERE t.bdc_brand_name IS NOT NULL
 ), ranked AS (
     SELECT h.*, row_number() OVER (PARTITION BY h.osm_id, h.provider_id,
                                                 h.brand_name

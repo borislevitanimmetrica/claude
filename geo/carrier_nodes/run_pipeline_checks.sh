@@ -1,0 +1,161 @@
+#!/bin/sh
+# run_pipeline_checks.sh - execute the ITDK-BDC pipeline against fixtures and
+# assert the rulings still hold, before anything is pushed or Boris runs it.
+#
+# WHY THIS EXISTS
+#
+# Boris, 2026-11-29: "What frustrates me is that you do not review your code
+# for bugs, which are extremely frequent." He was right, and the cause was not
+# a missing tool. geo/sessions/check_sql.sh and geo/sessions/run_sql_validation.sh
+# already existed, written by me in earlier sessions for this exact reason. Two
+# things had happened:
+#
+#   1. validation_schema.sql covered only the landmarks tables, so every
+#      carrier_nodes file failed the validator on a missing relation, and the
+#      consequence was that I stopped running it on the work I was doing. A
+#      validator that does not cover the code is the same as no validator.
+#
+#   2. run_sql_validation.sh runs each file INDEPENDENTLY against an empty
+#      schema. That is right for standalone analysis files. It cannot check
+#      this work, which is an ordered pipeline where each file builds what the
+#      next one reads, and where the interesting failures are rulings being
+#      silently reverted rather than SQL being malformed.
+#
+# In one session that gap let me ship: a DISTINCT with an ORDER BY not in the
+# select list, an orphaned WITH that made a file unparseable, a safety check
+# that reported 2,141 failures that did not exist, a bare apostrophe in \echo
+# that truncated the output mid-sentence, and a sample taken with LIMIT and no
+# ORDER BY whose numbers changed between runs. Every one of them is caught
+# below in seconds.
+#
+# WHAT IT PROVES
+#   Every file parses, and every column, table and type resolves.
+#   The pipeline runs in order with each file seeing what the previous built.
+#   Twenty three assertions over Boris's rulings still hold.
+#   Each fixture gets a CLEAN database, so no file passes on another's state.
+#
+# WHAT IT DOES NOT PROVE
+#   Nothing about results, row counts or speed on the real data. The fixtures
+#   hold a handful of rows chosen to exercise decisions, not to resemble
+#   production.
+#
+# USAGE, from the repository root:
+#   PGVAL_HOME=/projects/sandbox/.pgval sh geo/carrier_nodes/run_pipeline_checks.sh
+#
+# Exit 0 means every suite passed. Non-zero means at least one failed, and the
+# failure is printed. Contains no mid-line hash and no backslash escapes in
+# emitted text.
+
+set -u
+
+PGVAL_HOME=${PGVAL_HOME:-/projects/sandbox/.pgval}
+PGBIN="$PGVAL_HOME/pg/usr/bin"
+PGSOCK="$PGVAL_HOME/sock"
+PGUSER_V=${PGUSER_V:-pgval}
+PGDB=osm_dedupe_test
+
+export LD_LIBRARY_PATH="$PGVAL_HOME/pg/usr/lib64"
+
+if [ ! -x "$PGBIN/psql" ]; then
+    echo "No psql at $PGBIN. Set PGVAL_HOME to an extracted PostgreSQL."
+    exit 1
+fi
+
+if ! "$PGBIN/pg_isready" -h "$PGSOCK" -U "$PGUSER_V" >/dev/null 2>&1; then
+    mkdir -p "$PGVAL_HOME/data" "$PGSOCK"
+    rm -f "$PGSOCK"/.s.PGSQL.* "$PGVAL_HOME/data/postmaster.pid"
+    chown -R 65534:65534 "$PGVAL_HOME/data" "$PGSOCK" 2>/dev/null
+    if [ ! -f "$PGVAL_HOME/data/PG_VERSION" ]; then
+        setpriv --reuid=65534 --regid=65534 --clear-groups \
+            env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
+            "$PGBIN/initdb" -D "$PGVAL_HOME/data" -U "$PGUSER_V" --auth=trust >/dev/null 2>&1
+    fi
+    setpriv --reuid=65534 --regid=65534 --clear-groups \
+        env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
+        "$PGBIN/pg_ctl" -D "$PGVAL_HOME/data" -l "$PGVAL_HOME/data/server.log" \
+        -o "-k $PGSOCK -h ''" -w start >/dev/null 2>&1
+fi
+
+if ! "$PGBIN/pg_isready" -h "$PGSOCK" -U "$PGUSER_V" >/dev/null 2>&1; then
+    echo "Could not start the validation server. Last lines of its log:"
+    tail -10 "$PGVAL_HOME/data/server.log" 2>/dev/null | sed 's/^/    /'
+    exit 1
+fi
+
+P() { "$PGBIN/psql" -h "$PGSOCK" -U "$PGUSER_V" -d "$PGDB" -v ON_ERROR_STOP=1 -X "$@"; }
+PQ() { "$PGBIN/psql" -h "$PGSOCK" -U "$PGUSER_V" -d postgres -q "$@"; }
+
+status=0
+log=$(mktemp)
+
+fresh_db() {
+    PQ -c "DROP DATABASE IF EXISTS $PGDB" >/dev/null 2>&1
+    PQ -c "CREATE DATABASE $PGDB" >/dev/null 2>&1
+    P -q -f geo/sessions/validation_schema.sql >"$log" 2>&1
+    if grep -qE '^psql:.*(ERROR|FATAL)' "$log"; then
+        echo "FIXTURE FAILED loading validation_schema.sql:"
+        grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -5 | sed 's/^/    /'
+        return 1
+    fi
+    return 0
+}
+
+step() {
+    label="$1"
+    file="$2"
+    P -f "$file" >"$log" 2>&1
+    if grep -qE '^psql:.*(ERROR|FATAL)' "$log"; then
+        echo "  FAIL $label"
+        grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -5 | sed 's/^/        /'
+        status=1
+        return 1
+    fi
+    pass=$(grep -c 'NOTICE:.*assertions pass\|NOTICE:.*assertion passes' "$log")
+    if [ "$pass" -gt 0 ]; then
+        echo "  ok   $label"
+        grep -oE 'NOTICE:.*assertions? pass(es)?' "$log" | sed 's/^/        /'
+    else
+        echo "  ok   $label"
+    fi
+    return 0
+}
+
+echo "SUITE 1 of 2: the OSM extract dedupe"
+if fresh_db; then
+    step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
+    P -q -c "CREATE TABLE IF NOT EXISTS carrier_tract_ext_tbl AS SELECT provider_id, technology, tract_geoid, 'native'::text AS footprint_source FROM carrier_tract_tbl" >/dev/null 2>&1
+    step "pipeline, osm_fill_holes.sql"  geo/carrier_nodes/osm_fill_holes.sql
+    step "assertions, twelve dedupe outcomes" geo/carrier_nodes/osm_dedupe_assert.sql
+else
+    status=1
+fi
+
+echo
+echo "SUITE 2 of 2: the also-serves ruling and the appended footprint"
+if fresh_db; then
+    step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
+    step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
+    step "pipeline, osm_fill_holes.sql" geo/carrier_nodes/osm_fill_holes.sql
+    step "assertions, extension scope and service" geo/carrier_nodes/carrier_extension_assert.sql
+    step "assertions, also-serves add not move" geo/carrier_nodes/osm_also_serves_assert.sql
+    echo "  read-only evidence files, which must parse and resolve:"
+    for f in geo/carrier_nodes/centurylink_fibre_evidence.sql \
+             geo/carrier_nodes/centurylink_fibre_territory.sql \
+             geo/carrier_nodes/quantum_fibre_evidence.sql \
+             geo/carrier_nodes/expansion_presentation.sql \
+             geo/carrier_nodes/bdc_vintage_and_split.sql; do
+        step "  $f" "$f"
+    done
+else
+    status=1
+fi
+
+rm -f "$log"
+
+echo
+if [ "$status" -eq 0 ]; then
+    echo "pipeline checks: ALL SUITES PASSED"
+else
+    echo "pipeline checks: FAILURES ABOVE. Do not push."
+fi
+exit "$status"
