@@ -61,6 +61,7 @@
 
 DO $precheck$
 DECLARE missing text;
+        ct_unplaceable integer;
 BEGIN
     SELECT string_agg(n, ', ') INTO missing
     FROM (VALUES ('carrier_tract_tbl'), ('brand_family_key_tbl'),
@@ -71,6 +72,33 @@ BEGIN
         RAISE EXCEPTION
           'these are missing: %. Nothing was built.', missing;
     END IF;
+    -- CONNECTICUT MUST BE IN THE FOOTPRINT FORM BEFORE ANYTHING IS BUILT.
+    --
+    -- census_tract_tbl is loaded from the Census 2024 gazetteer, which carries
+    -- Connecticut under the 2022 PLANNING REGION county codes 09110 to 09190,
+    -- while the BDC footprint carries the older COUNTY codes 09001 to 09015.
+    -- connecticut_fix.sql rewrites the 876 tracts into the footprint form on a
+    -- verified one to one crosswalk.
+    --
+    -- coverage_holes.py TRUNCATES and reloads census_tract_tbl, which puts the
+    -- planning region codes back. Without this guard that reload would silently
+    -- drop 2,273 footprint pairs across 7 providers and nothing in the output
+    -- would say so, which is precisely how the problem went unnoticed for days.
+    -- The test is whether a Connecticut tract the footprint USES can be
+    -- placed, not whether a planning region code exists anywhere. A gazetteer
+    -- tract with no footprint counterpart keeps its planning region code
+    -- legitimately and costs nothing.
+    SELECT count(DISTINCT f.tract_geoid) INTO ct_unplaceable
+    FROM provider_brand_tract_tech_tbl f
+    WHERE left(f.tract_geoid, 2) = '09'
+      AND NOT EXISTS (SELECT 1 FROM census_tract_tbl t
+                      WHERE t.tract_geoid = f.tract_geoid);
+    IF ct_unplaceable > 0 THEN
+        RAISE EXCEPTION
+          'the BDC footprint names % Connecticut tracts that census_tract_tbl cannot place. census_tract_tbl is loaded from the Census 2024 gazetteer, which carries Connecticut under the 2022 planning region county codes while BDC carries the older county codes. Run geo/carrier_nodes/connecticut_fix.sql first, or 2,273 footprint pairs are dropped silently. Nothing was built.',
+          ct_unplaceable;
+    END IF;
+
     RAISE NOTICE 'precheck passed';
 END
 $precheck$;

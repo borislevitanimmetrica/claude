@@ -347,7 +347,9 @@ FROM (VALUES
  ('Lumen', 'CenturyLink',
   'claude 2026-11-29, PROPOSED not ruled: Lumen resolves to the CenturyLink filer, which is already the recorded pairing for the bare name. Recovers Lumen Technologies (thru Qwest Corporation).'),
  ('American Telephone', 'AT&T',
-  'boris 2026-11-29, "Fix AT&T": recovers American Telephone & Telegraph Co., which is AT&T own former name. The padded form of that string is american telephone telegraph co and contains no at t, so the AT&T mark cannot reach it and a separate mark is needed. Two words rather than one, because American alone would match a great many unrelated companies.')
+  'boris 2026-11-29, "Fix AT&T": recovers American Telephone & Telegraph Co., which is AT&T own former name. The padded form of that string is american telephone telegraph co and contains no at t, so the AT&T mark cannot reach it and a separate mark is needed. Two words rather than one, because American alone would match a great many unrelated companies.'),
+ ('Bell Telephone of Pennsylvania', 'Verizon',
+  'boris 2026-11-29: "Bell Telephone of Pennsylvania is in Verizon now." The full phrase is used as the mark rather than Bell, which appears in Bell Canada, Bell Aliant and Bell Quebec, all Canadian and correctly unmatched, and would also catch any number of unrelated companies.')
 ) AS v(mark, brand, note)
 WHERE NOT EXISTS (SELECT 1 FROM carrier_trademark_tbl k WHERE k.mark = v.mark)
   AND EXISTS (SELECT 1 FROM bdc_carrier_tbl b WHERE b.brand_name = v.brand);

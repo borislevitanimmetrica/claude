@@ -418,3 +418,12 @@ CREATE TABLE IF NOT EXISTS step4_osm_tbl (
     nearest_km       double precision,
     second_site_key  bigint,
     second_km        double precision);
+
+-- From geo/carrier_nodes/block_zip_load.sql. Needed by connecticut_fix.sql,
+-- which reports which tract vintage the ZIP path carries.
+CREATE TABLE IF NOT EXISTS block_zip_tbl (
+    block_geoid   text,
+    tract_geoid   text,
+    zip           text,
+    block_land_m2 bigint,
+    part_land_m2  bigint);
