@@ -145,12 +145,40 @@ WITH qf_state AS (
     WHERE f.technology = 50
       AND carrier_name_compact(b.brand_name) = 'quantumfiber'
 )
-SELECT CASE WHEN t.state_usps IN (SELECT state_usps FROM qf_state)
-            THEN 'a. Quantum Fiber already filed, transfer represented'
-            ELSE 'b. no AT&T filing of any kind, extension is the only route'
+-- THREE CASES, NOT TWO. My first version of this grouped only on whether
+-- Quantum Fiber was present and labelled the remainder "no AT&T filing of any
+-- kind". That label was WRONG: New Mexico and Wisconsin have no Quantum Fiber
+-- but do file under the AT&T name, 48 and 773 fibre tracts, so they are a
+-- third case and not part of the first. Only Montana, Wyoming, North Dakota
+-- and South Dakota have neither, and those are exactly the four states boris
+-- added when correcting his list.
+WITH qf_state AS (
+    SELECT DISTINCT t.state_usps
+    FROM provider_brand_tract_tech_tbl f
+    JOIN bdc_carrier_tbl b
+      ON b.provider_id = f.provider_id AND b.brand_name = f.brand_name
+    JOIN census_tract_tbl t ON t.tract_geoid = f.tract_geoid
+    WHERE f.technology = 50
+      AND carrier_name_compact(b.brand_name) = 'quantumfiber'
+), att_state AS (
+    SELECT DISTINCT t.state_usps
+    FROM provider_brand_tract_tech_tbl f
+    JOIN bdc_carrier_tbl b
+      ON b.provider_id = f.provider_id AND b.brand_name = f.brand_name
+    JOIN census_tract_tbl t ON t.tract_geoid = f.tract_geoid
+    WHERE f.technology = 50
+      AND carrier_name_compact(b.brand_name) = 'att'
+)
+SELECT CASE
+         WHEN t.state_usps IN (SELECT state_usps FROM qf_state)
+           THEN 'a. Quantum Fiber filed, residential transfer already represented'
+         WHEN t.state_usps IN (SELECT state_usps FROM att_state)
+           THEN 'b. no Quantum Fiber but AT&T files under its own name, ambiguous'
+         ELSE 'c. neither AT&T nor Quantum Fiber files any fibre, extension is the only route'
        END AS case_of,
        count(*) AS appended_tracts,
-       count(DISTINCT t.state_usps) AS states
+       count(DISTINCT t.state_usps) AS states,
+       string_agg(DISTINCT t.state_usps, ', ' ORDER BY t.state_usps) AS which
 FROM carrier_tract_ext_tbl e
 JOIN census_tract_tbl t ON t.tract_geoid = e.tract_geoid
 WHERE e.footprint_source = 'extension'
