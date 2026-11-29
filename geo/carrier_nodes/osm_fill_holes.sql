@@ -365,9 +365,20 @@ WHERE NOT EXISTS (SELECT 1 FROM carrier_trademark_tbl k WHERE k.mark = v.mark)
 SELECT t.mark, t.bdc_brand_name,
        (SELECT count(DISTINCT k.osm_id) FROM osm_name_key_tbl k
         WHERE strpos(carrier_name_padded(k.raw_text),
-                     carrier_name_padded(t.mark)) > 0) AS osm_features_reached
+                     carrier_name_padded(t.mark)) > 0) AS features_containing_mark
 FROM carrier_trademark_tbl t
 ORDER BY t.mark;
+
+\echo
+\echo READ THAT COLUMN CAREFULLY, BECAUSE I MISREAD IT. It counts every
+\echo feature whose text CONTAINS the mark, including the ones a plain key
+\echo match already resolved. It is not what the mark recovered. I predicted
+\echo the AT&T mark would reach about 30 and the column said 1,321, because
+\echo 1,311 of those were already matched on the bare name.
+\echo
+\echo WHAT THE MARK ACTUALLY RECOVERED is the basis d row in statement 2,
+\echo which counts buildings that NOTHING else matched. On 2026-11-29 that
+\echo was 10 buildings.
 
 -- A PAIRING FOR COX. The OSM operator tag reads simply Cox, whose compact key
 -- is cox, while the BDC brand is Cox Communications, compact key
@@ -397,32 +408,6 @@ SELECT ipapi_side, bdc_side, ipapi_key, bdc_key
 FROM carrier_alias_tbl WHERE ipapi_key = 'cox'
 ORDER BY bdc_key;
 
-\echo
-\echo THE NEXT RULING QUEUE. Exchange names that still match nothing, after
-\echo the Bell and altafiber pairings, the two marks and the Cox pairing.
-\echo
-\echo COUNTS ARE NOW PER BUILDING, NOT PER FEATURE. Every count I showed you
-\echo before was about double, because this queue read the raw extract and the
-\echo extract carries each closed way twice. Upper Peninsula Telephone was
-\echo reported as 28 and is 14.
-\echo
-\echo Each remaining name is likely an acquired network whose current filer
-\echo has a different name, so each needs one word from you rather than a
-\echo guess from me.
-\echo
-SELECT k.raw_text, k.side, count(DISTINCT k.osm_id) AS buildings
-FROM osm_name_key_tbl k
-WHERE EXISTS (SELECT 1 FROM osm_feature_keep_tbl kp
-              WHERE kp.osm_id = k.osm_id AND kp.is_kept)
-  AND NOT EXISTS (SELECT 1 FROM carrier_alias_tbl x
-                  WHERE x.ipapi_key = k.name_key
-                    AND x.status IN ('confirmed', 'llm'))
-  AND NOT EXISTS (SELECT 1 FROM brand_family_key_tbl b
-                  WHERE b.brand_key = k.name_key)
-  AND k.family IS NULL
-GROUP BY k.raw_text, k.side
-ORDER BY buildings DESC
-LIMIT 30;
 
 
 \echo
@@ -501,6 +486,34 @@ WHERE rn = 1
 CREATE INDEX oct_osm_ix ON osm_carrier_tbl (osm_id);
 CREATE INDEX oct_provider_ix ON osm_carrier_tbl (provider_id, brand_name);
 ANALYZE osm_carrier_tbl;
+
+\echo
+\echo THE NEXT RULING QUEUE. Exchange names that resolved to NOTHING.
+\echo
+\echo THIS MOVED, AND THE PREVIOUS VERSION WAS WRONG. It used to run before
+\echo attribution and re-derive the matching itself, checking only the alias
+\echo and family routes. So it went on listing AT&T Ohio and Lumen
+\echo Technologies (thru Qwest Corporation) after the mark arm had already
+\echo matched them. It now runs AFTER osm_carrier_tbl is built and simply
+\echo asks which kept features are absent from it, so every present arm and
+\echo any arm added later is accounted for without this query knowing about
+\echo them.
+\echo
+\echo Counts are per building. Every count before 2026-11-29 was about
+\echo double, because the extract carries each closed way twice.
+\echo
+\echo Each remaining name is likely an acquired network whose current filer
+\echo has a different name, so each needs one word from you.
+\echo
+SELECT k.raw_text, k.side, count(DISTINCT k.osm_id) AS buildings
+FROM osm_name_key_tbl k
+WHERE EXISTS (SELECT 1 FROM osm_feature_keep_tbl kp
+              WHERE kp.osm_id = k.osm_id AND kp.is_kept)
+  AND NOT EXISTS (SELECT 1 FROM osm_carrier_tbl c
+                  WHERE c.osm_id = k.osm_id)
+GROUP BY k.raw_text, k.side
+ORDER BY buildings DESC
+LIMIT 30;
 
 SELECT basis, count(*) AS rows, count(DISTINCT osm_id) AS buildings
 FROM osm_carrier_tbl GROUP BY basis ORDER BY basis;
@@ -1013,7 +1026,8 @@ SELECT 'd. everything', count(*),
        count(*) FILTER (WHERE nearest_km IS NULL),
        count(*) FILTER (WHERE nearest_km > 50),
        round(percentile_cont(0.5) WITHIN GROUP (ORDER BY nearest_km)::numeric, 1)
-FROM step4_osm_tbl;
+FROM step4_osm_tbl
+ORDER BY 1;
 
 \echo
 \echo THE APPENDED FOOTPRINT, and whether the buildings that came with it

@@ -387,3 +387,34 @@ CREATE TABLE IF NOT EXISTS carrier_trademark_tbl (
     bdc_brand_name text,
     note           text NOT NULL,
     ruled_at       timestamptz NOT NULL DEFAULT now());
+
+-- Pipeline OUTPUT tables, added so step 5 can be tested without running the
+-- whole upstream pipeline first. Column names and order taken from the
+-- CREATE TABLE AS select lists in geo/carrier_nodes/osm_fill_holes.sql.
+-- osm_fill_holes.sql drops and recreates both, so these definitions only ever
+-- serve a fixture.
+CREATE TABLE IF NOT EXISTS provider_tech_site_osm_tbl (
+    site_key         bigint,
+    provider_id      integer,
+    brand_name       text,
+    technology       smallint,
+    tech_basis       text,
+    source           text,
+    osm_id           text,
+    city             text,
+    region           text,
+    lat              double precision,
+    lon              double precision,
+    nodes_aggregated integer);
+
+CREATE TABLE IF NOT EXISTS step4_osm_tbl (
+    provider_id      integer,
+    technology       smallint,
+    tract_geoid      text,
+    state_usps       text,
+    footprint_source text,
+    site_key         bigint,
+    site_source      text,
+    nearest_km       double precision,
+    second_site_key  bigint,
+    second_km        double precision);

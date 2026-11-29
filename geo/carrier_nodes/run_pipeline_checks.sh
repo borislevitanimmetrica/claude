@@ -120,7 +120,7 @@ step() {
     return 0
 }
 
-echo "SUITE 1 of 2: the OSM extract dedupe"
+echo "SUITE 1 of 3: the OSM extract dedupe"
 if fresh_db; then
     step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
     P -q -c "CREATE TABLE IF NOT EXISTS carrier_tract_ext_tbl AS SELECT provider_id, technology, tract_geoid, 'native'::text AS footprint_source FROM carrier_tract_tbl" >/dev/null 2>&1
@@ -131,7 +131,7 @@ else
 fi
 
 echo
-echo "SUITE 2 of 2: the also-serves ruling and the appended footprint"
+echo "SUITE 2 of 3: the also-serves ruling and the appended footprint"
 if fresh_db; then
     step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -146,6 +146,16 @@ if fresh_db; then
              geo/carrier_nodes/bdc_vintage_and_split.sql; do
         step "  $f" "$f"
     done
+else
+    status=1
+fi
+
+echo
+echo "SUITE 3 of 3: the step 5 coverage choice"
+if fresh_db; then
+    step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
+    step "step 5, step5_coverage_choice.sql" geo/carrier_nodes/step5_coverage_choice.sql
+    step "assertions, the gap moves and the control does not" geo/carrier_nodes/step5_assert.sql
 else
     status=1
 fi

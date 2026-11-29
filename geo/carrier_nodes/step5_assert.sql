@@ -1,0 +1,75 @@
+-- ---------------------------------------------------------------------------
+-- ASSERTIONS FOR STEP 5. Run after step5_fixture.sql and
+-- step5_coverage_choice.sql in the throwaway database. Read only, RAISES on
+-- failure so a regression stops the run.
+-- ---------------------------------------------------------------------------
+
+\echo
+\echo The decisions step 5 reached on the fixture.
+\echo
+SELECT tract_geoid, nearest_site_key, round(nearest_km::numeric,1) AS nearest_km,
+       second_site_key, round(second_km::numeric,1) AS second_km,
+       nearest_uninterrupted, second_uninterrupted, chosen_site_key, reason
+FROM step5_choice_tbl ORDER BY tract_geoid;
+
+DO $assert$
+DECLARE n integer; chosen bigint;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM step5_config_tbl) THEN
+        RAISE EXCEPTION 'step5_config_tbl is empty, so no rule was recorded.';
+    END IF;
+
+    SELECT count(*) INTO n FROM step5_candidate_tbl;
+    IF n <> 2 THEN
+        RAISE EXCEPTION
+          'expected 2 candidates from the fixture, got %. The candidate filter is wrong.', n;
+    END IF;
+
+    -- THE CASE UNDER TEST. Nearest is across a one tract gap, second is
+    -- continuous and under twice the distance, so the second must win.
+    SELECT chosen_site_key INTO chosen FROM step5_choice_tbl
+    WHERE tract_geoid = '08001000000';
+    IF chosen IS NULL THEN
+        RAISE EXCEPTION 'no decision was recorded for the gap tract.';
+    END IF;
+    IF chosen <> 2 THEN
+        RAISE EXCEPTION
+          'the gap tract chose site %, expected the second site 2. Either the path test did not see the unserved tract, or the choice logic is inverted.', chosen;
+    END IF;
+    IF (SELECT nearest_uninterrupted FROM step5_choice_tbl
+        WHERE tract_geoid = '08001000000') IS NOT FALSE THEN
+        RAISE EXCEPTION
+          'the path to the nearest site was judged continuous, but it crosses an unserved tract. The gap detection failed, which is the whole rule.';
+    END IF;
+    IF (SELECT second_uninterrupted FROM step5_choice_tbl
+        WHERE tract_geoid = '08001000000') IS NOT TRUE THEN
+        RAISE EXCEPTION
+          'the path to the second site was judged interrupted, but every tract along it is served.';
+    END IF;
+
+    -- THE CONTROL. A clean nearest path must be kept.
+    SELECT chosen_site_key INTO chosen FROM step5_choice_tbl
+    WHERE tract_geoid = '08001000003';
+    IF chosen <> 2 THEN
+        RAISE EXCEPTION
+          'the control tract moved off its nearest site to %. A continuous nearest path must be kept.', chosen;
+    END IF;
+
+    -- Step 5 chooses among sites. It must never add or drop a pair.
+    IF (SELECT count(*) FROM step5_site_tbl)
+       <> (SELECT count(*) FROM step4_osm_tbl) THEN
+        RAISE EXCEPTION
+          'step5_site_tbl has % rows against step4_osm_tbl %. Step 5 must choose among sites, never change the pair count.',
+          (SELECT count(*) FROM step5_site_tbl),
+          (SELECT count(*) FROM step4_osm_tbl);
+    END IF;
+
+    -- Every decision must name the config it was made under.
+    IF EXISTS (SELECT 1 FROM step5_choice_tbl WHERE config_id IS NULL) THEN
+        RAISE EXCEPTION
+          'a decision has no config_id, so it cannot be read back against the rule that made it.';
+    END IF;
+
+    RAISE NOTICE 'all 7 step 5 assertions pass';
+END
+$assert$;
