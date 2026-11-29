@@ -77,6 +77,9 @@ $precheck$;
 \echo the rule changes.
 \echo ===========================================================
 \echo
+-- max_steps was a literal 40 inside the query until 2026-11-29, which made
+-- the sampling cap invisible to anyone reading the config and impossible to
+-- change without editing SQL. It is data now, like every other threshold.
 CREATE TABLE IF NOT EXISTS step5_config_tbl (
     config_id     serial PRIMARY KEY,
     gap_unit      text        NOT NULL,
@@ -84,6 +87,7 @@ CREATE TABLE IF NOT EXISTS step5_config_tbl (
     step_pctile   numeric     NOT NULL,
     step_km       numeric,
     min_separation_km numeric NOT NULL,
+    max_steps     integer     NOT NULL DEFAULT 40,
     note          text        NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now());
 
@@ -94,8 +98,11 @@ COMMENT ON TABLE step5_config_tbl IS
 -- tract sizes present in the data, not chosen. step_pctile 0.10 means the
 -- step is the width of a tract at the 10th percentile of land area, so it is
 -- shorter than the width of 90 per cent of tracts.
+ALTER TABLE step5_config_tbl ADD COLUMN IF NOT EXISTS max_steps integer NOT NULL DEFAULT 40;
+
 INSERT INTO step5_config_tbl
-       (gap_unit, distance_multiple, step_pctile, step_km, min_separation_km, note)
+       (gap_unit, distance_multiple, step_pctile, step_km, min_separation_km,
+        max_steps, note)
 -- THIS INSERT WAS BROKEN ON ANY SECOND RUN, and the shape of the bug is
 -- worth stating because it is not obvious.
 --
@@ -127,7 +134,7 @@ WITH derived AS (
     FROM census_tract_tbl
     WHERE aland_sqmi IS NOT NULL AND aland_sqmi > 0
 )
-SELECT 'one_census_tract', 2.0, 0.10, d.step_km, d.step_km,
+SELECT 'one_census_tract', 2.0, 0.10, d.step_km, d.step_km, 40,
        'boris 2026-11-29: use one census tract instead of four blocks for the minimum size of the gap in one dimension. distance_multiple 2.0 is his original rule, another site under twice the distance. step_km is the width of a tract at the 10th percentile of land area, so sampling cannot step over a one tract gap in all but the smallest tracts. min_separation_km uses the same unit, which is MY extension of his ruling and not his words: two sites closer together than one small tract are treated as one facility, because 6,617 node placed pairs had a second site within 100 m and node sites come from router locations.'
 FROM derived d
 WHERE d.step_km IS NOT NULL
@@ -138,7 +145,7 @@ WHERE d.step_km IS NOT NULL
                     AND step_pctile = 0.10);
 
 SELECT config_id, gap_unit, distance_multiple, step_pctile,
-       step_km, min_separation_km
+       step_km, min_separation_km, max_steps
 FROM step5_config_tbl ORDER BY config_id;
 
 
@@ -250,16 +257,19 @@ ends AS (
 -- path cannot cost unbounded time; the cap is reported below
 steps AS (
     SELECT e.*, w.which, g.i,
-           (SELECT greatest(2, least(40,
+           (SELECT greatest(2, least(c.max_steps,
                    ceil((CASE WHEN w.which = 'nearest' THEN e.nearest_km
                               ELSE e.second_km END) / c.step_km)::int))
-            FROM cfg c) AS n_steps
+            FROM cfg c) AS n_steps,
+           (CASE WHEN w.which = 'nearest' THEN e.nearest_km
+                 ELSE e.second_km END) AS path_km
     FROM ends e
     CROSS JOIN (VALUES ('nearest'), ('second')) AS w(which)
     CROSS JOIN generate_series(1, 40) AS g(i)
 ),
 sampled AS (
     SELECT s.provider_id, s.technology, s.tract_geoid, s.config_id, s.which,
+           s.path_km, s.n_steps,
            s.t_lat + (CASE WHEN s.which = 'nearest' THEN s.n_lat ELSE s.m_lat END
                       - s.t_lat) * s.i::numeric / s.n_steps AS p_lat,
            s.t_lon + (CASE WHEN s.which = 'nearest' THEN s.n_lon ELSE s.m_lon END
@@ -269,7 +279,7 @@ sampled AS (
 ),
 hit AS (
     SELECT sp.provider_id, sp.technology, sp.tract_geoid, sp.config_id,
-           sp.which, nt.tract_geoid AS step_tract
+           sp.which, sp.path_km, sp.n_steps, nt.tract_geoid AS step_tract
     FROM sampled sp
     LEFT JOIN LATERAL (
         SELECT ct.tract_geoid
@@ -280,10 +290,19 @@ hit AS (
                + (ct.lon - sp.p_lon) * (ct.lon - sp.p_lon)
         LIMIT 1) nt ON true
 )
-SELECT provider_id, technology, tract_geoid, config_id, which,
+-- EVERY COLUMN IS QUALIFIED because the join below brings a second
+-- tract_geoid into scope, from census_tract_tbl, and a bare reference is then
+-- ambiguous. The validator caught that.
+SELECT hit.provider_id, hit.technology, hit.tract_geoid, hit.config_id,
+       hit.which,
+       max(hit.path_km) AS path_km,
+       max(hit.n_steps) AS n_steps,
+       -- the width of the tracts this path actually crossed, which is what
+       -- decides whether the cap cost anything
+       round(avg(sqrt(ct.aland_sqmi) * 1.609344)::numeric, 3) AS avg_tract_width_km,
        count(*) AS total_steps,
-       count(*) FILTER (WHERE step_tract IS NULL) AS steps_off_grid,
-       count(*) FILTER (WHERE step_tract IS NOT NULL AND EXISTS (
+       count(*) FILTER (WHERE hit.step_tract IS NULL) AS steps_off_grid,
+       count(*) FILTER (WHERE hit.step_tract IS NOT NULL AND EXISTS (
            SELECT 1 FROM carrier_tract_ext_tbl e
            WHERE e.provider_id = hit.provider_id
              AND e.technology = hit.technology
@@ -301,13 +320,15 @@ SELECT provider_id, technology, tract_geoid, config_id, which,
        -- in the carrier network, and the rule would quietly reroute real
        -- placements on the strength of it. Water crossings would do the same.
        -- So the test demands positive evidence of a gap.
-       count(*) FILTER (WHERE step_tract IS NOT NULL AND NOT EXISTS (
+       count(*) FILTER (WHERE hit.step_tract IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM carrier_tract_ext_tbl e
            WHERE e.provider_id = hit.provider_id
              AND e.technology = hit.technology
              AND e.tract_geoid = hit.step_tract)) = 0 AS uninterrupted
 FROM hit
-GROUP BY provider_id, technology, tract_geoid, config_id, which;
+LEFT JOIN census_tract_tbl ct ON ct.tract_geoid = hit.step_tract
+GROUP BY hit.provider_id, hit.technology, hit.tract_geoid, hit.config_id,
+         hit.which;
 
 CREATE INDEX s5p_key_ix
   ON step5_path_tbl (provider_id, technology, tract_geoid, which);
@@ -323,12 +344,52 @@ FROM step5_path_tbl
 GROUP BY which ORDER BY which;
 
 \echo
-\echo READ hit_the_sampling_cap AS A LIMIT ON THE RESULT. Sampling is capped
-\echo at 40 points so a long path cannot cost unbounded time. A path longer
-\echo than 40 steps of step_km is therefore sampled MORE COARSELY than one
-\echo tract, and a one tract gap in it can be stepped over and missed. Those
-\echo paths are not wrong, they are less sensitive, and they are the long
-\echo ones, where a gap matters most. Raising the cap costs time linearly.
+\echo DID THE CAP ACTUALLY COST ANYTHING. On 2026-11-29 the cap was hit by
+\echo 39,892 nearest paths and 50,066 second paths, a third to nearly half of
+\echo all of them, and I reported that as a limit on the long ones without
+\echo checking whether it mattered.
+\echo
+\echo It only matters where the path is long AND the local tracts are SMALL.
+\echo A capped path across rural Montana is sampled every few km through
+\echo tracts tens of km wide, which misses nothing. A capped path through a
+\echo city is sampled more coarsely than the tracts and can step over a gap.
+\echo
+\echo effective_step_km is the path length divided by the steps taken.
+\echo under_sampled counts the paths where that step is WIDER than the
+\echo average tract the path crossed, which is the only case where the cap
+\echo can hide a gap. That number, not the cap count, is the limit on this
+\echo result.
+\echo
+SELECT which,
+       count(*) FILTER (WHERE total_steps >= n_steps AND n_steps >= 40)
+         AS hit_the_cap,
+       count(*) FILTER (WHERE avg_tract_width_km IS NOT NULL
+                          AND path_km / nullif(total_steps, 0)
+                              > avg_tract_width_km) AS under_sampled,
+       round(percentile_cont(0.5) WITHIN GROUP (
+               ORDER BY path_km / nullif(total_steps, 0))::numeric, 2)
+         AS median_effective_step_km,
+       round(percentile_cont(0.5) WITHIN GROUP (
+               ORDER BY avg_tract_width_km)::numeric, 2)
+         AS median_tract_width_km
+FROM step5_path_tbl
+GROUP BY which ORDER BY which;
+
+\echo
+\echo And whether being under sampled changed any verdict, which is the thing
+\echo that would actually matter. If under sampled paths are judged
+\echo uninterrupted at a much higher rate than well sampled ones, the cap is
+\echo manufacturing continuity.
+\echo
+SELECT which,
+       (path_km / nullif(total_steps, 0) > avg_tract_width_km) AS under_sampled,
+       count(*) AS paths,
+       round(100.0 * count(*) FILTER (WHERE uninterrupted) / count(*), 1)
+         AS pct_uninterrupted
+FROM step5_path_tbl
+WHERE avg_tract_width_km IS NOT NULL
+GROUP BY which, 2
+ORDER BY which, 2;
 
 
 \echo
