@@ -345,7 +345,9 @@ FROM (VALUES
  ('AT&T', 'AT&T',
   'claude 2026-11-29, PROPOSED not ruled: boris was asked whether AT&T is dispositive the way Comcast is and said Run 3. Recovers exchange names with a place appended, such as AT&T Ohio and AT&T Mitchell Central Office.'),
  ('Lumen', 'CenturyLink',
-  'claude 2026-11-29, PROPOSED not ruled: Lumen resolves to the CenturyLink filer, which is already the recorded pairing for the bare name. Recovers Lumen Technologies (thru Qwest Corporation).')
+  'claude 2026-11-29, PROPOSED not ruled: Lumen resolves to the CenturyLink filer, which is already the recorded pairing for the bare name. Recovers Lumen Technologies (thru Qwest Corporation).'),
+ ('American Telephone', 'AT&T',
+  'boris 2026-11-29, "Fix AT&T": recovers American Telephone & Telegraph Co., which is AT&T own former name. The padded form of that string is american telephone telegraph co and contains no at t, so the AT&T mark cannot reach it and a separate mark is needed. Two words rather than one, because American alone would match a great many unrelated companies.')
 ) AS v(mark, brand, note)
 WHERE NOT EXISTS (SELECT 1 FROM carrier_trademark_tbl k WHERE k.mark = v.mark)
   AND EXISTS (SELECT 1 FROM bdc_carrier_tbl b WHERE b.brand_name = v.brand);
