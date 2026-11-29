@@ -70,6 +70,22 @@ BEGIN
           'a decision has no config_id, so it cannot be read back against the rule that made it.';
     END IF;
 
-    RAISE NOTICE 'all 7 step 5 assertions pass';
+    -- IDEMPOTENCY. The config must not grow on a re-run and must never hold
+    -- a NULL derived value. This is the assertion that was missing when the
+    -- aggregate-with-guard bug shipped: the suite always started from an
+    -- empty table, so the guard was always true and the broken path was
+    -- never taken.
+    IF (SELECT count(*) FROM step5_config_tbl) <> 1 THEN
+        RAISE EXCEPTION
+          'step5_config_tbl holds % rows after running twice, expected 1. The idempotency guard is not working.',
+          (SELECT count(*) FROM step5_config_tbl);
+    END IF;
+    IF EXISTS (SELECT 1 FROM step5_config_tbl
+               WHERE step_km IS NULL OR min_separation_km IS NULL) THEN
+        RAISE EXCEPTION
+          'a step5_config_tbl row has a NULL derived value. An ungrouped aggregate returns one NULL row when its WHERE eliminates everything, which is how this happens.';
+    END IF;
+
+    RAISE NOTICE 'all 9 step 5 assertions pass';
 END
 $assert$;

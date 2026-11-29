@@ -96,17 +96,42 @@ COMMENT ON TABLE step5_config_tbl IS
 -- shorter than the width of 90 per cent of tracts.
 INSERT INTO step5_config_tbl
        (gap_unit, distance_multiple, step_pctile, step_km, min_separation_km, note)
--- the ::numeric casts are load bearing. percentile_cont and sqrt both return
--- double precision, and PostgreSQL has no round(double precision, integer),
--- only round(numeric, integer). Without them this statement fails outright.
-SELECT 'one_census_tract', 2.0, 0.10,
-       round((sqrt(percentile_cont(0.10) WITHIN GROUP (ORDER BY aland_sqmi))
-              * 1.609344)::numeric, 3),
-       round((sqrt(percentile_cont(0.10) WITHIN GROUP (ORDER BY aland_sqmi))
-              * 1.609344)::numeric, 3),
-       'boris 2026-11-29: use one census tract instead of four blocks for the minimum size of the gap in one dimension. distance_multiple 2.0 is his original rule, another site under twice the distance. step_km is the width of a tract at the 10th percentile of land area, so sampling cannot step over a one tract gap in all but the smallest tracts. min_separation_km uses the same unit, which is MY extension of his ruling and not his words: two sites closer together than one small tract are treated as one facility, because 6,606 node placed pairs had a second site within 100 m and node sites come from router locations.'
-FROM census_tract_tbl
-WHERE aland_sqmi IS NOT NULL AND aland_sqmi > 0
+-- THIS INSERT WAS BROKEN ON ANY SECOND RUN, and the shape of the bug is
+-- worth stating because it is not obvious.
+--
+-- The first version computed the percentile straight from census_tract_tbl
+-- and put the idempotency guard in the SAME WHERE clause:
+--     SELECT percentile_cont(...) FROM census_tract_tbl
+--     WHERE aland_sqmi > 0 AND NOT EXISTS (SELECT 1 FROM step5_config_tbl ...)
+-- An UNGROUPED aggregate query returns exactly one row even when WHERE
+-- eliminates every input row, and the aggregates in that row are NULL. So on
+-- a second run the guard correctly excluded everything and the statement then
+-- inserted a row of NULLs instead of inserting nothing.
+--
+-- It failed loudly only because min_separation_km is NOT NULL. Had the column
+-- been nullable, a NULL step_km would have made every comparison in statement
+-- 2 return NULL, the candidate set would have been empty, and step 5 would
+-- have reported that no pair needed a decision. A silent wrong answer rather
+-- than an error. That is the argument for NOT NULL on derived config.
+--
+-- The fix puts the aggregate in a CTE, which always yields its one row, and
+-- filters that row in the outer WHERE, where filtering means no row is
+-- inserted.
+--
+-- The ::numeric casts are also load bearing: percentile_cont and sqrt both
+-- return double precision and PostgreSQL has no round(double precision,
+-- integer).
+WITH derived AS (
+    SELECT round((sqrt(percentile_cont(0.10) WITHIN GROUP (ORDER BY aland_sqmi))
+                  * 1.609344)::numeric, 3) AS step_km
+    FROM census_tract_tbl
+    WHERE aland_sqmi IS NOT NULL AND aland_sqmi > 0
+)
+SELECT 'one_census_tract', 2.0, 0.10, d.step_km, d.step_km,
+       'boris 2026-11-29: use one census tract instead of four blocks for the minimum size of the gap in one dimension. distance_multiple 2.0 is his original rule, another site under twice the distance. step_km is the width of a tract at the 10th percentile of land area, so sampling cannot step over a one tract gap in all but the smallest tracts. min_separation_km uses the same unit, which is MY extension of his ruling and not his words: two sites closer together than one small tract are treated as one facility, because 6,617 node placed pairs had a second site within 100 m and node sites come from router locations.'
+FROM derived d
+WHERE d.step_km IS NOT NULL
+  AND d.step_km > 0
   AND NOT EXISTS (SELECT 1 FROM step5_config_tbl
                   WHERE gap_unit = 'one_census_tract'
                     AND distance_multiple = 2.0

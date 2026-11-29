@@ -120,26 +120,47 @@ BEGIN
           '% gazetteer tracts are claimed by more than one BDC tract, so the crosswalk is ambiguous and NOTHING has been rewritten. A tract number is only unique within its county, so this must be one to one before it can be trusted.', n;
     END IF;
 
+    -- THE CHECKS BELOW APPLY ONLY TO PENDING REWRITES, and the first version
+    -- did not, which made this file fail on its SECOND run. Once a rewrite has
+    -- happened the gazetteer side identifier is GONE from census_tract_tbl by
+    -- design, so a check demanding that it still exist reports the finished
+    -- state as corruption. That matters because the whole point of this file
+    -- is to be re-run after coverage_holes.py reloads the gazetteer, and I had
+    -- told Boris it was safe to do so.
+    --
+    -- A row is pending when its gazetteer side is still present. A row whose
+    -- gazetteer side is absent and whose BDC side is present is already
+    -- applied, which is success, not an error.
     SELECT count(*) INTO n
     FROM tract_geoid_crosswalk_tbl c
     WHERE NOT EXISTS (SELECT 1 FROM census_tract_tbl g
-                      WHERE g.tract_geoid = c.gazetteer_tract_geoid);
+                      WHERE g.tract_geoid = c.gazetteer_tract_geoid)
+      AND NOT EXISTS (SELECT 1 FROM census_tract_tbl g
+                      WHERE g.tract_geoid = c.bdc_tract_geoid);
     IF n > 0 THEN
         RAISE EXCEPTION
-          '% crosswalk rows point at a gazetteer tract that does not exist. Nothing has been rewritten.', n;
+          '% crosswalk rows name neither their gazetteer tract nor their BDC tract, so census_tract_tbl holds neither end and something has gone wrong that this file should not paper over. Nothing has been rewritten.', n;
     END IF;
 
-    -- and nothing may be rewritten onto an identifier that already exists
+    -- A PENDING rewrite must not collide with an existing identifier. An
+    -- already applied row trivially has its BDC side present, so it is
+    -- excluded rather than counted as a collision.
     SELECT count(*) INTO n
     FROM tract_geoid_crosswalk_tbl c
     WHERE EXISTS (SELECT 1 FROM census_tract_tbl g
+                  WHERE g.tract_geoid = c.gazetteer_tract_geoid)
+      AND EXISTS (SELECT 1 FROM census_tract_tbl g
                   WHERE g.tract_geoid = c.bdc_tract_geoid);
     IF n > 0 THEN
         RAISE EXCEPTION
           '% crosswalk rows would rewrite a tract onto an identifier census_tract_tbl already holds, which would either fail on the primary key or silently merge two tracts. Nothing has been rewritten.', n;
     END IF;
 
-    RAISE NOTICE 'crosswalk verified one to one';
+    SELECT count(*) INTO n
+    FROM tract_geoid_crosswalk_tbl c
+    WHERE EXISTS (SELECT 1 FROM census_tract_tbl g
+                  WHERE g.tract_geoid = c.gazetteer_tract_geoid);
+    RAISE NOTICE 'crosswalk verified one to one, % rewrites pending', n;
 END
 $verify$;
 

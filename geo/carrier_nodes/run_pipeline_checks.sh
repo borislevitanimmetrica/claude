@@ -136,6 +136,8 @@ if fresh_db; then
     step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
     step "pipeline, osm_fill_holes.sql" geo/carrier_nodes/osm_fill_holes.sql
+    step "pipeline AGAIN, to catch a non-idempotent insert" geo/carrier_nodes/osm_fill_holes.sql
+    step "extension AGAIN" geo/carrier_nodes/carrier_footprint_extension.sql
     step "assertions, extension scope and service" geo/carrier_nodes/carrier_extension_assert.sql
     step "assertions, also-serves add not move" geo/carrier_nodes/osm_also_serves_assert.sql
     echo "  read-only evidence files, which must parse and resolve:"
@@ -155,6 +157,7 @@ echo "SUITE 3 of 4: the step 5 coverage choice"
 if fresh_db; then
     step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
     step "step 5, step5_coverage_choice.sql" geo/carrier_nodes/step5_coverage_choice.sql
+    step "step 5 AGAIN, which is where the config insert broke" geo/carrier_nodes/step5_coverage_choice.sql
     step "assertions, the gap moves and the control does not" geo/carrier_nodes/step5_assert.sql
 else
     status=1
@@ -166,6 +169,7 @@ if fresh_db; then
     step "fixture, a planning region and county mismatch" geo/carrier_nodes/connecticut_fixture.sql
     step "diagnosis, connecticut_diagnosis.sql" geo/carrier_nodes/connecticut_diagnosis.sql
     step "fix, connecticut_fix.sql" geo/carrier_nodes/connecticut_fix.sql
+    step "fix AGAIN, it rewrites identifiers so must be idempotent" geo/carrier_nodes/connecticut_fix.sql
     step "assertions, rewritten not duplicated" geo/carrier_nodes/connecticut_assert.sql
 else
     status=1
