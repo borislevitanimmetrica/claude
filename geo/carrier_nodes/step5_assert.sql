@@ -86,6 +86,31 @@ BEGIN
           'a step5_config_tbl row has a NULL derived value. An ungrouped aggregate returns one NULL row when its WHERE eliminates everything, which is how this happens.';
     END IF;
 
-    RAISE NOTICE 'all 9 step 5 assertions pass';
+    -- NO PATH MAY BE TRUNCATED. boris 2026-11-29: "Do not cap anything
+    -- without my prior consent." There was a 40 step cap, I added it unasked,
+    -- and it silently reduced the sensitivity of a third to nearly half of
+    -- all paths. This asserts that every walk took exactly the number of
+    -- steps the path length and step_km require, so reintroducing a ceiling
+    -- fails here instead of appearing as a footnote under an altered result.
+    SELECT count(*) INTO n
+    FROM step5_path_tbl p
+    CROSS JOIN (SELECT step_km FROM step5_config_tbl
+                ORDER BY config_id DESC LIMIT 1) c
+    WHERE p.total_steps
+          <> greatest(2, ceil(p.path_km / c.step_km)::int);
+    IF n > 0 THEN
+        RAISE EXCEPTION
+          '% paths were walked in a different number of steps than their length requires, which means something is capping or padding the walk.', n;
+    END IF;
+
+    -- and the fixture must actually contain a path long enough to expose a
+    -- cap, or the assertion above proves nothing
+    IF (SELECT max(total_steps) FROM step5_path_tbl) <= 40 THEN
+        RAISE EXCEPTION
+          'the longest walk in the fixture is % steps, which is within the old 40 step cap, so this fixture could not detect a cap at all.',
+          (SELECT max(total_steps) FROM step5_path_tbl);
+    END IF;
+
+    RAISE NOTICE 'all 11 step 5 assertions pass';
 END
 $assert$;

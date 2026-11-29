@@ -77,9 +77,20 @@ $precheck$;
 \echo the rule changes.
 \echo ===========================================================
 \echo
--- max_steps was a literal 40 inside the query until 2026-11-29, which made
--- the sampling cap invisible to anyone reading the config and impossible to
--- change without editing SQL. It is data now, like every other threshold.
+-- THERE IS NO SAMPLING CAP. There was one, of 40 steps, and it was wrong
+-- twice over. boris 2026-11-29: "Do not cap anything without my prior
+-- consent. Obey the standing orders. No guessing."
+--
+-- I introduced it unasked to bound the runtime, and it silently reduced the
+-- sensitivity of 39,892 of 116,496 nearest paths and 50,066 second paths. A
+-- cap is a guess that the truncated part does not matter, applied to data I
+-- had not looked at, and then reported as a footnote under the result it had
+-- already altered. The path is now walked in full.
+--
+-- The cost is not estimated either. Statement 2 counts the exact number of
+-- samples the full walk requires and prints it BEFORE the slow statement
+-- runs, so the price is known rather than guessed and the decision to pay it
+-- is boris's.
 CREATE TABLE IF NOT EXISTS step5_config_tbl (
     config_id     serial PRIMARY KEY,
     gap_unit      text        NOT NULL,
@@ -87,7 +98,6 @@ CREATE TABLE IF NOT EXISTS step5_config_tbl (
     step_pctile   numeric     NOT NULL,
     step_km       numeric,
     min_separation_km numeric NOT NULL,
-    max_steps     integer     NOT NULL DEFAULT 40,
     note          text        NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now());
 
@@ -98,11 +108,13 @@ COMMENT ON TABLE step5_config_tbl IS
 -- tract sizes present in the data, not chosen. step_pctile 0.10 means the
 -- step is the width of a tract at the 10th percentile of land area, so it is
 -- shorter than the width of 90 per cent of tracts.
-ALTER TABLE step5_config_tbl ADD COLUMN IF NOT EXISTS max_steps integer NOT NULL DEFAULT 40;
+-- Dropped rather than left at a harmless looking default, because a column
+-- named max_steps sitting in the config is an invitation to cap again.
+ALTER TABLE step5_config_tbl DROP COLUMN IF EXISTS max_steps;
 
 INSERT INTO step5_config_tbl
        (gap_unit, distance_multiple, step_pctile, step_km, min_separation_km,
-        max_steps, note)
+        note)
 -- THIS INSERT WAS BROKEN ON ANY SECOND RUN, and the shape of the bug is
 -- worth stating because it is not obvious.
 --
@@ -134,7 +146,7 @@ WITH derived AS (
     FROM census_tract_tbl
     WHERE aland_sqmi IS NOT NULL AND aland_sqmi > 0
 )
-SELECT 'one_census_tract', 2.0, 0.10, d.step_km, d.step_km, 40,
+SELECT 'one_census_tract', 2.0, 0.10, d.step_km, d.step_km,
        'boris 2026-11-29: use one census tract instead of four blocks for the minimum size of the gap in one dimension. distance_multiple 2.0 is his original rule, another site under twice the distance. step_km is the width of a tract at the 10th percentile of land area, so sampling cannot step over a one tract gap in all but the smallest tracts. min_separation_km uses the same unit, which is MY extension of his ruling and not his words: two sites closer together than one small tract are treated as one facility, because 6,617 node placed pairs had a second site within 100 m and node sites come from router locations.'
 FROM derived d
 WHERE d.step_km IS NOT NULL
@@ -145,7 +157,7 @@ WHERE d.step_km IS NOT NULL
                     AND step_pctile = 0.10);
 
 SELECT config_id, gap_unit, distance_multiple, step_pctile,
-       step_km, min_separation_km, max_steps
+       step_km, min_separation_km
 FROM step5_config_tbl ORDER BY config_id;
 
 
@@ -226,6 +238,69 @@ SELECT (SELECT count(*) FROM step4_osm_tbl WHERE nearest_km IS NOT NULL)
 
 \echo
 \echo ===========================================================
+\echo THE EXACT COST OF THE NEXT STATEMENT, counted rather than estimated.
+\echo EXPECT UNDER A MINUTE.
+\echo
+\echo My last two runtime estimates were wrong, the second by a factor of
+\echo five: I said ten to twenty five minutes and statement 3 took 1 hour 19
+\echo minutes. So this does not estimate. It counts the samples the full
+\echo uncapped walk requires, and prices them at the ONE rate that is a
+\echo measured fact rather than a guess: the 2026-11-29 run did 9,319,680
+\echo lookups in 4,750 seconds, which is 0.51 ms each.
+\echo
+\echo That rate is from a capped run on the same machine and the same tables.
+\echo It is the best datum available and it is still only one datum, so read
+\echo the projection as an order of magnitude and not a promise.
+\echo
+\echo IF THE NUMBER IS UNACCEPTABLE, stop here. Raising step_pctile shortens
+\echo the walk by lengthening the step, and the table below prices the
+\echo alternatives so the choice is yours and is made on numbers.
+\echo ===========================================================
+\echo
+WITH cfg AS (SELECT * FROM step5_config_tbl ORDER BY config_id DESC LIMIT 1),
+pathlen AS (
+    SELECT c.nearest_km AS km FROM step5_candidate_tbl c
+    UNION ALL
+    SELECT c.second_km FROM step5_candidate_tbl c
+)
+SELECT (SELECT step_km FROM cfg) AS step_km,
+       count(*) AS paths,
+       sum(greatest(2, ceil(p.km / (SELECT step_km FROM cfg))::int))
+         AS samples_required,
+       round(sum(greatest(2, ceil(p.km / (SELECT step_km FROM cfg))::int))
+             * 0.00051 / 60.0, 1) AS projected_minutes
+FROM pathlen p;
+
+\echo
+\echo What a different sampling step would cost, at the same measured rate.
+\echo step_km is the width of a tract at that percentile of land area, so a
+\echo higher percentile means a longer step, fewer samples, and a greater
+\echo chance of stepping over a narrow tract.
+\echo
+WITH w AS (
+    SELECT percentile_cont(v.pct) WITHIN GROUP (ORDER BY aland_sqmi) AS sqmi,
+           v.pct
+    FROM census_tract_tbl
+    CROSS JOIN (VALUES (0.01), (0.05), (0.10), (0.25), (0.50)) AS v(pct)
+    WHERE aland_sqmi IS NOT NULL AND aland_sqmi > 0
+    GROUP BY v.pct
+), pathlen AS (
+    SELECT nearest_km AS km FROM step5_candidate_tbl
+    UNION ALL
+    SELECT second_km FROM step5_candidate_tbl
+)
+SELECT w.pct AS step_pctile,
+       round((sqrt(w.sqmi) * 1.609344)::numeric, 3) AS step_km,
+       sum(greatest(2, ceil(p.km / (sqrt(w.sqmi) * 1.609344))::int))
+         AS samples_required,
+       round(sum(greatest(2, ceil(p.km / (sqrt(w.sqmi) * 1.609344))::int))
+             * 0.00051 / 60.0, 1) AS projected_minutes
+FROM w CROSS JOIN pathlen p
+GROUP BY w.pct, w.sqmi
+ORDER BY w.pct;
+
+\echo
+\echo ===========================================================
 \echo STATEMENT 3 of 6. Test the coverage path for both sites. EXPECT FIVE TO
 \echo FIFTEEN MINUTES, and this is the slow statement of the file.
 \echo
@@ -255,17 +330,25 @@ ends AS (
 ),
 -- one row per sampled point per candidate per site, capped so a very long
 -- path cannot cost unbounded time; the cap is reported below
-steps AS (
-    SELECT e.*, w.which, g.i,
-           (SELECT greatest(2, least(c.max_steps,
-                   ceil((CASE WHEN w.which = 'nearest' THEN e.nearest_km
-                              ELSE e.second_km END) / c.step_km)::int))
-            FROM cfg c) AS n_steps,
+-- UNCAPPED. n_steps is whatever the path length divided by step_km requires,
+-- and generate_series is driven by that number rather than by a fixed ceiling
+-- with a least() clamping it down. A 161 km path at the current 0.867 km step
+-- takes 186 samples and gets all 186.
+plan AS (
+    SELECT e.*, w.which,
            (CASE WHEN w.which = 'nearest' THEN e.nearest_km
-                 ELSE e.second_km END) AS path_km
+                 ELSE e.second_km END) AS path_km,
+           greatest(2, ceil((CASE WHEN w.which = 'nearest' THEN e.nearest_km
+                                  ELSE e.second_km END) / c.step_km)::int)
+             AS n_steps
     FROM ends e
     CROSS JOIN (VALUES ('nearest'), ('second')) AS w(which)
-    CROSS JOIN generate_series(1, 40) AS g(i)
+    CROSS JOIN cfg c
+),
+steps AS (
+    SELECT p.*, g.i
+    FROM plan p
+    CROSS JOIN LATERAL generate_series(1, p.n_steps) AS g(i)
 ),
 sampled AS (
     SELECT s.provider_id, s.technology, s.tract_geoid, s.config_id, s.which,
@@ -275,7 +358,6 @@ sampled AS (
            s.t_lon + (CASE WHEN s.which = 'nearest' THEN s.n_lon ELSE s.m_lon END
                       - s.t_lon) * s.i::numeric / s.n_steps AS p_lon
     FROM steps s
-    WHERE s.i <= s.n_steps
 ),
 hit AS (
     SELECT sp.provider_id, sp.technology, sp.tract_geoid, sp.config_id,
@@ -339,30 +421,24 @@ SELECT which,
        round(avg(total_steps)::numeric, 1) AS avg_steps,
        count(*) FILTER (WHERE uninterrupted) AS uninterrupted_paths,
        count(*) FILTER (WHERE steps_off_grid > 0) AS had_steps_off_grid,
-       count(*) FILTER (WHERE total_steps >= 40) AS hit_the_sampling_cap
+       round(max(total_steps)::numeric, 0) AS longest_walk
 FROM step5_path_tbl
 GROUP BY which ORDER BY which;
 
 \echo
-\echo DID THE CAP ACTUALLY COST ANYTHING. On 2026-11-29 the cap was hit by
-\echo 39,892 nearest paths and 50,066 second paths, a third to nearly half of
-\echo all of them, and I reported that as a limit on the long ones without
-\echo checking whether it mattered.
+\echo THE REMAINING APPROXIMATION, now that nothing is capped. The walk is
+\echo complete, so the only way a tract can be stepped over is if the tract
+\echo is NARROWER than step_km itself.
 \echo
-\echo It only matters where the path is long AND the local tracts are SMALL.
-\echo A capped path across rural Montana is sampled every few km through
-\echo tracts tens of km wide, which misses nothing. A capped path through a
-\echo city is sampled more coarsely than the tracts and can step over a gap.
-\echo
-\echo effective_step_km is the path length divided by the steps taken.
-\echo under_sampled counts the paths where that step is WIDER than the
-\echo average tract the path crossed, which is the only case where the cap
-\echo can hide a gap. That number, not the cap count, is the limit on this
-\echo result.
+\echo step_km is the width of a tract at the 10th percentile of land area,
+\echo which is MY choice and not a ruling, and it means roughly a tenth of
+\echo tracts nationally are narrower than one step. under_sampled counts the
+\echo paths where the average tract crossed was narrower than the step, which
+\echo is where that choice could hide a gap. The cost of a finer step is
+\echo priced in the table above statement 3.
 \echo
 SELECT which,
-       count(*) FILTER (WHERE total_steps >= n_steps AND n_steps >= 40)
-         AS hit_the_cap,
+       count(*) AS paths,
        count(*) FILTER (WHERE avg_tract_width_km IS NOT NULL
                           AND path_km / nullif(total_steps, 0)
                               > avg_tract_width_km) AS under_sampled,
@@ -378,8 +454,8 @@ GROUP BY which ORDER BY which;
 \echo
 \echo And whether being under sampled changed any verdict, which is the thing
 \echo that would actually matter. If under sampled paths are judged
-\echo uninterrupted at a much higher rate than well sampled ones, the cap is
-\echo manufacturing continuity.
+\echo uninterrupted at a much higher rate than well sampled ones, the step
+\echo length is manufacturing continuity.
 \echo
 SELECT which,
        (path_km / nullif(total_steps, 0) > avg_tract_width_km) AS under_sampled,
