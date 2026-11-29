@@ -136,15 +136,6 @@ ORDER BY quantum_present, appended_tracts DESC;
 \echo
 \echo THE TOTALS, which is the number the decision rests on.
 \echo
-WITH qf_state AS (
-    SELECT DISTINCT t.state_usps
-    FROM provider_brand_tract_tech_tbl f
-    JOIN bdc_carrier_tbl b
-      ON b.provider_id = f.provider_id AND b.brand_name = f.brand_name
-    JOIN census_tract_tbl t ON t.tract_geoid = f.tract_geoid
-    WHERE f.technology = 50
-      AND carrier_name_compact(b.brand_name) = 'quantumfiber'
-)
 -- THREE CASES, NOT TWO. My first version of this grouped only on whether
 -- Quantum Fiber was present and labelled the remainder "no AT&T filing of any
 -- kind". That label was WRONG: New Mexico and Wisconsin have no Quantum Fiber
