@@ -145,12 +145,12 @@ BEGIN
     IF n_rows = 0 THEN
         v_status := 'compute';
         RAISE NOTICE 'no previous route test, computing';
-    ELSIF v_old = v_fp AND n_rows = 2 * n_cands THEN
-        v_status := 'up_to_date';
-        RAISE NOTICE 'the route test is already complete for these inputs, % paths. Reporting only.', n_rows;
     ELSIF v_rebuild THEN
         v_status := 'compute';
         RAISE NOTICE 'rebuild requested. The previous % rows stay until the new result is complete, then are replaced in one transaction.', n_rows;
+    ELSIF v_old = v_fp AND n_rows = 2 * n_cands THEN
+        v_status := 'up_to_date';
+        RAISE NOTICE 'the route test is already complete for these inputs, % paths. Reporting only.', n_rows;
     ELSE
         changed := concat_ws(', ',
             CASE WHEN v_old IS NULL OR split_part(v_old, ':', 2) <> v_cand
