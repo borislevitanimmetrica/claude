@@ -47,6 +47,11 @@ more step 4 pairs, added after the candidates were chosen:
             one served hexagon is on the corridor to S3, so it connects to
             its nearest node and would keep it.
     tract E 08001000007: unplaced, no site in range.
+    tract F 08001000004 at -104.12: nearest S1 1.7 km, second S2 far, so
+            never a candidate. It has TWO served hexagons: one beside S1,
+            and one in ABLOB, which connects to S2 and S4. Its tract node is
+            S1, and its ABLOB hexagon's own node is S2, 25.9 km from S1: the
+            case step5_hex_split_measure.py counts as different nodes.
 """
 
 import math
@@ -144,7 +149,11 @@ def km(a, b):
                             (math.radians(d) * math.cos(math.radians(a[0]))) ** 2)
 
 
-TC, TD = (39.0, -104.13), (39.0, -100.02)
+TC, TD, TF = (39.0, -104.13), (39.0, -100.02), (39.0, -104.12)
+F_P1 = sorted(P1 - {S1})[0]
+F_BLOB = sorted(ABLOB - {ABC})[0]
+rows.append((F_P1, "08001000004", 6))
+rows.append((F_BLOB, "08001000004", 4))
 D_HEX = cell(39.06, -100.0)
 if D_HEX not in BCOR:
     fail("the tract D hexagon is not on the corridor to S3")
@@ -207,22 +216,25 @@ out.append("INSERT INTO provider_tech_site_osm_tbl (site_key, provider_id, brand
            "osm_id) VALUES (3, 900001, 'Testco', 50, 'itdk_node', 'Far east site', "
            "NULL, 39.0, -100.0, 1, 'itdk_node', NULL);")
 out.append("DELETE FROM step4_osm_tbl WHERE tract_geoid IN "
-           "('08001000005', '08001000006', '08001000007');")
+           "('08001000004', '08001000005', '08001000006', '08001000007');")
 out.append("DELETE FROM census_tract_tbl WHERE tract_geoid IN "
-           "('08001000005', '08001000006', '08001000007');")
+           "('08001000004', '08001000005', '08001000006', '08001000007');")
 out.append("INSERT INTO census_tract_tbl (tract_geoid, county_geoid, state_usps, "
            "aland_sqmi, lat, lon) VALUES "
+           "('08001000004', '08001', 'CO', 0.284, %r, %r), "
            "('08001000005', '08001', 'CO', 0.284, %r, %r), "
            "('08001000006', '08001', 'CO', 0.284, %r, %r), "
            "('08001000007', '08001', 'CO', 0.284, 39.0, -90.0);"
-           % (TC[0], TC[1], TD[0], TD[1]))
+           % (TF[0], TF[1], TC[0], TC[1], TD[0], TD[1]))
 out.append("INSERT INTO step4_osm_tbl (provider_id, technology, tract_geoid, "
            "state_usps, footprint_source, site_key, site_source, nearest_km, "
            "second_site_key, second_km) VALUES "
+           "(900001, 50, '08001000004', 'CO', 'native', 1, 'itdk_node', %.3f, 2, %.3f), "
            "(900001, 50, '08001000005', 'CO', 'native', 1, 'itdk_node', %.3f, 2, %.3f), "
            "(900001, 50, '08001000006', 'CO', 'native', 3, 'itdk_node', %.3f, NULL, NULL), "
            "(900001, 50, '08001000007', 'CO', 'native', NULL, NULL, NULL, NULL, NULL);"
-           % (km(TC, (39.0, -104.10)), km(TC, (39.0, -103.80)),
+           % (km(TF, (39.0, -104.10)), km(TF, (39.0, -103.80)),
+              km(TC, (39.0, -104.10)), km(TC, (39.0, -103.80)),
               km(TD, (39.0, -100.0))))
 sys.stdout.write(chr(10).join(out) + chr(10))
 sys.stderr.write("step5_hex_area_fixture: %d served hexagons, tract A %d, "

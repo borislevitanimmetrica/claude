@@ -345,6 +345,18 @@ elif fresh_db; then
         fi
     done
     step "assertions, the result, the kept tract result, the measurement" geo/carrier_nodes/step5_promote_assert.sql
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          "$H3_PY" geo/carrier_nodes/step5_hex_split_measure.py 2>&1)
+    if echo "$out" | grep -q "^STEP 5 SPLIT MEASURE DONE" \
+       && echo "$out" | grep -q "^every one of 5 tract nodes reproduced" \
+       && echo "$out" | grep -qE '^ +all [|] +5 [|] +0 [|] +2 [|] +0 [|] +1 [|] +1 [|] +1$' \
+       && echo "$out" | grep -qE '^ +does not connect to the tract node [|] +1$'; then
+        echo "  ok   split measure, read only: one tract of each kind, as laid out"
+    else
+        echo "  FAIL split measure"
+        echo "$out" | tail -12 | sed 's/^/        /'
+        status=1
+    fi
     step "area assertions AGAIN, unchanged by the promotion" geo/carrier_nodes/step5_hex_area_assert.sql
 else
     status=1

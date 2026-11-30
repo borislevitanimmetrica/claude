@@ -21,8 +21,8 @@ DECLARE
     r record;
 BEGIN
     IF (SELECT count(*) FROM step5_site_tbl) <> (SELECT count(*) FROM step4_osm_tbl)
-       OR (SELECT count(*) FROM step5_site_tbl) <> 5 THEN
-        RAISE EXCEPTION 'step5_site_tbl should hold the 5 step 4 pairs, got %', (SELECT count(*) FROM step5_site_tbl);
+       OR (SELECT count(*) FROM step5_site_tbl) <> 6 THEN
+        RAISE EXCEPTION 'step5_site_tbl should hold the 6 step 4 pairs, got %', (SELECT count(*) FROM step5_site_tbl);
     END IF;
     n := n + 1;
 
@@ -61,8 +61,8 @@ BEGIN
     END IF;
     n := n + 1;
 
-    IF (SELECT count(*) FROM step5_hex_area_noncand_tbl) <> 2 THEN
-        RAISE EXCEPTION 'the measurement should hold the 2 placed pairs that are not candidates, got %',
+    IF (SELECT count(*) FROM step5_hex_area_noncand_tbl) <> 3 THEN
+        RAISE EXCEPTION 'the measurement should hold the 3 placed pairs that are not candidates, got %',
           (SELECT count(*) FROM step5_hex_area_noncand_tbl);
     END IF;
     n := n + 1;
@@ -76,6 +76,12 @@ BEGIN
     SELECT * INTO r FROM step5_hex_area_noncand_tbl WHERE tract_geoid = '08001000006';
     IF NOT r.nearest_connected OR r.any_node_site_key <> 3 THEN
         RAISE EXCEPTION 'tract D connects to its nearest node S3 and should keep it; got %', r;
+    END IF;
+    n := n + 1;
+
+    SELECT * INTO r FROM step5_hex_area_noncand_tbl WHERE tract_geoid = '08001000004';
+    IF NOT r.nearest_connected OR r.any_node_site_key <> 1 OR r.connected_nodes <> 3 THEN
+        RAISE EXCEPTION 'tract F connects to S1, S2 and S4 and should keep its nearest S1; got %', r;
     END IF;
     n := n + 1;
 
