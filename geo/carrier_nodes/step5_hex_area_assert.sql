@@ -75,9 +75,14 @@ BEGIN
     n := n + 1;
 
     SELECT * INTO r FROM step5_hex_area_choice_tbl WHERE tract_geoid = '08001000003';
-    IF r.any_node_site_key <> 3 OR r.any_node_basis <> 'nearest connected node'
-       OR abs(r.any_node_km - 172.8) > 0.5 THEN
-        RAISE EXCEPTION 'tract B any node choice should be the third node S3 at 172.8 km; got %', r;
+    IF r.any_node_site_key <> 2 OR r.any_node_basis <> 'nearest node, none connected'
+       OR r.connected_nodes <> 0 THEN
+        RAISE EXCEPTION 'tract B connects only to S3, beyond the step 4 range, so it should fall back to its nearest node S2 with no connected node; got %', r;
+    END IF;
+    n := n + 1;
+
+    IF EXISTS (SELECT 1 FROM step5_hex_area_all_tbl WHERE site_key = 5) THEN
+        RAISE EXCEPTION 'the any node choice took S5, an OSM exchange building, for a pair step 4 placed on ITDK nodes.';
     END IF;
     n := n + 1;
 

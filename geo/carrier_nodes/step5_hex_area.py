@@ -49,6 +49,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PREPARE = os.path.join(HERE, "step5_hex_area_prepare.sql")
 REPORT = os.path.join(HERE, "step5_hex_area_report.sql")
 LEVELS = (1, 2, 3, 5, 10)
+# Step 4, osm_fill_holes.sql, takes a pair's nodes from ONE source: ITDK nodes
+# when any is within 160.9344 km, otherwise OSM exchange buildings, and never
+# beyond that range. The any node choice must draw from the same set, or it
+# overrides the fill_holes ruling. My first version drew from every site of
+# the carrier, and on boris's data 16,451 of its 18,235 third node choices
+# were closer than the step 4 nearest, which step 4 itself makes impossible.
+RANGE_KM = 160.9344
 BAND = {1: "1", 2: "2", 3: "3", 5: "4 to 5", 10: "6 to 10"}
 
 
@@ -178,7 +185,8 @@ def compute(h3i, fingerprint):
     t0 = time.time()
     cand_rows = copy_out(
         "SELECT c.provider_id, c.technology, c.tract_geoid, t.lat, t.lon, "
-        "c.site_key, c.nearest_km, n.lat, n.lon, c.second_site_key, m.lat, m.lon "
+        "c.site_key, c.nearest_km, n.lat, n.lon, c.second_site_key, m.lat, m.lon, "
+        "n.source "
         "FROM step5_candidate_tbl c "
         "JOIN census_tract_tbl t ON t.tract_geoid = c.tract_geoid "
         "JOIN provider_tech_site_osm_tbl n ON n.site_key = c.site_key "
@@ -191,18 +199,19 @@ def compute(h3i, fingerprint):
             "tract": r[2], "lat": float(r[3]), "lon": float(r[4]),
             "near_key": int(r[5]), "near_km": float(r[6]),
             "near_cell": h3i.latlng_to_cell(float(r[7]), float(r[8]), 8),
-            "sec_cell": h3i.latlng_to_cell(float(r[10]), float(r[11]), 8)})
+            "sec_cell": h3i.latlng_to_cell(float(r[10]), float(r[11]), 8),
+            "near_source": r[12]})
     n_cands = len(cand_rows)
 
     sites = {}
     for r in copy_out(
-            "SELECT provider_id, technology, site_key, lat, lon "
+            "SELECT provider_id, technology, site_key, lat, lon, source "
             "FROM provider_tech_site_osm_tbl WHERE (provider_id, technology) "
             "IN (SELECT DISTINCT provider_id, technology FROM step5_candidate_tbl)",
             "reading the carrier nodes"):
         sites.setdefault((int(r[0]), int(r[1])), []).append(
             (int(r[2]), float(r[3]), float(r[4]),
-             h3i.latlng_to_cell(float(r[3]), float(r[4]), 8)))
+             h3i.latlng_to_cell(float(r[3]), float(r[4]), 8), r[5]))
     print("read %d candidates in %d provider and technology pairs, and %d "
           "nodes, %.1f s" % (n_cands, len(groups),
                              sum(len(v) for v in sites.values()),
@@ -324,9 +333,9 @@ def do_carrier(h3i, key, cands, nodes, cells, tract_cells, path_rows, all_rows):
 
     # Which nodes touch which piece, for the any node choice.
     node_by_root = {}
-    for (skey, slat, slon, scell) in nodes:
+    for (skey, slat, slon, scell, ssource) in nodes:
         for r in pieces.site_roots(scell, 1):
-            node_by_root.setdefault(r, []).append((skey, slat, slon))
+            node_by_root.setdefault(r, []).append((skey, slat, slon, ssource))
 
     open_paths = []
     for g in cands:
@@ -351,12 +360,14 @@ def do_carrier(h3i, key, cands, nodes, cells, tract_cells, path_rows, all_rows):
         n_conn = 0
         seen_nodes = set()
         for r in set(roots):
-            for (skey, slat, slon) in node_by_root.get(r, []):
-                if skey in seen_nodes:
+            for (skey, slat, slon, ssource) in node_by_root.get(r, []):
+                if skey in seen_nodes or ssource != g["near_source"]:
+                    continue
+                d = km(g["lat"], g["lon"], slat, slon)
+                if d > RANGE_KM:
                     continue
                 seen_nodes.add(skey)
                 n_conn += 1
-                d = km(g["lat"], g["lon"], slat, slon)
                 if best is None or (d, skey) < best:
                     best = (d, skey)
         if best is None:

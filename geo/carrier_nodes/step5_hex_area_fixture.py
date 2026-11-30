@@ -31,8 +31,11 @@ So:
     B nearest, S2   C: no route, obstacle more than 10
     B second,  S1   C: no route, obstacle more than 10
     two candidate choice: A moves to S2, B keeps S2 for want of either
-    any node choice: A takes S2, not the further S4; B takes S3, the only node it connects to,
-    although S3 is not one of its two candidates
+    any node choice: A takes S2, not the further S4, and NOT the closer S5,
+    an OSM exchange building on the corridor 5.6 km away, because step 4
+    used ITDK nodes for this pair; B connects only to S3, which is 172.8 km
+    away and beyond step 4's 160.9 km range, so B falls back to its
+    nearest node S2
 """
 
 import sys
@@ -105,6 +108,8 @@ if mindist(B1 | BCOR, {CB}) < 2:
     fail("tract B coverage touches the tract B centroid")
 if mindist(A2, P1 | ABLOB | ACOR) < 5:
     fail("A2 is not isolated")
+if cell(39.05, -104.0) not in ACOR:
+    fail("the OSM exchange building S5 is not on the corridor, so it would not be connected")
 if mindist(ACOR, P1) < 3:
     fail("the corridor to S2 comes within two of P1")
 if mindist(B1 | BCOR, P1 | ABLOB | ACOR | A2) <= 11:
@@ -162,7 +167,11 @@ out.append("INSERT INTO bdc_hex_any_tbl VALUES " + ", ".join(
     "('%s')" % c for c in cells) + ";")
 out.append("INSERT INTO carrier_hex_tract_tbl VALUES " + ", ".join(
     "(900001, 50, '%s', '%s', %d, 1, 'native')" % r for r in rows) + ";")
-out.append("DELETE FROM provider_tech_site_osm_tbl WHERE site_key IN (3, 4);")
+out.append("DELETE FROM provider_tech_site_osm_tbl WHERE site_key IN (3, 4, 5);")
+out.append("INSERT INTO provider_tech_site_osm_tbl (site_key, provider_id, brand_name, "
+           "technology, tech_basis, city, region, lat, lon, nodes_aggregated, source, "
+           "osm_id) VALUES (5, 900001, 'Testco', 50, 'osm', 'Corridor exchange', "
+           "NULL, 39.05, -104.0, 1, 'osm_exchange', 'w1');")
 out.append("INSERT INTO provider_tech_site_osm_tbl (site_key, provider_id, brand_name, "
            "technology, tech_basis, city, region, lat, lon, nodes_aggregated, source, "
            "osm_id) VALUES (4, 900001, 'Testco', 50, 'itdk_node', 'Further east site', "

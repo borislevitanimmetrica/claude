@@ -22,7 +22,7 @@ DECLARE
     v_cand  text;
     v_cov   text;
     v_site  text;
-    v_rule  text := 'any served tract hexagon connects, site touches by own cell or neighbour, two candidate and any node choices, obstacle bands 1 2 3 5 10';
+    v_rule  text := 'any served tract hexagon connects, site touches by own cell or neighbour, two candidate and any node choices, any node from the step 4 source within 160.9344 km, obstacle bands 1 2 3 5 10';
 BEGIN
     IF to_regclass('step5_hex_area_tbl') IS NULL
        OR to_regclass('step5_hex_area_all_tbl') IS NULL
@@ -72,7 +72,8 @@ BEGIN
                || (SELECT count(*) FROM h3_tract_done_tbl))
       INTO v_cov;
     SELECT md5(coalesce(string_agg(site_key || ':' || provider_id || ':'
-                                   || technology || ':' || lat || ':' || lon,
+                                   || technology || ':' || lat || ':' || lon
+                                   || ':' || coalesce(source, ''),
                                    ',' ORDER BY site_key, provider_id,
                                    technology), ''))
       INTO v_site
@@ -107,6 +108,23 @@ BEGIN
       AND (a.basis <> 'nearest connected node' OR a.km > c.nearest_km + 0.5);
     IF n_bad > 0 THEN
         RAISE EXCEPTION '% tracts connect to their nearest node but the any node choice is not a connected node at most that far. This is a bug; report this line. Nothing was compared.', n_bad;
+    END IF;
+    -- Step 4 took the nearest node of one source within range, so the any
+    -- node choice, drawn from the same set, can never be closer than the
+    -- step 4 nearest, of another source, or beyond the range. This check
+    -- would have stopped the first version, which drew from every site.
+    SELECT count(*) INTO n_bad
+    FROM step5_hex_area_all_tbl a
+    JOIN step5_candidate_tbl c
+      ON c.provider_id = a.provider_id AND c.technology = a.technology
+     AND c.tract_geoid = a.tract_geoid
+    JOIN provider_tech_site_osm_tbl sn ON sn.site_key = c.site_key
+    JOIN provider_tech_site_osm_tbl sa ON sa.site_key = a.site_key
+    WHERE a.km < c.nearest_km - 0.5
+       OR a.km > 160.9344 + 0.5
+       OR sa.source IS DISTINCT FROM sn.source;
+    IF n_bad > 0 THEN
+        RAISE EXCEPTION '% any node choices are closer than the step 4 nearest, beyond 160.9 km, or of another source than step 4 used. Step 4 makes all three impossible, so this is a bug; report this line. Nothing was compared.', n_bad;
     END IF;
     RAISE NOTICE 'precheck passed: % paths, inputs match', 2 * n_cands;
 END

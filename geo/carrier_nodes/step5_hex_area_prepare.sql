@@ -21,9 +21,12 @@
 --   second site when the tract connects to it and not to the nearest site,
 --   otherwise the nearest site.
 --   THE ANY NODE CHOICE, the ruling as worded: the nearest node, by distance
---   from the tract centroid, among ALL the carrier's nodes for that
---   technology that the tract connects to; if it connects to none, the
---   nearest node. It is computed and reported, and does not replace the two
+--   from the tract centroid, among the carrier's nodes for that technology
+--   that the tract connects to; if it connects to none, the nearest node.
+--   The nodes are the ones step 4 could have chosen for the pair: from the
+--   same source as the step 4 nearest, ITDK nodes or, only where step 4
+--   found none, OSM exchange buildings, the fill_holes ruling, and within
+--   step 4's range of 160.9344 km. It is computed and reported, and does not replace the two
 --   candidate choice until boris rules.
 --
 -- MEASURED, NOT RULED ON: the share of the tract's locations in hexagons that
@@ -172,7 +175,7 @@ DECLARE
     v_cand    text;
     v_cov     text;
     v_site    text;
-    v_rule    text := 'any served tract hexagon connects, site touches by own cell or neighbour, two candidate and any node choices, obstacle bands 1 2 3 5 10';
+    v_rule    text := 'any served tract hexagon connects, site touches by own cell or neighbour, two candidate and any node choices, any node from the step 4 source within 160.9344 km, obstacle bands 1 2 3 5 10';
     v_fp      text;
     v_old     text;
     v_rebuild boolean := coalesce(current_setting('step5area.rebuild', true), 'no') = 'yes';
@@ -192,7 +195,8 @@ BEGIN
                || (SELECT count(*) FROM h3_tract_done_tbl))
       INTO v_cov;
     SELECT md5(coalesce(string_agg(site_key || ':' || provider_id || ':'
-                                   || technology || ':' || lat || ':' || lon,
+                                   || technology || ':' || lat || ':' || lon
+                                   || ':' || coalesce(source, ''),
                                    ',' ORDER BY site_key, provider_id,
                                    technology), ''))
       INTO v_site
