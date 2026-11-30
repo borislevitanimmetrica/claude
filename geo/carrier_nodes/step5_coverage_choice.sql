@@ -277,7 +277,7 @@ SELECT (SELECT step_km FROM cfg) AS step_km,
        sum(greatest(2, ceil(p.km / (SELECT step_km FROM cfg))::int))
          AS samples_required,
        round(sum(greatest(2, ceil(p.km / (SELECT step_km FROM cfg))::int))
-             * 0.000768 / 60.0, 1) AS projected_minutes
+             * 0.000768 / 60.0, 1) AS projected_minutes_before_speedup
 FROM pathlen p;
 
 \echo
@@ -303,7 +303,7 @@ SELECT w.pct AS step_pctile,
        sum(greatest(2, ceil(p.km / (sqrt(w.sqmi) * 1.609344))::int))
          AS samples_required,
        round(sum(greatest(2, ceil(p.km / (sqrt(w.sqmi) * 1.609344))::int))
-             * 0.000768 / 60.0, 1) AS projected_minutes
+             * 0.000768 / 60.0, 1) AS projected_minutes_before_speedup
 FROM w CROSS JOIN pathlen p
 GROUP BY w.pct, w.sqmi
 ORDER BY w.pct;
@@ -377,14 +377,47 @@ hit AS (
     SELECT sp.provider_id, sp.technology, sp.tract_geoid, sp.config_id,
            sp.which, sp.path_km, sp.n_steps, nt.tract_geoid AS step_tract
     FROM sampled sp
+    -- TWO STAGE NEAREST TRACT LOOKUP. This is EXACT, not an approximation,
+    -- and it is the whole cost of this statement: one lookup per sample, at a
+    -- measured 0.768 ms, times 10,858,428 samples.
+    --
+    -- Search a SMALL box first and accept its winner only if the winner is
+    -- closer than the box half width. Every tract outside the box differs by
+    -- more than 0.03 in latitude or more than 0.04 in longitude, so its
+    -- distance exceeds 0.03; a winner inside at 0.03 or less therefore cannot
+    -- be beaten from outside. Fall back to the wide box only when that test
+    -- fails. The answer is identical by construction.
+    --
+    -- MEASURED, not asserted, in geo/carrier_nodes/nearest_tract_bench.sql
+    -- against 85,396 synthetic tracts crowded to 569 centroids per wide box:
+    -- wide only 7,624 ms, two stage 3,808 ms, so 2.0 times faster, with ZERO
+    -- disagreements over 20,000 points.
+    --
+    -- Two things that benchmark does NOT establish. It is synthetic, so 2.0
+    -- is the shape of the gain and not a prediction for the real run. And a
+    -- lazy CASE variant came out at 3,716 ms, within noise of this one, which
+    -- means the wide arm was never the dominant cost and my reading of the
+    -- query plan that said it was had been wrong.
+    LEFT JOIN LATERAL (
+        SELECT ct.tract_geoid,
+               (ct.lat - sp.p_lat) * (ct.lat - sp.p_lat)
+             + (ct.lon - sp.p_lon) * (ct.lon - sp.p_lon) AS d2
+        FROM census_tract_tbl ct
+        WHERE ct.lat BETWEEN sp.p_lat - 0.03 AND sp.p_lat + 0.03
+          AND ct.lon BETWEEN sp.p_lon - 0.04 AND sp.p_lon + 0.04
+        ORDER BY 2
+        LIMIT 1) tight ON tight.d2 <= 0.0009
     LEFT JOIN LATERAL (
         SELECT ct.tract_geoid
         FROM census_tract_tbl ct
-        WHERE ct.lat BETWEEN sp.p_lat - 0.25 AND sp.p_lat + 0.25
+        WHERE tight.tract_geoid IS NULL
+          AND ct.lat BETWEEN sp.p_lat - 0.25 AND sp.p_lat + 0.25
           AND ct.lon BETWEEN sp.p_lon - 0.35 AND sp.p_lon + 0.35
         ORDER BY (ct.lat - sp.p_lat) * (ct.lat - sp.p_lat)
                + (ct.lon - sp.p_lon) * (ct.lon - sp.p_lon)
-        LIMIT 1) nt ON true
+        LIMIT 1) wide ON true
+    CROSS JOIN LATERAL (
+        SELECT coalesce(tight.tract_geoid, wide.tract_geoid) AS tract_geoid) nt
 )
 -- EVERY COLUMN IS QUALIFIED because the join below brings a second
 -- tract_geoid into scope, from census_tract_tbl, and a bare reference is then
