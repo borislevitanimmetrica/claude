@@ -3,8 +3,9 @@
 WHAT IT DOES. For each of the step 5 candidates, it takes the H3 resolution 8
 grid path from the tract centroid to the nearest site and to the second site,
 then has PostgreSQL classify every interior cell as served, gap or unknown
-against carrier_hex_tbl and bdc_hex_any_tbl. The rule is set out in
-step5_hex_prepare.sql. The result goes to step5_hex_path_tbl, and
+against carrier_hex_tbl and bdc_hex_any_tbl. A path is continuous only when
+every interior cell is served; gap and unknown cells both interrupt, per
+boris 2026-11-03. The rule is set out in step5_hex_prepare.sql. The result goes to step5_hex_path_tbl, and
 step5_hex_report.sql then makes the choice and compares it with the tract
 walk, decision by decision.
 
@@ -151,7 +152,7 @@ SELECT s.provider_id, s.technology, s.tract_geoid, s.which, s.path_ok,
        coalesce(x.served, 0), coalesce(x.gap, 0), coalesce(x.unknown, 0),
        CASE WHEN NOT s.path_ok THEN false
             WHEN s.n_interior = 0 THEN true
-            ELSE coalesce(x.gap, 0) = 0 AND coalesce(x.served, 0) > 0
+            ELSE coalesce(x.served, 0) = s.n_interior
        END
 FROM step5_hex_stage_tbl s
 LEFT JOIN LATERAL (

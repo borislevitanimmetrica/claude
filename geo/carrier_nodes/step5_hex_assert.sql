@@ -29,13 +29,18 @@ BEGIN
         RAISE EXCEPTION 'the path east through served cells was judged interrupted.';
     END IF;
 
-    IF NOT (SELECT uninterrupted FROM step5_hex_path_tbl
-            WHERE tract_geoid = '08001000003' AND which = 'nearest') THEN
-        RAISE EXCEPTION 'the control nearest path was judged interrupted, but it holds only served and unknown cells. An unknown cell must not interrupt.';
+    -- boris 2026-11-03: a cell with no locations at all is a gap.
+    IF (SELECT uninterrupted FROM step5_hex_path_tbl
+        WHERE tract_geoid = '08001000003' AND which = 'nearest') THEN
+        RAISE EXCEPTION 'the control nearest path was judged continuous, but it crosses cells with no locations, which are gaps under the 2026-11-03 ruling.';
+    END IF;
+    IF (SELECT gap_cells FROM step5_hex_path_tbl
+        WHERE tract_geoid = '08001000003' AND which = 'nearest') <> 0 THEN
+        RAISE EXCEPTION 'the control nearest path found located gap cells, so it is not testing that an empty cell alone interrupts.';
     END IF;
     IF (SELECT unknown_cells FROM step5_hex_path_tbl
         WHERE tract_geoid = '08001000003' AND which = 'nearest') = 0 THEN
-        RAISE EXCEPTION 'the control nearest path found no unknown cells, so the fixture is not testing the unknown rule.';
+        RAISE EXCEPTION 'the control nearest path found no empty cells, so the fixture is not testing the empty cell rule.';
     END IF;
     IF (SELECT uninterrupted FROM step5_hex_path_tbl
         WHERE tract_geoid = '08001000003' AND which = 'second') THEN
@@ -70,6 +75,6 @@ BEGIN
         RAISE EXCEPTION 'the hexagon walk wrote to step5_config_tbl, which would change what the tract files do.';
     END IF;
 
-    RAISE NOTICE 'all 13 step 5 hexagon assertions pass';
+    RAISE NOTICE 'all 14 step 5 hexagon assertions pass';
 END
 $assert$;

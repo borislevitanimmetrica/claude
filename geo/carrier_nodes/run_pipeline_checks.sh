@@ -218,10 +218,31 @@ elif fresh_db; then
             status=1
         fi
     done
-    step "assertions, gap interrupts, unknown does not" geo/carrier_nodes/step5_hex_assert.sql
+    step "assertions, gap and empty cells both interrupt" geo/carrier_nodes/step5_hex_assert.sql
     step "empty hexagon comparison, read only" geo/carrier_nodes/step5_hex_empty_rule.sql
     step "empty hexagon comparison AGAIN" geo/carrier_nodes/step5_hex_empty_rule.sql
     step "assertions, unchanged after the comparison" geo/carrier_nodes/step5_hex_assert.sql
+    for pass in first again rebuild; do
+        flag=""
+        if [ "$pass" = rebuild ]; then
+            flag="--rebuild"
+        fi
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/step5_hex_reach.py $flag 2>&1)
+        if echo "$out" | grep -q "^STEP 5 REACH DONE"; then
+            echo "  ok   route test, $pass run"
+        else
+            echo "  FAIL route test, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+        if [ "$pass" = again ] && { ! echo "$out" | grep -q "reporting only" || echo "$out" | grep -q "computed and saved"; }; then
+            echo "  FAIL route test, again run recomputed instead of reporting only"
+            status=1
+        fi
+    done
+    step "assertions, the detour passes and the gap band does not" geo/carrier_nodes/step5_hex_reach_assert.sql
+    step "report AGAIN by hand, read only" geo/carrier_nodes/step5_hex_reach_report.sql
 else
     status=1
 fi

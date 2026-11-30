@@ -2,22 +2,32 @@
 -- STEP 5, HEXAGON VARIANT, PREPARATION. Run by step5_hex_walk.py, not by
 -- hand. Prechecks, tables, and the input fingerprint.
 --
--- THE HEXAGON RULE, which is my translation of boris's one tract gap ruling
--- and is stated here so it can be ruled on:
+-- THE HEXAGON RULE, boris 2026-11-03: a gap is one hexagon that has no
+-- locations served by the carrier. A hexagon with no locations at all is a
+-- gap too, because it likely represents a physical obstacle.
 --   For each candidate, the cells on the H3 grid path from the tract
 --   centroid cell to each site cell are taken, EXCLUDING the two endpoint
 --   cells. Each interior cell is
---     served   if the carrier serves it with that technology, per
---              carrier_hex_tbl
---     gap      if it holds BDC locations, per bdc_hex_any_tbl, but the
---              carrier does not serve it
---     unknown  if it holds no BDC locations at all, such as water or empty
---              land
---   A path is UNINTERRUPTED when it has no gap cell and at least one served
---   cell. A path with no interior cells, because its endpoints are the same
---   or adjacent cells, is uninterrupted, because there is nothing between
---   them to interrupt. A path whose interior is entirely unknown is NOT, the
---   same correction made to the tract walk.
+--     served   if the carrier serves at least one location in it with that
+--              technology, per carrier_hex_tbl. Unserved locations in the
+--              same cell, such as buildings without an access agreement, do
+--              not make it a gap.
+--     gap      otherwise. The walk still counts two kinds separately so the
+--              report can show them: gap_cells holds BDC locations, per
+--              bdc_hex_any_tbl, and unknown_cells holds none, such as water
+--              or empty land. BOTH interrupt.
+--   A path is UNINTERRUPTED when every interior cell is served. A path with
+--   no interior cells, because its endpoints are the same or adjacent cells,
+--   is uninterrupted, because there is nothing between them to interrupt.
+--
+-- THIS IS THE STRAIGHT LINE TEST, option A. It ignores detours. The detour
+-- test, option B, where a route through served cells around an obstacle
+-- counts as continuous, is step5_hex_reach.py. boris asked for both, to be
+-- compared decision by decision.
+--
+-- The rule before 2026-11-03 let a cell with no locations through. Its
+-- verdicts can still be recomputed from the stored cell counts, which are
+-- the same under both rules: step5_hex_empty_rule.sql does that.
 --
 -- WHY THE ENDPOINTS ARE EXCLUDED, my choice and not a ruling. The tract is in
 -- the footprint by construction, but the one cell its centroid falls in need
@@ -131,7 +141,7 @@ CREATE TABLE IF NOT EXISTS step5_hex_path_tbl (
     PRIMARY KEY (provider_id, technology, tract_geoid, which));
 
 COMMENT ON TABLE step5_hex_path_tbl IS
-'One row per step 5 candidate path, classified cell by cell on the H3 resolution 8 grid path, endpoints excluded. Gap is a cell with BDC locations the carrier does not serve; unknown is a cell with none. Built by step5_hex_walk.py.';
+'One row per step 5 candidate path, classified cell by cell on the H3 resolution 8 grid path, endpoints excluded. A path is uninterrupted only when every interior cell is served. gap_cells counts unserved cells with BDC locations and unknown_cells counts cells with none; both interrupt. Built by step5_hex_walk.py.';
 
 CREATE TABLE IF NOT EXISTS step5_hex_chunk_done_tbl (
     chunk   integer PRIMARY KEY,
@@ -152,7 +162,7 @@ DO $fingerprint$
 DECLARE
     v_cand    text;
     v_cov     text;
-    v_rule    text := 'interior cells, gap means located and unserved, unknown means no locations, empty interior is continuous';
+    v_rule    text := 'interior cells, continuous only if every interior cell is served, a cell with no locations is a gap, empty interior is continuous';
     v_fp      text;
     v_old     text;
     v_rebuild boolean := coalesce(current_setting('step5hex.rebuild', true), 'no') = 'yes';

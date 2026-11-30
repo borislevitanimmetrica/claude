@@ -20,6 +20,19 @@ So, with sites at -104.1 and -103.8 and tracts at -104.0 and -102.0:
                                             does not interrupt
     tract -102.0 second, west to -104.1     crosses the gap      interrupted
 
+Since boris ruled on 2026-11-03 that a cell with no locations is a gap, the
+straight line test interrupts the control nearest path at the UNKNOWN band.
+
+THE DETOUR. A loop of SERVED cells leaves the straight line west of the
+UNKNOWN band, runs about 7 km north of it, and rejoins the line east of it,
+never touching a cell of any straight path. So:
+    the straight line test, step5_hex_walk.py, sees the empty band and
+        interrupts the control nearest path, because it ignores the loop
+    the route test, step5_hex_reach.py, goes round by the loop and finds
+        the control nearest path continuous
+There is no loop round the GAP band, so both tests interrupt every path that
+crosses it, which proves the route test does not step on unserved cells.
+
 The expected choices are the same as the tract walk on the same fixture:
 the first tract moves to the second site, the control keeps its nearest.
 Needs the h3 library, version 4.
@@ -61,6 +74,30 @@ for c in sorted(allcells):
         served.append(c)
         located.append(c)
 
+
+def line_cell_nearest(lon):
+    return min(served, key=lambda c: abs(h3.cell_to_latlng(c)[1] - lon))
+
+
+# The loop starts and ends on served cells of the straight line, so it is
+# connected to them by construction, and every leg is a grid path, so it is
+# contiguous.
+leave = line_cell_nearest(-103.15)
+rejoin = line_cell_nearest(-102.35)
+north_w = h3.latlng_to_cell(39.06, -103.15, 8)
+north_e = h3.latlng_to_cell(39.06, -102.35, 8)
+loop = set()
+for a, b in ((leave, north_w), (north_w, north_e), (north_e, rejoin)):
+    loop.update(h3.grid_path_cells(a, b))
+loop -= allcells
+for c in sorted(loop):
+    lat, lon = h3.cell_to_latlng(c)
+    if lat < 39.02 and -103.0 < lon < -102.5:
+        sys.exit("step5_hex_fixture: the loop touches the empty band, "
+                 "so it would not test a detour")
+served.extend(sorted(loop))
+located.extend(sorted(loop))
+
 out = []
 out.append("DO $guard$ BEGIN IF current_database() <> 'osm_dedupe_test' THEN "
            "RAISE EXCEPTION 'REFUSING TO RUN outside osm_dedupe_test. Nothing "
@@ -89,5 +126,6 @@ if located:
     out.append("INSERT INTO bdc_hex_any_tbl VALUES " + ", ".join(
         "('%s')" % c for c in located) + ";")
 sys.stdout.write("\n".join(out) + "\n")
-sys.stderr.write("step5_hex_fixture: %d cells, %d served, %d located\n"
-                 % (len(allcells), len(served), len(located)))
+sys.stderr.write("step5_hex_fixture: %d line cells, %d loop cells, %d served, "
+                 "%d located\n"
+                 % (len(allcells), len(loop), len(served), len(located)))

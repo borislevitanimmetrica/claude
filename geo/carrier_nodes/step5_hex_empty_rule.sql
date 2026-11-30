@@ -1,39 +1,36 @@
 -- ---------------------------------------------------------------------------
--- STEP 5, HEXAGON VARIANT: WHAT CHANGES IF AN EMPTY HEXAGON IS A GAP.
+-- STEP 5, HEXAGON VARIANT: EMPTY HEXAGON AS PASSABLE AGAINST EMPTY AS A GAP.
 --
 -- READ ONLY. It writes no permanent table, only temporary ones that vanish
--- when psql exits. It does not walk again: it recomputes continuity from the
--- cell counts already stored in step5_hex_path_tbl, which takes seconds.
+-- when psql exits. It does not walk again: it recomputes both readings from
+-- the cell counts stored in step5_hex_path_tbl, which are the same under
+-- both rules, so it gives the same answer before and after the walk is
+-- rebuilt with the 2026-11-03 rule.
 --
--- THE QUESTION. boris ruled that a gap is one hexagon that has no locations
--- served by the carrier. The walk already counts a hexagon as served when the
--- carrier serves at least one location in it, so unserved locations without
--- an access agreement, in a hexagon where the carrier serves anyone, do not
--- make a gap. The one place the walk differs from the ruling as worded is a
--- hexagon with NO BDC locations at all, water or empty land. The ruling as
--- worded makes it a gap. The walk calls it unknown and lets the path through.
---
--- THE TWO READINGS, both on the interior cells with the endpoints excluded:
---   as walked   uninterrupted when no gap cell and at least one served cell,
---               or when there is no interior cell at all
---   as worded   uninterrupted when EVERY interior cell is served, or when
---               there is no interior cell at all
--- The worded reading can only take continuity away, never add it, and the
--- precheck below proves that on the stored rows.
+-- THE TWO READINGS, both on the straight line, interior cells, endpoints
+-- excluded:
+--   empty passes   the rule before 2026-11-03. Uninterrupted when no gap
+--                  cell and at least one served cell, or no interior at all.
+--   empty is gap   boris 2026-11-03, the rule the walk now applies.
+--                  Uninterrupted when EVERY interior cell is served, or no
+--                  interior at all.
+-- The second can only take continuity away, never add it, and the check
+-- below proves that on the stored rows.
 -- ---------------------------------------------------------------------------
 
 \set ON_ERROR_STOP on
 
 DO $precheck$
 DECLARE
-    n_paths bigint;
-    n_cands bigint;
-    n_bad   bigint;
+    n_paths  bigint;
+    n_cands  bigint;
+    n_old    bigint;
+    n_new    bigint;
+    n_bad    bigint;
 BEGIN
     IF to_regclass('step5_hex_path_tbl') IS NULL
-       OR to_regclass('step5_hex_choice_tbl') IS NULL
        OR to_regclass('step5_choice_tbl') IS NULL THEN
-        RAISE EXCEPTION 'step5_hex_path_tbl, step5_hex_choice_tbl or step5_choice_tbl is missing. Run step5_hex_walk.py first. Nothing was read.';
+        RAISE EXCEPTION 'step5_hex_path_tbl or step5_choice_tbl is missing. Run step5_hex_walk.py first. Nothing was read.';
     END IF;
 
     SELECT count(*) INTO n_paths FROM step5_hex_path_tbl;
@@ -44,19 +41,6 @@ BEGIN
           n_paths, n_cands, 2 * n_cands;
     END IF;
 
-    -- The as walked formula below must reproduce the stored verdict exactly,
-    -- or this file is comparing against a rule the walk did not apply.
-    SELECT count(*) INTO n_bad
-    FROM step5_hex_path_tbl
-    WHERE uninterrupted IS DISTINCT FROM
-          (path_ok AND (interior_cells = 0
-                        OR (gap_cells = 0 AND served_cells > 0)));
-    IF n_bad > 0 THEN
-        RAISE EXCEPTION
-          '% stored paths disagree with the as walked formula in this file, so the comparison would be wrong. Nothing was compared.',
-          n_bad;
-    END IF;
-
     SELECT count(*) INTO n_bad
     FROM step5_hex_path_tbl
     WHERE served_cells + gap_cells + unknown_cells <> interior_cells;
@@ -65,46 +49,67 @@ BEGIN
           '% stored paths have cell counts that do not add up to their interior. Nothing was compared.',
           n_bad;
     END IF;
-    RAISE NOTICE 'precheck passed: % paths, the stored verdicts match the as walked formula', n_paths;
+
+    -- The stored verdicts must follow one of the two formulas on EVERY row,
+    -- or the formulas in this file are not the rules the walk applied.
+    SELECT count(*) FILTER (WHERE uninterrupted IS DISTINCT FROM
+               (path_ok AND (interior_cells = 0
+                             OR (gap_cells = 0 AND served_cells > 0)))),
+           count(*) FILTER (WHERE uninterrupted IS DISTINCT FROM
+               (path_ok AND (interior_cells = 0
+                             OR served_cells = interior_cells)))
+      INTO n_old, n_new
+    FROM step5_hex_path_tbl;
+    IF n_new = 0 THEN
+        RAISE NOTICE 'precheck passed: % paths, stored verdicts follow the empty is gap rule of 2026-11-03', n_paths;
+    ELSIF n_old = 0 THEN
+        RAISE NOTICE 'precheck passed: % paths, stored verdicts follow the empty passes rule from before 2026-11-03', n_paths;
+    ELSE
+        RAISE EXCEPTION
+          'the stored verdicts follow neither formula in this file: % rows disagree with empty passes and % with empty is gap. Nothing was compared.',
+          n_old, n_new;
+    END IF;
 END
 $precheck$;
 
 CREATE TEMP TABLE empty_rule_path AS
 SELECT provider_id, technology, tract_geoid, which,
        interior_cells, served_cells, gap_cells, unknown_cells,
-       uninterrupted AS as_walked,
+       path_ok AND (interior_cells = 0 OR (gap_cells = 0 AND served_cells > 0))
+         AS empty_passes,
        path_ok AND (interior_cells = 0 OR served_cells = interior_cells)
-         AS as_worded
+         AS empty_is_gap
 FROM step5_hex_path_tbl;
 
 DO $check$
 DECLARE n_gain bigint;
 BEGIN
     SELECT count(*) INTO n_gain FROM empty_rule_path
-    WHERE as_worded AND NOT as_walked;
+    WHERE empty_is_gap AND NOT empty_passes;
     IF n_gain > 0 THEN
         RAISE EXCEPTION
-          '% paths are continuous only under the worded reading, which should be impossible. Nothing was compared.',
+          '% paths are continuous only when empty is a gap, which should be impossible. Nothing was compared.',
           n_gain;
     END IF;
-    RAISE NOTICE 'the worded reading only removes continuity, checked on every path';
+    RAISE NOTICE 'empty is gap only removes continuity, checked on every path';
 END
 $check$;
 
 CREATE TEMP TABLE empty_rule_choice AS
 SELECT c.provider_id, c.technology, c.tract_geoid,
-       c.nearest_site_key, c.nearest_km, c.second_site_key, c.second_km,
-       c.chosen_site_key AS as_walked_site,
-       CASE WHEN ps.as_worded AND NOT pn.as_worded
-            THEN c.second_site_key ELSE c.nearest_site_key END
-         AS as_worded_site,
-       CASE WHEN ps.as_worded AND NOT pn.as_worded
+       c.site_key AS nearest_site_key, c.nearest_km,
+       c.second_site_key, c.second_km,
+       CASE WHEN ps.empty_passes AND NOT pn.empty_passes
+            THEN c.second_site_key ELSE c.site_key END AS empty_passes_site,
+       CASE WHEN ps.empty_is_gap AND NOT pn.empty_is_gap
+            THEN c.second_site_key ELSE c.site_key END AS empty_is_gap_site,
+       CASE WHEN ps.empty_is_gap AND NOT pn.empty_is_gap
             THEN 'second, its path is continuous and the nearest path is not'
-            WHEN pn.as_worded
+            WHEN pn.empty_is_gap
             THEN 'nearest, its own path is continuous'
             ELSE 'nearest, neither path is continuous'
-       END AS as_worded_reason
-FROM step5_hex_choice_tbl c
+       END AS empty_is_gap_reason
+FROM step5_candidate_tbl c
 JOIN empty_rule_path pn
   ON pn.provider_id = c.provider_id AND pn.technology = c.technology
  AND pn.tract_geoid = c.tract_geoid AND pn.which = 'nearest'
@@ -116,23 +121,20 @@ JOIN empty_rule_path ps
 \echo ===========================================================
 \echo PATHS. Continuous under each reading.
 \echo
-\echo lost_continuity is the paths the walk let through that the worded
-\echo reading stops, because they cross at least one hexagon with no
-\echo locations and no other gap.
+\echo lost_continuity is the paths that are continuous when an empty
+\echo hexagon passes and interrupted when it is a gap.
 \echo ===========================================================
 \echo
 SELECT which,
        count(*) AS paths,
-       count(*) FILTER (WHERE as_walked) AS continuous_as_walked,
-       count(*) FILTER (WHERE as_worded) AS continuous_as_worded,
-       count(*) FILTER (WHERE as_walked AND NOT as_worded) AS lost_continuity
+       count(*) FILTER (WHERE empty_passes) AS continuous_empty_passes,
+       count(*) FILTER (WHERE empty_is_gap) AS continuous_empty_is_gap,
+       count(*) FILTER (WHERE empty_passes AND NOT empty_is_gap) AS lost_continuity
 FROM empty_rule_path
 GROUP BY which ORDER BY which;
 
 \echo
-\echo How many empty hexagons it took to stop each of those paths. If most
-\echo were stopped by one or two, the worded reading turns on single empty
-\echo cells such as a park or a lake shore.
+\echo How many empty hexagons it took to stop each of those paths.
 \echo
 SELECT which,
        count(*) AS lost_paths,
@@ -145,45 +147,45 @@ SELECT which,
        round(avg(100.0 * unknown_cells / interior_cells), 1)
          AS avg_pct_of_interior_empty
 FROM empty_rule_path
-WHERE as_walked AND NOT as_worded
+WHERE empty_passes AND NOT empty_is_gap
 GROUP BY which ORDER BY which;
 
 \echo
 \echo ===========================================================
-\echo DECISIONS. The choice under the worded reading.
+\echo DECISIONS when an empty hexagon is a gap.
 \echo ===========================================================
 \echo
-SELECT as_worded_reason AS reason, count(*) AS pairs,
-       round(avg(CASE WHEN as_worded_site = second_site_key
+SELECT empty_is_gap_reason AS reason, count(*) AS pairs,
+       round(avg(CASE WHEN empty_is_gap_site = second_site_key
                       THEN second_km - nearest_km ELSE 0 END)::numeric, 2)
          AS avg_extra_km
 FROM empty_rule_choice
-GROUP BY as_worded_reason ORDER BY pairs DESC;
+GROUP BY empty_is_gap_reason ORDER BY pairs DESC;
 
 \echo
-\echo The hexagon decision as walked against as worded. The diagonal is
-\echo agreement.
+\echo Empty passes against empty is gap, decision by decision. The diagonal
+\echo is agreement.
 \echo
-SELECT CASE WHEN as_walked_site = nearest_site_key
-            THEN 'as walked kept nearest' ELSE 'as walked moved to second' END
-         AS as_walked,
-       count(*) FILTER (WHERE as_worded_site = nearest_site_key)
-         AS as_worded_kept_nearest,
-       count(*) FILTER (WHERE as_worded_site <> nearest_site_key)
-         AS as_worded_moved_to_second
+SELECT CASE WHEN empty_passes_site = nearest_site_key
+            THEN 'empty passes kept nearest'
+            ELSE 'empty passes moved to second' END AS empty_passes,
+       count(*) FILTER (WHERE empty_is_gap_site = nearest_site_key)
+         AS empty_is_gap_kept_nearest,
+       count(*) FILTER (WHERE empty_is_gap_site <> nearest_site_key)
+         AS empty_is_gap_moved_to_second
 FROM empty_rule_choice
 GROUP BY 1 ORDER BY 1;
 
 \echo
-\echo The tract walk decision against the worded hexagon reading.
+\echo The tract walk decision against empty is gap.
 \echo
 SELECT CASE WHEN t.chosen_site_key = t.nearest_site_key
             THEN 'tract kept nearest' ELSE 'tract moved to second' END
          AS tract_walk,
-       count(*) FILTER (WHERE e.as_worded_site = e.nearest_site_key)
-         AS as_worded_kept_nearest,
-       count(*) FILTER (WHERE e.as_worded_site <> e.nearest_site_key)
-         AS as_worded_moved_to_second
+       count(*) FILTER (WHERE e.empty_is_gap_site = e.nearest_site_key)
+         AS empty_is_gap_kept_nearest,
+       count(*) FILTER (WHERE e.empty_is_gap_site <> e.nearest_site_key)
+         AS empty_is_gap_moved_to_second
 FROM step5_choice_tbl t
 JOIN empty_rule_choice e
   ON e.provider_id = t.provider_id AND e.technology = t.technology
