@@ -219,6 +219,9 @@ elif fresh_db; then
         fi
     done
     step "assertions, gap interrupts, unknown does not" geo/carrier_nodes/step5_hex_assert.sql
+    step "empty hexagon comparison, read only" geo/carrier_nodes/step5_hex_empty_rule.sql
+    step "empty hexagon comparison AGAIN" geo/carrier_nodes/step5_hex_empty_rule.sql
+    step "assertions, unchanged after the comparison" geo/carrier_nodes/step5_hex_assert.sql
 else
     status=1
 fi
