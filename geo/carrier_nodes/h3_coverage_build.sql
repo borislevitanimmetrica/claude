@@ -40,9 +40,9 @@
 --
 -- 2. Stale inputs must not be mixed with fresh ones. The build depends on
 --    carrier_tract_ext_tbl, the extension rules, the state scope and the BDC
---    files themselves. A fingerprint of all four is stored, and if any has
---    changed since the last partial run, all previous output is discarded
---    rather than mixed. Tested by removing one extension tract.
+--    files themselves. Each has its own fingerprint, and if any has changed
+--    the run STOPS, names it, and asks for rebuild=yes. Tested by removing
+--    one extension tract.
 --
 -- 3. One hexagon can appear in several files, at a state border or under
 --    several technologies. Every insert is ON CONFLICT against a primary key,
@@ -59,10 +59,12 @@
 --    have at least one hexagon, and every carrier hexagon must also be in
 --    bdc_hex_any_tbl.
 --
--- 7. THE FIRST REAL RUN STALLED ON FILE 1, and the fixture could not have
---    shown it, because ten rows cannot produce a bad plan. See the comment on
---    the procedure. The plan risk is now removed structurally: one indexed
---    read per file into an unindexed, analysed temporary table.
+-- 7. FILE 1 OF THE FIRST REAL RUN TOOK OVER 17 MINUTES, and the ten row
+--    fixture could not have shown a plan problem. See the comment on the
+--    procedure, which also records that my diagnosis of it was wrong.
+--
+-- 8. COMPLETED WORK IS NEVER DISCARDED WITHOUT CONSENT. See the fingerprint
+--    block in statement 1.
 --
 -- NOT CHECKED HERE: whether the h3_res8_id values are valid H3 cells. The
 -- probe found all 1,568,940 sampled values in resolution 8 form; the Python
@@ -164,53 +166,126 @@ SELECT source_provider_id, target_provider_id, technology, to_brand_key
 FROM h3_extension_rule_tbl
 ORDER BY 1, 2, 3;
 
--- If any input has changed since the last partial run, discard the old
--- output instead of mixing it with new.
+-- NOTHING ALREADY BUILT IS DISCARDED WITHOUT CONSENT.
+--
+-- The first two versions of this file TRUNCATED all output automatically
+-- whenever the stored fingerprint differed from the current one. That is a
+-- destructive action taken without asking, and it had two ways to fire on
+-- valid, finished work:
+--
+--   a. Version 2 added a build version string to the fingerprint, so running
+--      it after a COMPLETED version 1 build would have thrown away 23.5
+--      minutes of correct output, although the two versions compute the same
+--      result. Nobody would have been asked.
+--
+--   b. Two of the four parts of the fingerprint used string_agg(... ORDER BY
+--      1). Inside an aggregate, ORDER BY 1 sorts by the constant 1, NOT by the
+--      first column, so the rows were concatenated in whatever order the scan
+--      returned them. h3_extension_rule_tbl is dropped and recreated on every
+--      run, so its row order, and therefore the fingerprint, could change with
+--      no input changing at all.
+--
+-- NOW: each input has its own fingerprint, every aggregate is ordered by every
+-- column, and a mismatch STOPS the run, names the input that changed, and
+-- says how to rebuild. The only things that rebuild without asking are a
+-- first run with nothing in the tables, and an explicit rebuild=yes.
+--
+-- A FINGERPRINT FROM AN EARLIER VERSION cannot be checked, because of (b).
+-- If the build it describes is COMPLETE, its output is KEPT and the current
+-- fingerprints are recorded against it. That rests on an ASSUMPTION, stated
+-- in the notice: that the inputs have not changed since that build ran. If
+-- the earlier build is INCOMPLETE, the run stops and asks for rebuild=yes,
+-- because a partial result of unknown provenance should not be resumed.
+--
+-- To rebuild:  psql -X -v rebuild=yes -f /home/boris/geo/src/claude/geo/carrier_nodes/h3_coverage_build.sql
+\if :{?rebuild}
+SELECT set_config('h3.rebuild', :'rebuild', false) AS rebuild_setting;
+\else
+SELECT set_config('h3.rebuild', 'no', false) AS rebuild_setting;
+\endif
+
 DO $fingerprint$
-DECLARE v_fp text; v_old text;
+DECLARE
+    v_ext     text;
+    v_rule    text;
+    v_scope   text;
+    v_files   text;
+    v_fp      text;
+    v_old     text;
+    v_rebuild boolean := coalesce(current_setting('h3.rebuild', true), 'no') = 'yes';
+    n_done    integer;
+    n_total   integer;
+    changed   text;
 BEGIN
-    -- build_v2 is part of the fingerprint so that a change to HOW the
-    -- output is computed also discards partial output, not only a change to
-    -- the inputs. v1 was the version that stalled on file 1.
-    SELECT md5('build_v2|' ||
-        coalesce((SELECT string_agg(provider_id || ':' || technology || ':'
-                                    || tract_geoid || ':' || footprint_source,
-                                    ',' ORDER BY provider_id, technology,
-                                    tract_geoid)
-                  FROM carrier_tract_ext_tbl), '')
-     || '|' ||
-        coalesce((SELECT string_agg(source_provider_id || ':'
-                                    || target_provider_id || ':'
-                                    || technology || ':' || to_brand_key,
-                                    ',' ORDER BY 1)
-                  FROM h3_extension_rule_tbl), '')
-     || '|' ||
-        coalesce((SELECT string_agg(brand_key || ':' || technology || ':'
-                                    || state_usps, ',' ORDER BY 1)
-                  FROM carrier_tech_state_scope_tbl), '')
-     || '|' ||
-        coalesce((SELECT string_agg(source_file_id || ':'
-                                    || coalesce(row_count, -1), ','
-                                    ORDER BY source_file_id)
-                  FROM bdc_source_file_tbl), ''))
-      INTO v_fp;
+    SELECT md5(coalesce(string_agg(provider_id || ':' || technology || ':'
+                                   || tract_geoid || ':' || footprint_source,
+                                   ',' ORDER BY provider_id, technology,
+                                   tract_geoid, footprint_source), ''))
+      INTO v_ext FROM carrier_tract_ext_tbl;
+    SELECT md5(coalesce(string_agg(source_provider_id || ':'
+                                   || target_provider_id || ':' || technology
+                                   || ':' || to_brand_key, ','
+                                   ORDER BY source_provider_id,
+                                   target_provider_id, technology,
+                                   to_brand_key), ''))
+      INTO v_rule FROM h3_extension_rule_tbl;
+    SELECT md5(coalesce(string_agg(brand_key || ':' || technology || ':'
+                                   || state_usps, ','
+                                   ORDER BY brand_key, technology,
+                                   state_usps), ''))
+      INTO v_scope FROM carrier_tech_state_scope_tbl;
+    SELECT md5(coalesce(string_agg(source_file_id || ':'
+                                   || coalesce(row_count, -1), ','
+                                   ORDER BY source_file_id), ''))
+      INTO v_files FROM bdc_source_file_tbl;
+
+    v_fp := 'v3:' || v_ext || ':' || v_rule || ':' || v_scope || ':' || v_files;
 
     SELECT fingerprint INTO v_old FROM h3_coverage_meta_tbl
     ORDER BY created_at DESC LIMIT 1;
+    SELECT count(*) INTO n_done FROM h3_coverage_done_tbl;
+    SELECT count(*) INTO n_total FROM bdc_source_file_tbl;
 
-    IF v_old IS NULL THEN
-        TRUNCATE carrier_hex_tbl, bdc_hex_any_tbl, h3_coverage_done_tbl;
-        INSERT INTO h3_coverage_meta_tbl (fingerprint) VALUES (v_fp);
-        RAISE NOTICE 'first run, starting from empty';
-    ELSIF v_old <> v_fp THEN
+    IF v_rebuild THEN
         TRUNCATE carrier_hex_tbl, bdc_hex_any_tbl, h3_coverage_done_tbl;
         DELETE FROM h3_coverage_meta_tbl;
         INSERT INTO h3_coverage_meta_tbl (fingerprint) VALUES (v_fp);
-        RAISE NOTICE 'an input changed since the last run, so all previous output was discarded and the build starts again';
-    ELSE
+        RAISE NOTICE 'rebuild=yes: all previous output was discarded as requested, and the build starts from empty';
+
+    ELSIF v_old IS NULL AND n_done = 0 THEN
+        TRUNCATE carrier_hex_tbl, bdc_hex_any_tbl, h3_coverage_done_tbl;
+        INSERT INTO h3_coverage_meta_tbl (fingerprint) VALUES (v_fp);
+        RAISE NOTICE 'first run, starting from empty';
+
+    ELSIF v_old = v_fp THEN
         RAISE NOTICE 'inputs unchanged, resuming: % of % files already done',
-            (SELECT count(*) FROM h3_coverage_done_tbl),
-            (SELECT count(*) FROM bdc_source_file_tbl);
+            n_done, n_total;
+
+    ELSIF v_old IS NULL OR v_old NOT LIKE 'v3:%' THEN
+        IF n_done = n_total THEN
+            DELETE FROM h3_coverage_meta_tbl;
+            INSERT INTO h3_coverage_meta_tbl (fingerprint) VALUES (v_fp);
+            RAISE NOTICE 'KEPT a COMPLETE build of all % files made by an earlier version of this file. Its fingerprint cannot be verified, because that version ordered it unreliably, so this ASSUMES the inputs have not changed since that build. If they have, rerun with rebuild=yes.',
+                n_total;
+        ELSE
+            RAISE EXCEPTION
+              'an INCOMPLETE build of % of % files exists, made by an earlier version of this file whose fingerprint cannot be verified. It was not resumed and NOTHING WAS DISCARDED. To discard it and rebuild, run: psql -X -v rebuild=yes -f /home/boris/geo/src/claude/geo/carrier_nodes/h3_coverage_build.sql',
+              n_done, n_total;
+        END IF;
+
+    ELSE
+        changed := concat_ws(', ',
+            CASE WHEN split_part(v_old, ':', 2) <> v_ext
+                 THEN 'the tract footprint carrier_tract_ext_tbl' END,
+            CASE WHEN split_part(v_old, ':', 3) <> v_rule
+                 THEN 'the extension rules' END,
+            CASE WHEN split_part(v_old, ':', 4) <> v_scope
+                 THEN 'the state scope carrier_tech_state_scope_tbl' END,
+            CASE WHEN split_part(v_old, ':', 5) <> v_files
+                 THEN 'the BDC source files' END);
+        RAISE EXCEPTION
+          'inputs changed since the existing coverage was built: %. % of % files are built under the old inputs. NOTHING WAS DISCARDED. To discard it and rebuild, run: psql -X -v rebuild=yes -f /home/boris/geo/src/claude/geo/carrier_nodes/h3_coverage_build.sql',
+          changed, n_done, n_total;
     END IF;
 END
 $fingerprint$;
@@ -228,14 +303,24 @@ $fingerprint$;
 -- THE PER FILE WORK, REWRITTEN after the first real run stalled on file 1.
 --
 -- Version 1 ran three statements per file, each reading bdc_availability_tbl
--- again. Two used the source_file_id index as intended. The third, for
--- extension hexagons, was planned with a nested loop that drove from
--- carrier_tract_ext_tbl into bdc_availability_tbl through the TRACT index,
--- which fetches every availability row in a tract across all 333 files and
--- then discards those not in the current file: on the order of 200 million
--- random row reads per file. The cause was a one row table planned as 1,160.
+-- again. On Boris's machine file 1 had not finished after 17 minutes, and an
+-- EXPLAIN of the extension statement, run from another session with a
+-- literal file number, showed a nested loop driving through the TRACT index.
+-- I concluded that every file would cost the same and the build would never
+-- finish. THAT WAS WRONG: the run completed all 333 files in 23.5 minutes and
+-- passed every completeness check. So the plan the procedure actually
+-- executed was not the one that EXPLAIN showed, and which plan ran is not
+-- known. The 17 minutes may have been file 1 alone or contention with
+-- check_range_splits, which was running at the time; the per file seconds in
+-- h3_coverage_done_tbl would say which.
 --
--- Version 2 removes the possibility rather than relying on better estimates.
+-- Version 2 is kept because it is MEASURED faster in the sandbox, reading the
+-- big table once per file instead of three times, and because it cannot
+-- choose that plan. It is PROVEN to give identical output to version 1. The
+-- staging join is a LEFT JOIN so that a location whose carrier_key has no
+-- bdc_carrier_tbl row still counts in bdc_hex_any_tbl, as it did in version
+-- 1; on Boris's database a foreign key should make that impossible, but the
+-- equivalence should not depend on it.
 -- Each file is read ONCE, through the source_file_id index, into a temporary
 -- table with NO index, which is then analysed. The three statements read only
 -- that table, so there is no index on it for a nested loop to probe, and the
@@ -280,7 +365,7 @@ BEGIN
           'INSERT INTO h3_file_rows_tmp (provider_id, technology, tract_geoid, h3_res8_id)
            SELECT c.provider_id, a.technology, a.tract_geoid, a.h3_res8_id
            FROM bdc_availability_tbl a
-           JOIN bdc_carrier_tbl c ON c.carrier_key = a.carrier_key
+           LEFT JOIN bdc_carrier_tbl c ON c.carrier_key = a.carrier_key
            WHERE a.source_file_id = $1
              AND a.h3_res8_id IS NOT NULL'
           USING f.source_file_id;

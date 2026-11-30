@@ -22,6 +22,9 @@
 --   z1  a wireless provider, technology 71             in bdc_hex_any_tbl,
 --                                                      never a carrier hex
 --   NULL hexagon                                       ignored
+--   o1  a carrier_key with no bdc_carrier_tbl row      in bdc_hex_any_tbl,
+--                                                      never a carrier hex,
+--                                                      as version 1 did
 -- ---------------------------------------------------------------------------
 
 DO $guard$
@@ -63,7 +66,7 @@ INSERT INTO carrier_tract_tbl (provider_id, technology, tract_geoid) VALUES
  (130228, 10, '08001000100');
 
 INSERT INTO bdc_source_file_tbl (source_file_id, source_file, row_count) VALUES
- (1, 'bdc_08_FibertothePremises_fixed_broadband_J26_10nov2026.zip', 5),
+ (1, 'bdc_08_FibertothePremises_fixed_broadband_J26_10nov2026.zip', 6),
  (2, 'bdc_51_FibertothePremises_fixed_broadband_J26_10nov2026.zip', 1),
  (3, 'bdc_54_FibertothePremises_fixed_broadband_J26_10nov2026.zip', 1),
  (4, 'bdc_08_Copper_fixed_broadband_J26_10nov2026.zip', 1),
@@ -80,7 +83,8 @@ INSERT INTO bdc_availability_tbl
  (3, 2, 50, 'w1', '540010001001001'),
  (4, 2, 10, 'k1', '080010001001005'),
  (5, 3, 71, 'z1', '080010001001006'),
- (5, 1, 50, 'a1', '080010001001007');
+ (5, 1, 50, 'a1', '080010001001007'),
+ (1, 9, 50, 'o1', '080010001001008');
 
 CREATE INDEX IF NOT EXISTS bdc_availability_source_file_idx
     ON bdc_availability_tbl (source_file_id);

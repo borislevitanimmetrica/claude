@@ -62,6 +62,13 @@ BEGIN
         RAISE EXCEPTION 'hexagon z1 holds a wireless location but is missing from bdc_hex_any_tbl, so it would be treated as empty land.';
     END IF;
 
+    IF NOT EXISTS (SELECT 1 FROM bdc_hex_any_tbl WHERE h3_res8_id = 'o1') THEN
+        RAISE EXCEPTION 'hexagon o1, whose carrier_key has no carrier row, is missing from bdc_hex_any_tbl. Version 1 kept it, so the versions would disagree.';
+    END IF;
+    IF EXISTS (SELECT 1 FROM carrier_hex_tbl WHERE h3_res8_id = 'o1') THEN
+        RAISE EXCEPTION 'hexagon o1 became a carrier hexagon although it has no carrier.';
+    END IF;
+
     IF EXISTS (SELECT 1 FROM carrier_hex_tbl WHERE h3_res8_id IS NULL) THEN
         RAISE EXCEPTION 'a NULL hexagon was stored.';
     END IF;
@@ -85,6 +92,6 @@ BEGIN
             (SELECT count(*) FROM carrier_hex_tbl);
     END IF;
 
-    RAISE NOTICE 'all 15 h3 coverage assertions pass';
+    RAISE NOTICE 'all 17 h3 coverage assertions pass';
 END
 $assert$;

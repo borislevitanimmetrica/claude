@@ -188,6 +188,7 @@ if fresh_db; then
     step "build, h3_coverage_build.sql" geo/carrier_nodes/h3_coverage_build.sql
     step "build AGAIN, which must resume and process nothing" geo/carrier_nodes/h3_coverage_build.sql
     step "assertions, scope, add not move, and the empty land set" geo/carrier_nodes/h3_coverage_assert.sql
+    step "state check, read only" geo/carrier_nodes/h3_coverage_state.sql
 else
     status=1
 fi

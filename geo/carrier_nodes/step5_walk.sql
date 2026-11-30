@@ -84,6 +84,15 @@
 \timing on
 \set ON_ERROR_STOP on
 
+-- THE APPROVAL FOR A VERY LARGE WALK. The precheck below stops above 25
+-- million samples and asks. Its first version told Boris to approve with a
+-- SET that does not persist and a -v that nothing read, so the approval it
+-- described could not be given. psql variables are not visible inside a DO
+-- block, so the -v value is copied into a session setting here.
+\if :{?allow_huge}
+SELECT set_config('step5.allow_huge', :'allow_huge', false) AS allow_huge_setting;
+\endif
+
 \echo
 \echo ===========================================================
 \echo PRECHECKS. Each one STOPS the run. EXPECT UNDER A MINUTE.
@@ -156,7 +165,7 @@ BEGIN
        AND coalesce(current_setting('step5.allow_huge', true), 'no') <> 'yes'
     THEN
         RAISE EXCEPTION
-          'the walk needs % samples, which is above the 25 million point at which I stop and ask. This is NOT a cap and nothing has been truncated. To proceed, re-run this file with the setting that approves it: psql -X -c "SET step5.allow_huge = ''yes''" is not enough because it would not persist, so instead pass it on the command line with -v and set it inside, or lower step_pctile in step5_config_tbl to lengthen the step. Nothing was built.',
+          'the walk needs % samples, which is above the 25 million point at which I stop and ask. This is NOT a cap and nothing has been truncated. To approve it, run: psql -X -v allow_huge=yes -f /home/boris/geo/src/claude/geo/carrier_nodes/step5_walk.sql   or lengthen the step by raising step_pctile in step5_config_tbl. Nothing was built.',
           v_samples;
     END IF;
 
