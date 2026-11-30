@@ -2,7 +2,7 @@
 -- H3 COVERAGE BY TRACT. Which resolution 8 hexagons each carrier serves in
 -- each census tract, per technology, and how many locations it serves there.
 --
--- WHY, boris 2026-11-03: a tract counts as reachable from a site when ANY of
+-- WHY, boris 2026-11-30: a tract counts as reachable from a site when ANY of
 -- its served hexagons connects to the site through continuous coverage. The
 -- tract centroid is only a place to measure distance from. That needs the
 -- tract of every served hexagon, which carrier_hex_tbl does not record. A

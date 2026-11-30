@@ -20,7 +20,7 @@ So, with sites at -104.1 and -103.8 and tracts at -104.0 and -102.0:
                                             does not interrupt
     tract -102.0 second, west to -104.1     crosses the gap      interrupted
 
-Since boris ruled on 2026-11-03 that a cell with no locations is a gap, the
+Since boris ruled on 2026-11-30 that a cell with no locations is a gap, the
 straight line test interrupts the control nearest path at the UNKNOWN band.
 
 THE DETOUR. A loop of SERVED cells leaves the straight line west of the

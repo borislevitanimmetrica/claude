@@ -29,10 +29,10 @@ BEGIN
         RAISE EXCEPTION 'the path east through served cells was judged interrupted.';
     END IF;
 
-    -- boris 2026-11-03: a cell with no locations at all is a gap.
+    -- boris 2026-11-30: a cell with no locations at all is a gap.
     IF (SELECT uninterrupted FROM step5_hex_path_tbl
         WHERE tract_geoid = '08001000003' AND which = 'nearest') THEN
-        RAISE EXCEPTION 'the control nearest path was judged continuous, but it crosses cells with no locations, which are gaps under the 2026-11-03 ruling.';
+        RAISE EXCEPTION 'the control nearest path was judged continuous, but it crosses cells with no locations, which are gaps under the 2026-11-30 ruling.';
     END IF;
     IF (SELECT gap_cells FROM step5_hex_path_tbl
         WHERE tract_geoid = '08001000003' AND which = 'nearest') <> 0 THEN

@@ -36,8 +36,20 @@ So:
     used ITDK nodes for this pair; B connects only to S3, which is 172.8 km
     away and beyond step 4's 160.9 km range, so B falls back to its
     nearest node S2
+
+NOT CANDIDATES, for step5_hex_area_noncand.py and step5_promote.sql. Three
+more step 4 pairs, added after the candidates were chosen:
+    tract C 08001000005 at -104.13: nearest S1 2.6 km, second S2 28.5 km,
+            eleven times as far, so never a candidate. Its one served
+            hexagon is the ABLOB centre, which connects to S2 and not to
+            S1, so the any node choice would move it to S2.
+    tract D 08001000006 at -100.02: nearest S3 1.7 km, no second site. Its
+            one served hexagon is on the corridor to S3, so it connects to
+            its nearest node and would keep it.
+    tract E 08001000007: unplaced, no site in range.
 """
 
+import math
 import sys
 
 try:
@@ -126,6 +138,20 @@ for c, n in sorted(tract_b.items()):
     rows.append((c, "08001000003", n))
 cells = sorted({c for c, _, _ in rows})
 
+def km(a, b):
+    d = ((b[1] - a[1] + 540) % 360) - 180
+    return 6371 * math.sqrt(math.radians(b[0] - a[0]) ** 2 +
+                            (math.radians(d) * math.cos(math.radians(a[0]))) ** 2)
+
+
+TC, TD = (39.0, -104.13), (39.0, -100.02)
+D_HEX = cell(39.06, -100.0)
+if D_HEX not in BCOR:
+    fail("the tract D hexagon is not on the corridor to S3")
+extra_tracts = [("08001000005", TC, ABC, 2), ("08001000006", TD, D_HEX, 3)]
+for t, _, c, _ in extra_tracts:
+    rows.append((c, t, 2))
+
 out = []
 out.append("DO $guard$ BEGIN IF current_database() <> 'osm_dedupe_test' THEN "
            "RAISE EXCEPTION 'REFUSING TO RUN outside osm_dedupe_test. Nothing "
@@ -180,6 +206,24 @@ out.append("INSERT INTO provider_tech_site_osm_tbl (site_key, provider_id, brand
            "technology, tech_basis, city, region, lat, lon, nodes_aggregated, source, "
            "osm_id) VALUES (3, 900001, 'Testco', 50, 'itdk_node', 'Far east site', "
            "NULL, 39.0, -100.0, 1, 'itdk_node', NULL);")
+out.append("DELETE FROM step4_osm_tbl WHERE tract_geoid IN "
+           "('08001000005', '08001000006', '08001000007');")
+out.append("DELETE FROM census_tract_tbl WHERE tract_geoid IN "
+           "('08001000005', '08001000006', '08001000007');")
+out.append("INSERT INTO census_tract_tbl (tract_geoid, county_geoid, state_usps, "
+           "aland_sqmi, lat, lon) VALUES "
+           "('08001000005', '08001', 'CO', 0.284, %r, %r), "
+           "('08001000006', '08001', 'CO', 0.284, %r, %r), "
+           "('08001000007', '08001', 'CO', 0.284, 39.0, -90.0);"
+           % (TC[0], TC[1], TD[0], TD[1]))
+out.append("INSERT INTO step4_osm_tbl (provider_id, technology, tract_geoid, "
+           "state_usps, footprint_source, site_key, site_source, nearest_km, "
+           "second_site_key, second_km) VALUES "
+           "(900001, 50, '08001000005', 'CO', 'native', 1, 'itdk_node', %.3f, 2, %.3f), "
+           "(900001, 50, '08001000006', 'CO', 'native', 3, 'itdk_node', %.3f, NULL, NULL), "
+           "(900001, 50, '08001000007', 'CO', 'native', NULL, NULL, NULL, NULL, NULL);"
+           % (km(TC, (39.0, -104.10)), km(TC, (39.0, -103.80)),
+              km(TD, (39.0, -100.0))))
 sys.stdout.write(chr(10).join(out) + chr(10))
 sys.stderr.write("step5_hex_area_fixture: %d served hexagons, tract A %d, "
                  "tract B %d\n" % (len(cells), len(tract_a), len(tract_b)))

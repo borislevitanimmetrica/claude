@@ -330,6 +330,22 @@ elif fresh_db; then
     step "assertions, any hexagon, obstacles, any node" geo/carrier_nodes/step5_hex_area_assert.sql
     step "report AGAIN by hand, read only" geo/carrier_nodes/step5_hex_area_report.sql
     step "assertions AGAIN, unchanged after the report" geo/carrier_nodes/step5_hex_area_assert.sql
+    P -q -c "ALTER TABLE step5_site_tract_tbl RENAME TO step5_site_tbl" -c "ALTER INDEX s5st_key_ix RENAME TO s5s_key_ix" -c "ALTER INDEX s5st_tract_ix RENAME TO s5s_tract_ix" >/dev/null 2>&1
+    step "promote, with the tract result where it is on boris's database" geo/carrier_nodes/step5_promote.sql
+    step "promote AGAIN, which rebuilds its own result" geo/carrier_nodes/step5_promote.sql
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/step5_hex_area_noncand.py 2>&1)
+        if echo "$out" | grep -q "^STEP 5 NONCANDIDATES DONE"; then
+            echo "  ok   noncandidate measurement, $pass run"
+        else
+            echo "  FAIL noncandidate measurement, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    step "assertions, the result, the kept tract result, the measurement" geo/carrier_nodes/step5_promote_assert.sql
+    step "area assertions AGAIN, unchanged by the promotion" geo/carrier_nodes/step5_hex_area_assert.sql
 else
     status=1
 fi

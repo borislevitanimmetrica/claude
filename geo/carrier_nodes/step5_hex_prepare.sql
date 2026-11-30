@@ -2,7 +2,7 @@
 -- STEP 5, HEXAGON VARIANT, PREPARATION. Run by step5_hex_walk.py, not by
 -- hand. Prechecks, tables, and the input fingerprint.
 --
--- THE HEXAGON RULE, boris 2026-11-03: a gap is one hexagon that has no
+-- THE HEXAGON RULE, boris 2026-11-30: a gap is one hexagon that has no
 -- locations served by the carrier. A hexagon with no locations at all is a
 -- gap too, because it likely represents a physical obstacle.
 --   For each candidate, the cells on the H3 grid path from the tract
@@ -25,7 +25,7 @@
 -- counts as continuous, is step5_hex_reach.py. boris asked for both, to be
 -- compared decision by decision.
 --
--- The rule before 2026-11-03 let a cell with no locations through. Its
+-- The rule before 2026-11-30 let a cell with no locations through. Its
 -- verdicts can still be recomputed from the stored cell counts, which are
 -- the same under both rules: step5_hex_empty_rule.sql does that.
 --

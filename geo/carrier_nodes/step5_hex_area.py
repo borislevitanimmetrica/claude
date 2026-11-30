@@ -1,6 +1,6 @@
 """Step 5, hexagon variant, option C: the tract area test.
 
-THE RULES, boris 2026-11-03, and how they are put on the H3 grid, are set out
+THE RULES, boris 2026-11-30, and how they are put on the H3 grid, are set out
 in step5_hex_area_prepare.sql. In short: a tract is reachable from a site
 when ANY of its served hexagons connects to the site through adjacent served
 hexagons, and a tract that connects to no node goes to its nearest node.

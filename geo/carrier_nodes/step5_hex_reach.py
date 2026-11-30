@@ -1,6 +1,6 @@
 """Step 5, hexagon variant, option B: the route test.
 
-THE RULE, boris 2026-11-03: if a path from the headend or central office to
+THE RULE, boris 2026-11-30: if a path from the headend or central office to
 the hexagon is available through continuous coverage, with minor exceptions
 such as buildings without access agreements, there is continuous coverage.
 How that is put on the H3 grid is set out in step5_hex_reach_prepare.sql.

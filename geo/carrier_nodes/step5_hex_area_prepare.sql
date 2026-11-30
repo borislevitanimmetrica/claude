@@ -4,7 +4,7 @@
 -- is replaced only by step5_hex_area.py, in one transaction, after the new
 -- result is complete.
 --
--- THE RULES, boris 2026-11-03:
+-- THE RULES, boris 2026-11-30:
 --   A tract counts as reachable from a site when ANY of its served hexagons
 --   connects to the site through continuous coverage. A hexagon is an area;
 --   the tract centroid is only a convenient place to measure distance from.

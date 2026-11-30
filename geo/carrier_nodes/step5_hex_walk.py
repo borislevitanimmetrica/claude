@@ -5,7 +5,7 @@ grid path from the tract centroid to the nearest site and to the second site,
 then has PostgreSQL classify every interior cell as served, gap or unknown
 against carrier_hex_tbl and bdc_hex_any_tbl. A path is continuous only when
 every interior cell is served; gap and unknown cells both interrupt, per
-boris 2026-11-03. The rule is set out in step5_hex_prepare.sql. The result goes to step5_hex_path_tbl, and
+boris 2026-11-30. The rule is set out in step5_hex_prepare.sql. The result goes to step5_hex_path_tbl, and
 step5_hex_report.sql then makes the choice and compares it with the tract
 walk, decision by decision.
 

@@ -56,11 +56,11 @@ BEGIN
     END IF;
 
     -- Step 5 chooses among sites. It must never add or drop a pair.
-    IF (SELECT count(*) FROM step5_site_tbl)
+    IF (SELECT count(*) FROM step5_site_tract_tbl)
        <> (SELECT count(*) FROM step4_osm_tbl) THEN
         RAISE EXCEPTION
-          'step5_site_tbl has % rows against step4_osm_tbl %. Step 5 must choose among sites, never change the pair count.',
-          (SELECT count(*) FROM step5_site_tbl),
+          'step5_site_tract_tbl has % rows against step4_osm_tbl %. Step 5 must choose among sites, never change the pair count.',
+          (SELECT count(*) FROM step5_site_tract_tbl),
           (SELECT count(*) FROM step4_osm_tbl);
     END IF;
 

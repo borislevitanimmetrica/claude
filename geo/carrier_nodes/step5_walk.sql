@@ -500,16 +500,21 @@ GROUP BY footprint_source ORDER BY footprint_source;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 6 of 6. THE STEP 5 RESULT, joined back so every placed pair
-\echo has one chosen site. EXPECT UNDER A MINUTE.
+\echo STATEMENT 6 of 6. THE TRACT WALK RESULT, joined back so every placed
+\echo pair has one chosen site. EXPECT UNDER A MINUTE.
+\echo
+\echo THIS IS NOT THE STEP 5 RESULT. boris ruled on 2026-11-30 that step 5 is
+\echo option C with the any node choice, which step5_promote.sql writes to
+\echo step5_site_tbl. This file writes step5_site_tract_tbl, so that running
+\echo it again can never overwrite that ruling.
 \echo
 \echo A pair that was never a candidate keeps its nearest site and is marked
 \echo as such, so this table is the single answer for the whole footprint and
 \echo not just for the pairs the rule examined.
 \echo ===========================================================
 \echo
-DROP TABLE IF EXISTS step5_site_tbl;
-CREATE TABLE step5_site_tbl AS
+DROP TABLE IF EXISTS step5_site_tract_tbl;
+CREATE TABLE step5_site_tract_tbl AS
 SELECT s.provider_id, s.technology, s.tract_geoid, s.state_usps,
        s.footprint_source,
        coalesce(c.chosen_site_key, s.site_key) AS site_key,
@@ -524,14 +529,14 @@ LEFT JOIN step5_choice_tbl c
   ON c.provider_id = s.provider_id AND c.technology = s.technology
  AND c.tract_geoid = s.tract_geoid;
 
-CREATE INDEX s5s_key_ix ON step5_site_tbl (provider_id, technology, tract_geoid);
-CREATE INDEX s5s_tract_ix ON step5_site_tbl (tract_geoid);
-ANALYZE step5_site_tbl;
+CREATE INDEX s5st_key_ix ON step5_site_tract_tbl (provider_id, technology, tract_geoid);
+CREATE INDEX s5st_tract_ix ON step5_site_tract_tbl (tract_geoid);
+ANALYZE step5_site_tract_tbl;
 
 SELECT reason, count(*) AS pairs,
        round(percentile_cont(0.5) WITHIN GROUP (ORDER BY site_km)::numeric, 1)
          AS median_km
-FROM step5_site_tbl
+FROM step5_site_tract_tbl
 GROUP BY reason ORDER BY pairs DESC;
 
 \echo
@@ -545,8 +550,8 @@ SELECT 'step 4, nearest site' AS build, count(*) AS pairs,
          AS median_km
 FROM step4_osm_tbl
 UNION ALL
-SELECT 'step 5, coverage choice', count(*),
+SELECT 'tract walk', count(*),
        count(*) FILTER (WHERE site_km IS NULL),
        round(percentile_cont(0.5) WITHIN GROUP (ORDER BY site_km)::numeric, 1)
-FROM step5_site_tbl
+FROM step5_site_tract_tbl
 ORDER BY 1;

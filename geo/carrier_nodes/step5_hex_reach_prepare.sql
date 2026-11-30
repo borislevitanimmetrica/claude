@@ -4,7 +4,7 @@
 -- fingerprint. It discards nothing: a previous result is replaced only by
 -- step5_hex_reach.py, in one transaction, after the new result is complete.
 --
--- THE RULE, boris 2026-11-03: if a path from the headend or central office
+-- THE RULE, boris 2026-11-30: if a path from the headend or central office
 -- to the hexagon is available through continuous coverage, with minor
 -- exceptions such as buildings without access agreements, there is
 -- continuous coverage.

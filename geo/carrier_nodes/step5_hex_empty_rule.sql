@@ -5,13 +5,13 @@
 -- when psql exits. It does not walk again: it recomputes both readings from
 -- the cell counts stored in step5_hex_path_tbl, which are the same under
 -- both rules, so it gives the same answer before and after the walk is
--- rebuilt with the 2026-11-03 rule.
+-- rebuilt with the 2026-11-30 rule.
 --
 -- THE TWO READINGS, both on the straight line, interior cells, endpoints
 -- excluded:
---   empty passes   the rule before 2026-11-03. Uninterrupted when no gap
+--   empty passes   the rule before 2026-11-30. Uninterrupted when no gap
 --                  cell and at least one served cell, or no interior at all.
---   empty is gap   boris 2026-11-03, the rule the walk now applies.
+--   empty is gap   boris 2026-11-30, the rule the walk now applies.
 --                  Uninterrupted when EVERY interior cell is served, or no
 --                  interior at all.
 -- The second can only take continuity away, never add it, and the check
@@ -61,9 +61,9 @@ BEGIN
       INTO n_old, n_new
     FROM step5_hex_path_tbl;
     IF n_new = 0 THEN
-        RAISE NOTICE 'precheck passed: % paths, stored verdicts follow the empty is gap rule of 2026-11-03', n_paths;
+        RAISE NOTICE 'precheck passed: % paths, stored verdicts follow the empty is gap rule of 2026-11-30', n_paths;
     ELSIF n_old = 0 THEN
-        RAISE NOTICE 'precheck passed: % paths, stored verdicts follow the empty passes rule from before 2026-11-03', n_paths;
+        RAISE NOTICE 'precheck passed: % paths, stored verdicts follow the empty passes rule from before 2026-11-30', n_paths;
     ELSE
         RAISE EXCEPTION
           'the stored verdicts follow neither formula in this file: % rows disagree with empty passes and % with empty is gap. Nothing was compared.',

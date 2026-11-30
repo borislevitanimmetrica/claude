@@ -11,7 +11,7 @@
 --   A        step5_hex_choice_tbl, the straight line on hexagons, with an
 --            empty hexagon counted as a gap
 --   B        this route test
--- It needs A to have been rebuilt under the 2026-11-03 rule, and stops if
+-- It needs A to have been rebuilt under the 2026-11-30 rule, and stops if
 -- it has not, so the comparison is never made against the old rule.
 --
 -- THE LAND AREA BANDS are my proxy for urban and rural, not a ruling. Census
@@ -84,7 +84,7 @@ BEGIN
     WHERE uninterrupted IS DISTINCT FROM
           (path_ok AND (interior_cells = 0 OR served_cells = interior_cells));
     IF n_bad > 0 THEN
-        RAISE EXCEPTION 'the straight line walk A still holds % verdicts from the rule before 2026-11-03. Run python3 /home/boris/geo/src/claude/geo/carrier_nodes/step5_hex_walk.py --rebuild first. The route test is saved. Nothing was compared.',
+        RAISE EXCEPTION 'the straight line walk A still holds % verdicts from the rule before 2026-11-30. Run python3 /home/boris/geo/src/claude/geo/carrier_nodes/step5_hex_walk.py --rebuild first. The route test is saved. Nothing was compared.',
           n_bad;
     END IF;
 
@@ -101,7 +101,7 @@ BEGIN
         RAISE EXCEPTION '% paths are continuous on the straight line but have no served route, which is impossible. This is a bug; report this line. Nothing was compared.',
           n_bad;
     END IF;
-    RAISE NOTICE 'precheck passed: % paths, inputs match, A is on the 2026-11-03 rule, every straight line continuous path is reachable', n_rows;
+    RAISE NOTICE 'precheck passed: % paths, inputs match, A is on the 2026-11-30 rule, every straight line continuous path is reachable', n_rows;
 END
 $precheck$;
 
