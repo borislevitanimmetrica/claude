@@ -243,6 +243,17 @@ elif fresh_db; then
     done
     step "assertions, the detour passes and the gap band does not" geo/carrier_nodes/step5_hex_reach_assert.sql
     step "report AGAIN by hand, read only" geo/carrier_nodes/step5_hex_reach_report.sql
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          "$H3_PY" geo/carrier_nodes/step5_hex_reach_diagnose.py 2>&1)
+    if echo "$out" | grep -q "^STEP 5 REACH DIAGNOSIS DONE" \
+       && echo "$out" | grep -q "^every one of 4 stored verdicts reproduced"; then
+        echo "  ok   route diagnosis, read only, reproduces every stored verdict"
+    else
+        echo "  FAIL route diagnosis"
+        echo "$out" | tail -8 | sed 's/^/        /'
+        status=1
+    fi
+    step "route assertions AGAIN, unchanged after the diagnosis" geo/carrier_nodes/step5_hex_reach_assert.sql
 else
     status=1
 fi
