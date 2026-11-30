@@ -156,8 +156,10 @@ echo
 echo "SUITE 3 of 4: the step 5 coverage choice"
 if fresh_db; then
     step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
-    step "step 5, step5_coverage_choice.sql" geo/carrier_nodes/step5_coverage_choice.sql
-    step "step 5 AGAIN, which is where the config insert broke" geo/carrier_nodes/step5_coverage_choice.sql
+    step "step 5 part 1, the rule and the candidates" geo/carrier_nodes/step5_coverage_choice.sql
+    step "part 1 AGAIN, which is where the config insert broke" geo/carrier_nodes/step5_coverage_choice.sql
+    step "step 5 part 2, the chunked walk and the choice" geo/carrier_nodes/step5_walk.sql
+    step "part 2 AGAIN, which must resume and not duplicate" geo/carrier_nodes/step5_walk.sql
     step "assertions, the gap moves and the control does not" geo/carrier_nodes/step5_assert.sql
 else
     status=1
