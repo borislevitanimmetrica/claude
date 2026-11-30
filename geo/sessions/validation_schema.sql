@@ -427,3 +427,8 @@ CREATE TABLE IF NOT EXISTS block_zip_tbl (
     zip           text,
     block_land_m2 bigint,
     part_land_m2  bigint);
+
+-- brand_tech_tbl and carrier_tract_tbl are already above. Nothing further is
+-- needed for the H3 coverage build: its own tables are created by the file,
+-- and its index precondition is created by its fixture so the precheck that
+-- requires it is exercised rather than bypassed.
