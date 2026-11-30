@@ -59,6 +59,11 @@
 --    have at least one hexagon, and every carrier hexagon must also be in
 --    bdc_hex_any_tbl.
 --
+-- 7. THE FIRST REAL RUN STALLED ON FILE 1, and the fixture could not have
+--    shown it, because ten rows cannot produce a bad plan. See the comment on
+--    the procedure. The plan risk is now removed structurally: one indexed
+--    read per file into an unindexed, analysed temporary table.
+--
 -- NOT CHECKED HERE: whether the h3_res8_id values are valid H3 cells. The
 -- probe found all 1,568,940 sampled values in resolution 8 form; the Python
 -- walk will reject any value h3 itself cannot parse.
@@ -147,6 +152,14 @@ FROM carrier_tract_extension_tbl ex
 JOIN brand_family_key_tbl bsrc ON bsrc.brand_key = ex.from_brand_key
 JOIN brand_family_key_tbl bdst ON bdst.brand_key = ex.to_brand_key;
 
+-- ANALYSED, because not doing so caused the first failure on the real data.
+-- Unanalysed, this one row table was planned as 1,160 rows, which led the
+-- planner to drive a nested loop through the tract index of the 519 million
+-- row table for every source file.
+ANALYZE h3_extension_rule_tbl;
+ANALYZE carrier_tech_state_scope_tbl;
+ANALYZE carrier_tract_ext_tbl;
+
 SELECT source_provider_id, target_provider_id, technology, to_brand_key
 FROM h3_extension_rule_tbl
 ORDER BY 1, 2, 3;
@@ -156,7 +169,10 @@ ORDER BY 1, 2, 3;
 DO $fingerprint$
 DECLARE v_fp text; v_old text;
 BEGIN
-    SELECT md5(
+    -- build_v2 is part of the fingerprint so that a change to HOW the
+    -- output is computed also discards partial output, not only a change to
+    -- the inputs. v1 was the version that stalled on file 1.
+    SELECT md5('build_v2|' ||
         coalesce((SELECT string_agg(provider_id || ':' || technology || ':'
                                     || tract_geoid || ':' || footprint_source,
                                     ',' ORDER BY provider_id, technology,
@@ -209,6 +225,23 @@ $fingerprint$;
 \echo A CANCEL COSTS AT MOST ONE FILE. Re-running this file resumes.
 \echo ===========================================================
 \echo
+-- THE PER FILE WORK, REWRITTEN after the first real run stalled on file 1.
+--
+-- Version 1 ran three statements per file, each reading bdc_availability_tbl
+-- again. Two used the source_file_id index as intended. The third, for
+-- extension hexagons, was planned with a nested loop that drove from
+-- carrier_tract_ext_tbl into bdc_availability_tbl through the TRACT index,
+-- which fetches every availability row in a tract across all 333 files and
+-- then discards those not in the current file: on the order of 200 million
+-- random row reads per file. The cause was a one row table planned as 1,160.
+--
+-- Version 2 removes the possibility rather than relying on better estimates.
+-- Each file is read ONCE, through the source_file_id index, into a temporary
+-- table with NO index, which is then analysed. The three statements read only
+-- that table, so there is no index on it for a nested loop to probe, and the
+-- big table is touched once per file instead of three times. The statements
+-- run through EXECUTE so each is planned against the current file statistics
+-- rather than reusing a plan cached for an earlier file.
 CREATE OR REPLACE PROCEDURE h3_coverage_build_files()
 LANGUAGE plpgsql AS $proc$
 DECLARE
@@ -220,10 +253,17 @@ DECLARE
     rows_total numeric;
     rows_done  numeric;
     secs_done  numeric;
+    staged     bigint;
 BEGIN
     SELECT count(*), coalesce(sum(coalesce(row_count, 0)), 0)
       INTO n_total, rows_total
     FROM bdc_source_file_tbl;
+
+    CREATE TEMP TABLE IF NOT EXISTS h3_file_rows_tmp (
+        provider_id integer,
+        technology  smallint,
+        tract_geoid text,
+        h3_res8_id  text);
 
     FOR f IN
         SELECT s.source_file_id, s.source_file,
@@ -235,51 +275,57 @@ BEGIN
     LOOP
         t0 := clock_timestamp();
 
-        INSERT INTO bdc_hex_any_tbl (h3_res8_id)
-        SELECT DISTINCT a.h3_res8_id
-        FROM bdc_availability_tbl a
-        WHERE a.source_file_id = f.source_file_id
-          AND a.h3_res8_id IS NOT NULL
-        ON CONFLICT (h3_res8_id) DO NOTHING;
+        TRUNCATE h3_file_rows_tmp;
+        EXECUTE
+          'INSERT INTO h3_file_rows_tmp (provider_id, technology, tract_geoid, h3_res8_id)
+           SELECT c.provider_id, a.technology, a.tract_geoid, a.h3_res8_id
+           FROM bdc_availability_tbl a
+           JOIN bdc_carrier_tbl c ON c.carrier_key = a.carrier_key
+           WHERE a.source_file_id = $1
+             AND a.h3_res8_id IS NOT NULL'
+          USING f.source_file_id;
+        GET DIAGNOSTICS staged = ROW_COUNT;
+        ANALYZE h3_file_rows_tmp;
 
-        INSERT INTO carrier_hex_tbl
-               (provider_id, technology, h3_res8_id, footprint_source)
-        SELECT DISTINCT c.provider_id, a.technology, a.h3_res8_id, 'native'
-        FROM bdc_availability_tbl a
-        JOIN bdc_carrier_tbl c ON c.carrier_key = a.carrier_key
-        JOIN carrier_tract_ext_tbl e
-          ON e.provider_id = c.provider_id
-         AND e.technology = a.technology
-         AND e.tract_geoid = a.tract_geoid
-         AND e.footprint_source = 'native'
-        WHERE a.source_file_id = f.source_file_id
-          AND a.technology IN (10, 40, 50)
-          AND a.h3_res8_id IS NOT NULL
-        ON CONFLICT (provider_id, technology, h3_res8_id)
-        DO UPDATE SET footprint_source = 'native'
-        WHERE carrier_hex_tbl.footprint_source <> 'native';
+        EXECUTE
+          'INSERT INTO bdc_hex_any_tbl (h3_res8_id)
+           SELECT DISTINCT h3_res8_id FROM h3_file_rows_tmp
+           ON CONFLICT (h3_res8_id) DO NOTHING';
 
-        INSERT INTO carrier_hex_tbl
-               (provider_id, technology, h3_res8_id, footprint_source)
-        SELECT DISTINCT r.target_provider_id, a.technology, a.h3_res8_id,
-               'extension'
-        FROM bdc_availability_tbl a
-        JOIN bdc_carrier_tbl c ON c.carrier_key = a.carrier_key
-        JOIN h3_extension_rule_tbl r
-          ON r.source_provider_id = c.provider_id
-         AND r.technology = a.technology
-        JOIN census_tract_tbl t ON t.tract_geoid = a.tract_geoid
-        JOIN carrier_tech_state_scope_tbl sc
-          ON sc.brand_key = r.to_brand_key
-         AND sc.technology = r.technology
-         AND sc.state_usps = t.state_usps
-        WHERE a.source_file_id = f.source_file_id
-          AND a.h3_res8_id IS NOT NULL
-          AND EXISTS (SELECT 1 FROM carrier_tract_ext_tbl e
-                      WHERE e.provider_id = r.target_provider_id
-                        AND e.technology = a.technology
-                        AND e.tract_geoid = a.tract_geoid)
-        ON CONFLICT (provider_id, technology, h3_res8_id) DO NOTHING;
+        EXECUTE
+          'INSERT INTO carrier_hex_tbl
+                  (provider_id, technology, h3_res8_id, footprint_source)
+           SELECT DISTINCT r.provider_id, r.technology, r.h3_res8_id, ''native''
+           FROM h3_file_rows_tmp r
+           JOIN carrier_tract_ext_tbl e
+             ON e.provider_id = r.provider_id
+            AND e.technology = r.technology
+            AND e.tract_geoid = r.tract_geoid
+            AND e.footprint_source = ''native''
+           WHERE r.technology IN (10, 40, 50)
+           ON CONFLICT (provider_id, technology, h3_res8_id)
+           DO UPDATE SET footprint_source = ''native''
+           WHERE carrier_hex_tbl.footprint_source <> ''native''';
+
+        EXECUTE
+          'INSERT INTO carrier_hex_tbl
+                  (provider_id, technology, h3_res8_id, footprint_source)
+           SELECT DISTINCT x.target_provider_id, r.technology, r.h3_res8_id,
+                  ''extension''
+           FROM h3_file_rows_tmp r
+           JOIN h3_extension_rule_tbl x
+             ON x.source_provider_id = r.provider_id
+            AND x.technology = r.technology
+           JOIN census_tract_tbl t ON t.tract_geoid = r.tract_geoid
+           JOIN carrier_tech_state_scope_tbl sc
+             ON sc.brand_key = x.to_brand_key
+            AND sc.technology = x.technology
+            AND sc.state_usps = t.state_usps
+           WHERE EXISTS (SELECT 1 FROM carrier_tract_ext_tbl e
+                         WHERE e.provider_id = x.target_provider_id
+                           AND e.technology = r.technology
+                           AND e.tract_geoid = r.tract_geoid)
+           ON CONFLICT (provider_id, technology, h3_res8_id) DO NOTHING';
 
         secs := round(extract(epoch FROM clock_timestamp() - t0)::numeric, 1);
         INSERT INTO h3_coverage_done_tbl (source_file_id, rows_in_file, seconds)
@@ -291,8 +337,8 @@ BEGIN
           INTO n_done, rows_done, secs_done
         FROM h3_coverage_done_tbl d;
 
-        RAISE NOTICE 'file % of %: % s, %. About % min left',
-            n_done, n_total, secs, f.source_file,
+        RAISE NOTICE 'file % of %: % s for % rows, %. About % min left',
+            n_done, n_total, secs, staged, f.source_file,
             CASE WHEN rows_done > 0
                  THEN round(secs_done / rows_done
                             * (rows_total - rows_done) / 60.0, 1)
