@@ -398,6 +398,8 @@ SELECT which,
          AS median_tract_width_km
 FROM step5_path_tbl
 GROUP BY which ORDER BY which;
+\echo
+\echo ===========================================================
 \echo STATEMENT 4 of 6. Make the choice. EXPECT UNDER A MINUTE.
 \echo
 \echo The second site is taken ONLY when its path is uninterrupted AND the

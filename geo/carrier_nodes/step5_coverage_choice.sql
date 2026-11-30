@@ -238,53 +238,55 @@ SELECT (SELECT count(*) FROM step4_osm_tbl WHERE nearest_km IS NOT NULL)
 
 \echo
 \echo ===========================================================
-\echo THE EXACT COST OF THE NEXT STATEMENT, counted rather than estimated.
-\echo EXPECT UNDER A MINUTE.
+\echo THE COST OF THE WALK. EXPECT UNDER A MINUTE.
 \echo
-\echo THE RATE BELOW WAS WRONG ON FIRST ISSUE and the correction matters,
-\echo because it is the third runtime number I have got wrong in a row.
-\echo
-\echo I priced the walk at 0.51 ms per sample, derived from "9,319,680
-\echo lookups in 4,750 seconds". That sample count was 232,992 paths times
-\echo the cap of 40, which ASSUMED every path ran to the cap. It did not:
-\echo the measured averages were 24.7 and 28.4 steps, so the run actually
-\echo took 6,185,938 samples, and the true rate is 0.768 ms per sample.
-\echo
-\echo I invented a number and then priced the decision off it, which is the
-\echo exact failure the standing order forbids. The projection below is now
-\echo computed from the measured averages.
-\echo
-\echo The honest cross check needs no rate at all: the uncapped walk needs
-\echo 1.755 times the samples of the run that took 79 minutes, so about 139
-\echo minutes. Both routes agree.
-\echo
-\echo It is still ONE datum from ONE run, and it assumes the per sample cost
-\echo does not change with path length, which I have not tested.
-\echo
-\echo IF THE NUMBER IS UNACCEPTABLE, stop here. Raising step_pctile shortens
-\echo the walk by lengthening the step, and the table below prices the
-\echo alternatives so the choice is yours and is made on numbers.
+\echo The sample count is exact. The time is that count multiplied by the
+\echo rate MEASURED on the last completed walk, read from
+\echo step5_chunk_done_tbl and step5_path_tbl. It is not typed in: three
+\echo rates I typed in were wrong. If no walk has completed, no time is
+\echo projected at all.
 \echo ===========================================================
 \echo
+DROP TABLE IF EXISTS step5_rate_tmp;
+CREATE TEMP TABLE step5_rate_tmp (ms_per_sample numeric, samples bigint,
+                                  seconds numeric);
+DO $rate$
+BEGIN
+    IF to_regclass('step5_chunk_done_tbl') IS NOT NULL
+       AND to_regclass('step5_path_tbl') IS NOT NULL THEN
+        EXECUTE 'INSERT INTO step5_rate_tmp SELECT sum(d.seconds) * 1000.0 / nullif((SELECT sum(total_steps) FROM step5_path_tbl), 0), (SELECT sum(total_steps) FROM step5_path_tbl), sum(d.seconds) FROM step5_chunk_done_tbl d HAVING count(*) > 0';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM step5_rate_tmp WHERE ms_per_sample IS NOT NULL) THEN
+        RAISE NOTICE 'no completed walk to measure a rate from, so no time is projected';
+    END IF;
+END
+$rate$;
+
+SELECT round(ms_per_sample, 4) AS measured_ms_per_sample,
+       samples AS samples_in_that_walk,
+       round(seconds / 60.0, 1) AS minutes_it_took
+FROM step5_rate_tmp;
+
 WITH cfg AS (SELECT * FROM step5_config_tbl ORDER BY config_id DESC LIMIT 1),
 pathlen AS (
-    SELECT c.nearest_km AS km FROM step5_candidate_tbl c
+    SELECT nearest_km AS km FROM step5_candidate_tbl
     UNION ALL
-    SELECT c.second_km FROM step5_candidate_tbl c
+    SELECT second_km FROM step5_candidate_tbl
 )
 SELECT (SELECT step_km FROM cfg) AS step_km,
        count(*) AS paths,
        sum(greatest(2, ceil(p.km / (SELECT step_km FROM cfg))::int))
          AS samples_required,
        round(sum(greatest(2, ceil(p.km / (SELECT step_km FROM cfg))::int))
-             * 0.000768 / 60.0, 1) AS projected_minutes_before_speedup
+             * (SELECT ms_per_sample FROM step5_rate_tmp) / 60000.0, 1)
+         AS projected_minutes
 FROM pathlen p;
 
 \echo
-\echo What a different sampling step would cost, at the same measured rate.
+\echo What a different sampling step would cost at the same measured rate.
 \echo step_km is the width of a tract at that percentile of land area, so a
-\echo higher percentile means a longer step, fewer samples, and a greater
-\echo chance of stepping over a narrow tract.
+\echo higher percentile means a longer step, fewer samples, and more chance
+\echo of stepping over a narrow tract.
 \echo
 WITH w AS (
     SELECT percentile_cont(v.pct) WITHIN GROUP (ORDER BY aland_sqmi) AS sqmi,
@@ -303,7 +305,8 @@ SELECT w.pct AS step_pctile,
        sum(greatest(2, ceil(p.km / (sqrt(w.sqmi) * 1.609344))::int))
          AS samples_required,
        round(sum(greatest(2, ceil(p.km / (sqrt(w.sqmi) * 1.609344))::int))
-             * 0.000768 / 60.0, 1) AS projected_minutes_before_speedup
+             * (SELECT ms_per_sample FROM step5_rate_tmp) / 60000.0, 1)
+         AS projected_minutes
 FROM w CROSS JOIN pathlen p
 GROUP BY w.pct, w.sqmi
 ORDER BY w.pct;

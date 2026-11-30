@@ -50,6 +50,17 @@ for f in $files; do
         status=1
     fi
 
+    bad_dq=$(awk '/^\\echo/ && !/^\\echo '"'"'/ { n = gsub(/"/, "&"); if (n % 2 != 0) printf "%d:%s\n", NR, $0 }' "$f" || true)
+    if [ -n "$bad_dq" ]; then
+        echo "UNBALANCED DOUBLE QUOTE in a bare psql echo argument in $f"
+        echo "    psql treats a double quote in a meta-command argument as opening a"
+        echo "    quoted string, so an odd count on one line truncates the output with"
+        echo "    unterminated quoted string. This shipped on 2026-11-29 in"
+        echo "    step5_coverage_choice.sql, where a quoted phrase was split over two lines."
+        echo "$bad_dq" | sed 's/^/    /'
+        status=1
+    fi
+
     doubled=$(grep -n "^\\\\echo .*''" "$f" | grep -v "^[0-9]*:\\\\echo ''$" || true)
     if [ -n "$doubled" ]; then
         echo "DOUBLED QUOTE inside a psql echo argument in $f"

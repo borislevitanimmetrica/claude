@@ -145,7 +145,8 @@ if fresh_db; then
              geo/carrier_nodes/centurylink_fibre_territory.sql \
              geo/carrier_nodes/quantum_fibre_evidence.sql \
              geo/carrier_nodes/expansion_presentation.sql \
-             geo/carrier_nodes/bdc_vintage_and_split.sql; do
+             geo/carrier_nodes/bdc_vintage_and_split.sql \
+             geo/carrier_nodes/h3_probe.sql; do
         step "  $f" "$f"
     done
 else
@@ -161,6 +162,8 @@ if fresh_db; then
     step "step 5 part 2, the chunked walk and the choice" geo/carrier_nodes/step5_walk.sql
     step "part 2 AGAIN, which must resume and not duplicate" geo/carrier_nodes/step5_walk.sql
     step "assertions, the gap moves and the control does not" geo/carrier_nodes/step5_assert.sql
+    step "report, read only" geo/carrier_nodes/step5_report.sql
+    step "part 1 again AFTER a walk, which now reads the measured rate" geo/carrier_nodes/step5_coverage_choice.sql
 else
     status=1
 fi
