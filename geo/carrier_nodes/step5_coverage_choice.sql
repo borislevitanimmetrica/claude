@@ -241,16 +241,25 @@ SELECT (SELECT count(*) FROM step4_osm_tbl WHERE nearest_km IS NOT NULL)
 \echo THE EXACT COST OF THE NEXT STATEMENT, counted rather than estimated.
 \echo EXPECT UNDER A MINUTE.
 \echo
-\echo My last two runtime estimates were wrong, the second by a factor of
-\echo five: I said ten to twenty five minutes and statement 3 took 1 hour 19
-\echo minutes. So this does not estimate. It counts the samples the full
-\echo uncapped walk requires, and prices them at the ONE rate that is a
-\echo measured fact rather than a guess: the 2026-11-29 run did 9,319,680
-\echo lookups in 4,750 seconds, which is 0.51 ms each.
+\echo THE RATE BELOW WAS WRONG ON FIRST ISSUE and the correction matters,
+\echo because it is the third runtime number I have got wrong in a row.
 \echo
-\echo That rate is from a capped run on the same machine and the same tables.
-\echo It is the best datum available and it is still only one datum, so read
-\echo the projection as an order of magnitude and not a promise.
+\echo I priced the walk at 0.51 ms per sample, derived from "9,319,680
+\echo lookups in 4,750 seconds". That sample count was 232,992 paths times
+\echo the cap of 40, which ASSUMED every path ran to the cap. It did not:
+\echo the measured averages were 24.7 and 28.4 steps, so the run actually
+\echo took 6,185,938 samples, and the true rate is 0.768 ms per sample.
+\echo
+\echo I invented a number and then priced the decision off it, which is the
+\echo exact failure the standing order forbids. The projection below is now
+\echo computed from the measured averages.
+\echo
+\echo The honest cross check needs no rate at all: the uncapped walk needs
+\echo 1.755 times the samples of the run that took 79 minutes, so about 139
+\echo minutes. Both routes agree.
+\echo
+\echo It is still ONE datum from ONE run, and it assumes the per sample cost
+\echo does not change with path length, which I have not tested.
 \echo
 \echo IF THE NUMBER IS UNACCEPTABLE, stop here. Raising step_pctile shortens
 \echo the walk by lengthening the step, and the table below prices the
@@ -268,7 +277,7 @@ SELECT (SELECT step_km FROM cfg) AS step_km,
        sum(greatest(2, ceil(p.km / (SELECT step_km FROM cfg))::int))
          AS samples_required,
        round(sum(greatest(2, ceil(p.km / (SELECT step_km FROM cfg))::int))
-             * 0.00051 / 60.0, 1) AS projected_minutes
+             * 0.000768 / 60.0, 1) AS projected_minutes
 FROM pathlen p;
 
 \echo
@@ -294,15 +303,20 @@ SELECT w.pct AS step_pctile,
        sum(greatest(2, ceil(p.km / (sqrt(w.sqmi) * 1.609344))::int))
          AS samples_required,
        round(sum(greatest(2, ceil(p.km / (sqrt(w.sqmi) * 1.609344))::int))
-             * 0.00051 / 60.0, 1) AS projected_minutes
+             * 0.000768 / 60.0, 1) AS projected_minutes
 FROM w CROSS JOIN pathlen p
 GROUP BY w.pct, w.sqmi
 ORDER BY w.pct;
 
 \echo
 \echo ===========================================================
-\echo STATEMENT 3 of 6. Test the coverage path for both sites. EXPECT FIVE TO
-\echo FIFTEEN MINUTES, and this is the slow statement of the file.
+\echo STATEMENT 3 of 6. Test the coverage path for both sites.
+\echo
+\echo NO ESTIMATE HERE. The banner used to read five to fifteen minutes,
+\echo which was wrong when the cap existed and absurd once it was removed,
+\echo and it sat directly beneath a table projecting ninety two minutes. Read
+\echo projected_minutes in the cost table above instead, which is computed
+\echo from this run and from a measured rate.
 \echo
 \echo For each candidate, the line from the tract centroid to each site is
 \echo walked in steps of step_km. At each point the nearest tract centroid is
