@@ -40,12 +40,13 @@ THE STEPS, in each merge group:
      which stops a line of devices from chaining into one long node.
   4. Devices at a city centroid, grades city_fallback and city_unchecked.
      Each joins the building node of its group whose building is in that
-     city, when there is exactly one, else it is left out with the reason.
-     A building is in the city when its address locality equals the device
-     city, ignoring case and a leading City of, Town of, Village of,
-     Township of or Borough of, and lies within 50 km of the device. The
-     50 km guards against same named cities in other states, and is my
-     choice.
+     city, when there is exactly one AND it lies within building_max_km()
+     of the device; else it is left out with the reason. A building is in
+     the city when its address locality equals the device city, ignoring
+     case and a leading City of, Town of, Village of, Township of or Borough
+     of. The first version allowed 50 km, my choice, which broke the 2 km
+     limit and on boris's data sent New York centroid devices to a Queens
+     building 12 km away, conflating COs in large cities.
   5. Devices of any other grade carry no building information and are left
      out with the reason.
 
@@ -83,7 +84,6 @@ PSQL = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
 NL = chr(10)
 PRECISE = {"operator_named", "site_subcity", "site_subcity_unmeasured"}
 CENTROID = {"city_fallback", "city_unchecked"}
-CITY_KM = 50.0
 ADDR_RANK = {"a. osm tags": 0, "b. nominatim": 1, "c. llm, verified": 2}
 PREFIX = re.compile(r"^(city|town|village|township|borough) of\s+")
 CITY_IN_LINE = re.compile(r",\s*([^,]+?)\s*,\s*[A-Za-z]{2}\b[^,]*$")
@@ -481,19 +481,23 @@ def main():
                 bycity.setdefault(c, []).append(n)
         for d in centroid:
             c = norm_city(d["city"])
-            cands = [n for n in bycity.get(c, [])
-                     if km(d["lat"], d["lon"], n.lat, n.lon) <= CITY_KM] if c else []
-            cands = list({id(n): n for n in cands}.values())
-            if len(cands) == 1:
+            cands = list({id(n): n for n in bycity.get(c, [])}.values()) if c else []
+            far = (len(cands) == 1 and
+                   km(d["lat"], d["lon"], cands[0].lat, cands[0].lon) > max_km)
+            if len(cands) == 1 and not far:
                 n = cands[0]
                 n.devices += 1
                 n.members.append(("device", d["ip"], d["lat"], d["lon"],
                                   "city centroid to the sole building in the city",
                                   d["grade"], d["techs"]))
             else:
-                why = ("city centroid, no building of this carrier in that city"
-                       if not cands else
-                       "city centroid, %d buildings of this carrier in that city" % len(cands))
+                if not cands:
+                    why = "city centroid, no building of this carrier in that city"
+                elif far:
+                    why = ("city centroid, the sole building of this carrier in that "
+                           "city is over %.1f km away" % max_km)
+                else:
+                    why = "city centroid, %d buildings of this carrier in that city" % len(cands)
                 excluded_rows.append([pid, grp, d["ip"], d["lat"], d["lon"], d["city"] or "",
                                       d["grade"] or "", why, d["techs"]])
 

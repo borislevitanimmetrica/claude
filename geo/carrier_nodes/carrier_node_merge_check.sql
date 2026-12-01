@@ -71,9 +71,10 @@ BEGIN
 
     -- 4. A device joined to a building lies within building_max_km().
     SELECT count(*) INTO n_bad FROM headend_node_member_tbl
-    WHERE how = 'device to building' AND km_to_node > building_max_km();
+    WHERE member_kind = 'device' AND how <> 'device cluster'
+      AND km_to_node > building_max_km() + 0.0005;
     IF n_bad > 0 THEN
-        RAISE EXCEPTION '% devices joined a building further than building_max_km(). This is a bug; report this line.', n_bad;
+        RAISE EXCEPTION '% devices joined a building further than building_max_km(), city centroid devices included. This is a bug; report this line.', n_bad;
     END IF;
     RAISE NOTICE 'all 4 merge checks pass';
 END

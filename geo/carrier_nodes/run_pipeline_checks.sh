@@ -540,6 +540,8 @@ if fresh_db; then
            && echo "$out" | grep -q "city centroid, 2 buildings of this carrier in that city" \
            && echo "$out" | grep -q "city centroid, no building of this carrier in that city" \
            && echo "$out" | grep -q "location grade region carries no building information" \
+           && echo "$out" | grep -q "city centroid, the sole building of this carrier in that city is over 2.0 km away" \
+           && echo "$out" | grep -q "^merged into 12 nodes, 4 devices left out" \
            && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
            && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id IN ('10.0.0.13', '10.0.0.14')")" = 1 ] \

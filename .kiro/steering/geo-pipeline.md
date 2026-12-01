@@ -141,3 +141,8 @@ section uses only columns already proven to exist by a successful run.
   itdk_concentration on it. The headend merge writes headend_node_* tables,
   and every file that replaces a table first checks that the existing table
   carries its own "Built by" comment, and stops otherwise.
+- The 2 km building limit applies to city-centroid devices too: one joins
+  its city's sole carrier building only within building_max_km(). A sole
+  building matched by city name in a large city is often just the only one
+  OSM records (New York centroid devices went to a Queens building 12 km
+  away before this rule).
