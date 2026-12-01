@@ -18,3 +18,13 @@ LANGUAGE sql IMMUTABLE AS $f$ SELECT 2.0::numeric $f$;
 
 COMMENT ON FUNCTION building_max_km() IS
 'boris 2026-11-30: the maximum distance from a carrier building, in km, for accepting an address for it and for congregating a device to it.';
+
+-- node_assign_max_multiple, boris: "In the example, the connected node
+-- should be favoured. Increase the distance limit to 3 times the distance to
+-- the nearest node." A pair takes the nearest node its tract connects to only
+-- within this many times the distance to its nearest node.
+CREATE OR REPLACE FUNCTION node_assign_max_multiple() RETURNS numeric
+LANGUAGE sql IMMUTABLE AS $f$ SELECT 3.0::numeric $f$;
+
+COMMENT ON FUNCTION node_assign_max_multiple() IS
+'boris: a pair may take a connected node only within this many times the distance to its nearest node.';

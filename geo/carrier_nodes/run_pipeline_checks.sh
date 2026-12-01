@@ -381,6 +381,22 @@ elif fresh_db; then
         status=1
     fi
     step "area assertions AGAIN, unchanged by the promotion" geo/carrier_nodes/step5_hex_area_assert.sql
+    step "fixture, the area layout as merged nodes" geo/carrier_nodes/step5_node_fixture.sql
+    step "step 4 on the nodes" geo/carrier_nodes/step4_node.sql
+    step "step 4 on the nodes AGAIN" geo/carrier_nodes/step4_node.sql
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/step5_node_assign.py 2>&1)
+        if echo "$out" | grep -q "^STEP 5 NODES DONE: 8 pairs" \
+           && echo "$out" | grep -q "NOTICE:  all step 5 node checks pass"; then
+            echo "  ok   step 5 on the nodes, $pass run"
+        else
+            echo "  FAIL step 5 on the nodes, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    step "assertions, moved to a connected node, beyond the limit, none connected, unplaced" geo/carrier_nodes/step5_node_assert.sql
 else
     status=1
 fi
