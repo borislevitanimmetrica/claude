@@ -55,11 +55,24 @@ def search(q):
 
 
 def llm_reply(prompt):
-    if "latitude 40.0400000" in prompt:
-        return "ADDRESS|12 Accept Street, Ayer, MA 01432|listed central office"
-    if "latitude 40.0500000" in prompt:
-        return "ADDRESS|1 Far Street, Boston, MA 02110|a guess"
-    return "UNKNOWN|not known"
+    out = []
+    for ln in prompt.splitlines():
+        head = ln.split(".", 1)[0]
+        if not head.isdigit():
+            continue
+        n = head
+        if "Latitude 40.0400000" in ln:
+            out.append(n + "|ADDRESS|12 Accept Street, Ayer, MA 01432|listed central office")
+        elif "Latitude 40.0500000" in ln:
+            out.append(n + "|ADDRESS|1 Far Street, Boston, MA 02110|a guess")
+        elif "Latitude 40.0600000" in ln:
+            continue
+        else:
+            out.append(n + "|UNKNOWN|not known")
+    return chr(10).join(out)
+
+
+POSTS = [0]
 
 
 class H(BaseHTTPRequestHandler):
@@ -75,8 +88,12 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(n).decode("utf-8"))
         prompt = body["messages"][0]["content"]
+        POSTS[0] += 1
         with open(LOG, "a") as fh:
             fh.write("llm " + self.headers.get("Authorization", "") + chr(10))
+        if POSTS[0] == 1:
+            self.send_json(429, {"error": "rate limited"})
+            return
         self.send_json(200, {"choices": [{"message": {"content": llm_reply(prompt)}}]})
 
     def do_GET(self):

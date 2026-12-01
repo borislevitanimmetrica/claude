@@ -457,23 +457,27 @@ if fresh_db; then
         env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
             NOMINATIM_URL=http://127.0.0.1:18765 NOMINATIM_PAUSE=0.05 NOMINATIM_RETRY_SLEEP=0.01 \
             LLM_API_URL=http://127.0.0.1:18765/v1/chat/completions LLM_API_KEY=fixture-key \
-            LLM_MODEL=fixture-model ADDR_LLM_CSV="$fill/llm.csv" \
+            LLM_MODEL=fixture-model ADDR_LLM_CSV="$fill/llm.csv" LLM_RETRY_SLEEP=0.01 \
             "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1
     }
     : > "$fill/log"
     out=$(run_llm)
     if echo "$out" | grep -q "4 buildings need an address, 0 already settled" \
        && echo "$out" | grep -qE '^ address +[|] found +[|] +2 [|] +1 [|]' \
-       && echo "$out" | grep -qE '^ unknown +[|] +[|] +2 [|] +0 [|]' \
+       && echo "$out" | grep -qE '^ unknown +[|] +[|] +1 [|] +0 [|]' \
+       && echo "$out" | grep -qE '^ error +[|] +[|] +1 [|] +0 [|]' \
+       && echo "$out" | grep -q "^asking about all 4 buildings in one request" \
+       && echo "$out" | grep -q "^  the LLM request failed, HTTP 429; waiting" \
+       && echo "$out" | grep -q "^the reply answered 3 of 4 buildings" \
        && echo "$out" | grep -qE '^ w6 +[|] 1 Far Street, Boston, MA 02110 [|]' \
        && echo "$out" | grep -qE '^ a. osm tags +[|] +1$' \
        && echo "$out" | grep -qE '^ b. nominatim +[|] +3$' \
        && echo "$out" | grep -qE '^ c. llm, verified +[|] +1$' \
        && echo "$out" | grep -qE '^ d. none +[|] +3$' \
-       && echo "$out" | grep -q "^OSM ADDRESS LLM DONE" \
-       && [ "$(grep -c '^llm Bearer fixture-key' "$fill/log")" = 4 ] \
+       && echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: 1 of 4 buildings failed" \
+       && [ "$(grep -c '^llm Bearer fixture-key' "$fill/log")" = 2 ] \
        && [ "$(grep -c '^search TruGeo-carrier-nodes' "$fill/log")" = 2 ]; then
-        echo "  ok   LLM addresses, first run: one accepted, one rejected at 110 km, two unknown, a full address beyond 200 m not taken"
+        echo "  ok   LLM addresses, first run: one request after a 429, one accepted, one rejected at 110 km, one unknown, one left out of the reply and recorded as an error"
     else
         echo "  FAIL LLM addresses, first run"
         echo "$out" | tail -40 | sed 's/^/        /'
@@ -481,10 +485,11 @@ if fresh_db; then
     fi
     : > "$fill/log"
     out=$(run_llm)
-    if echo "$out" | grep -q "4 buildings need an address, 4 already settled" \
-       && ! grep -q '^llm ' "$fill/log" \
-       && echo "$out" | grep -q "^OSM ADDRESS LLM DONE"; then
-        echo "  ok   LLM addresses, again run: resumes and asks the LLM nothing"
+    if echo "$out" | grep -qE "4 buildings need an address, 3 already settled in .*, 1 to ask" \
+       && echo "$out" | grep -q "^asking about all 1 buildings in one request" \
+       && [ "$(grep -c '^llm ' "$fill/log")" = 1 ] \
+       && echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: 1 of 1 buildings failed"; then
+        echo "  ok   LLM addresses, again run: one request, for the one building not yet answered"
     else
         echo "  FAIL LLM addresses, again run"
         echo "$out" | tail -12 | sed 's/^/        /'

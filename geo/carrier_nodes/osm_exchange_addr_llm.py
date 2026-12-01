@@ -15,9 +15,13 @@ kept, with the distance, and reported; nothing is dropped silently.
 HOW
   1. For each remaining building: its carrier brands, its OSM name, its
      coordinates, and the road and locality Nominatim returned, if any.
-  2. One LLM request per building, alone, because llm_adjudicate.py measured
-     that answers change with what else is in a batch. The prompt asks for
-     the street address or UNKNOWN, and says not to guess.
+  2. ONE LLM request for every building still to be asked, boris: "Ask in a
+     single question to avoid rate limit." The first version asked one
+     building per request and hit HTTP 429 on 40 of 134. llm_adjudicate.py
+     measured that answers can change with what else is in a batch; here
+     that risk is contained, because no answer is accepted until Nominatim
+     places it within 0.867 km of the building. A building the reply leaves
+     out is recorded as an error and asked again on a rerun.
   3. For an address answer, a Nominatim forward search, at most one request
      every 1.1 seconds, and the distance from its result to the building.
   4. Every answer is appended to /home/boris/geo/osm_exchange_addr_llm.csv as
@@ -58,6 +62,7 @@ OUT = os.environ.get("ADDR_LLM_CSV", "/home/boris/geo/osm_exchange_addr_llm.csv"
 BASE = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
 PAUSE = float(os.environ.get("NOMINATIM_PAUSE", "1.1"))
 RETRY_SLEEP = float(os.environ.get("NOMINATIM_RETRY_SLEEP", "10"))
+LLM_RETRY_SLEEP = float(os.environ.get("LLM_RETRY_SLEEP", "60"))
 AGENT = "TruGeo-carrier-nodes/1.0 (headend and central office address lookup)"
 PSQL = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
 NL = chr(10)
@@ -65,21 +70,20 @@ COLS = ["osm_id", "llm_status", "llm_address", "llm_reason", "geocode_status",
         "geo_lat", "geo_lon", "km_from_building", "accepted", "model",
         "fetched_at"]
 
-PROMPT = """You are finding the street address of one telephone exchange, central office or cable headend building in the United States.
+PROMPT = """You are finding the street addresses of telephone exchange, central office and cable headend buildings in the United States.
 
-Carrier: {brands}
-Name of the building in OpenStreetMap: {name}
-Location of the building: latitude {lat}, longitude {lon}
-OpenStreetMap places it on or near: {near}
+Each numbered line below is one building: the carrier, the name of the building in OpenStreetMap, its latitude and longitude, and the road OpenStreetMap places it on or near.
 
-Give the street address of THIS building: house number, street, city, state and ZIP code.
+For each building give the street address of THAT building: house number, street, city, state and ZIP code.
 
-If you do not know the address of this specific building, answer UNKNOWN. Do not give the address of a different building, and do not invent a house number. Do not guess.
+If you do not know the address of a specific building, answer UNKNOWN for it. Do not give the address of a different building, and do not invent a house number. Do not guess. Judge each building on its own line only.
 
-Reply with exactly one line and nothing else, in one of these two forms:
+Reply with exactly one line per building, in one of these two forms, and nothing else:
 
-ADDRESS|house number and street, city, state ZIP|short reason
-UNKNOWN|short reason
+NUMBER|ADDRESS|house number and street, city, state ZIP|short reason
+NUMBER|UNKNOWN|short reason
+
+Buildings:
 """
 
 DDL = """
@@ -153,16 +157,60 @@ def km(lat1, lon1, lat2, lon2):
                             (math.radians(d) * math.cos(math.radians(lat1))) ** 2)
 
 
-def parse(text):
-    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
-    if len(lines) != 1:
-        return "unparsable", "", "the reply had %d lines" % len(lines)
-    parts = [p.strip() for p in lines[0].split("|")]
-    if parts[0].upper() == "UNKNOWN":
-        return "unknown", "", llm.one_line(" ".join(parts[1:]))[:200]
-    if parts[0].upper() == "ADDRESS" and len(parts) >= 2 and parts[1]:
-        return "address", llm.one_line(parts[1])[:300], llm.one_line(" ".join(parts[2:]))[:200]
-    return "unparsable", "", llm.one_line(lines[0])[:200]
+def parse(text, count):
+    """Answers by building number, 1 to count. A number the model did not
+    answer, answered twice or answered unparsably is absent, and the caller
+    records it as an error. Nothing is inferred from a malformed line."""
+    seen = {}
+    dup = set()
+    for ln in (text or "").splitlines():
+        parts = [p.strip() for p in ln.strip().split("|")]
+        if len(parts) < 2 or not parts[0].isdigit():
+            continue
+        n = int(parts[0])
+        if not 1 <= n <= count:
+            continue
+        kind = parts[1].upper()
+        if kind == "UNKNOWN":
+            ans = ("unknown", "", llm.one_line(" ".join(parts[2:]))[:200])
+        elif kind == "ADDRESS" and len(parts) >= 3 and parts[2]:
+            ans = ("address", llm.one_line(parts[2])[:300],
+                   llm.one_line(" ".join(parts[3:]))[:200])
+        else:
+            continue
+        if n in seen:
+            dup.add(n)
+        seen[n] = ans
+    for n in dup:
+        del seen[n]
+    return seen
+
+
+def ask_all(caller, url, key, model, prompt):
+    """The one request, retried on a rate limit or an overloaded server,
+    waiting as the server asks when it says. Returns the reply text, or
+    None and the reason."""
+    last = ""
+    for attempt in range(1, 5):
+        try:
+            return caller(url, key, model, prompt, 300), ""
+        except urllib.error.HTTPError as e:
+            last = "HTTP %d" % e.code
+            if e.code not in (429, 500, 502, 503, 504):
+                return None, last
+            wait = LLM_RETRY_SLEEP * attempt
+            try:
+                wait = max(wait, float(e.headers.get("Retry-After", "0")))
+            except (TypeError, ValueError):
+                pass
+        except Exception as e:
+            last = llm.one_line(type(e).__name__ + ": " + str(e))[:200]
+            wait = LLM_RETRY_SLEEP * attempt
+        if attempt < 4:
+            print("  the LLM request failed, %s; waiting %.0f s and asking again"
+                  % (last, wait), flush=True)
+            time.sleep(wait)
+    return None, last
 
 
 def geocode(address):
@@ -248,18 +296,29 @@ def main():
         w = csv.writer(fh, lineterminator=NL)
         if new_file:
             w.writerow(COLS)
+        answers = {}
+        failure = ""
+        if left:
+            lines = [PROMPT]
+            for n, (osm_id, lat, lon, name, brands, near) in enumerate(left, 1):
+                lines.append("%d. Carrier: %s. Name: %s. Latitude %.7f, longitude "
+                             "%.7f. On or near: %s." % (n, brands, name, lat, lon, near))
+            print("asking about all %d buildings in one request" % len(left),
+                  flush=True)
+            reply, failure = ask_all(caller, url, key, model, NL.join(lines))
+            if reply is not None:
+                answers = parse(reply, len(left))
+                print("the reply answered %d of %d buildings"
+                      % (len(answers), len(left)), flush=True)
         for n, (osm_id, lat, lon, name, brands, near) in enumerate(left, 1):
-            prompt = PROMPT.format(brands=brands, name=name, lat="%.7f" % lat,
-                                   lon="%.7f" % lon, near=near)
             stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-            try:
-                reply = caller(url, key, model, prompt, 60)
-                status, address, reason = parse(reply)
-            except urllib.error.HTTPError as e:
-                status, address, reason = "error", "", "HTTP %d" % e.code
-            except Exception as e:
-                status, address, reason = "error", "", llm.one_line(
-                    type(e).__name__ + ": " + str(e))[:200]
+            if n in answers:
+                status, address, reason = answers[n]
+            elif failure:
+                status, address, reason = "error", "", failure
+            else:
+                status, address, reason = ("error", "",
+                                           "the reply did not answer this building")
             gstat, glat, glon, dist, ok = "", "", "", "", "f"
             if status == "address":
                 t0 = time.time()
@@ -275,17 +334,16 @@ def main():
                     time.sleep(wait)
             if status == "error" or gstat == "error":
                 errors += 1
-                print("  %s: %s" % (osm_id, reason), flush=True)
             row = [osm_id, status, address, reason, gstat, glat, glon, dist,
                    ok, model, stamp]
             w.writerow(row)
             fh.flush()
             rows[osm_id] = row
-            if errors >= 3 and errors == n:
-                not_done("the first three buildings all failed, last: " + reason,
-                         "check the LLM settings and the connection, then rerun; it resumes")
-            if n % 10 == 0 or n == len(left):
-                print("%d of %d asked" % (n, len(left)), flush=True)
+            if n % 25 == 0 or n == len(left):
+                print("%d of %d checked against Nominatim" % (n, len(left)),
+                      flush=True)
+        if failure:
+            print("  the LLM request failed: " + failure, flush=True)
 
     psql(["-c", DDL], "creating osm_exchange_addr_llm_tbl")
     tmp = tempfile.mkdtemp(prefix="addr_llm_")
