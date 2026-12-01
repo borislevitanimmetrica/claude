@@ -426,14 +426,14 @@ if fresh_db; then
             ADDR_FILL_CSV="$fill/fill.csv" python3 geo/carrier_nodes/osm_exchange_addr_fill.py 2>&1
     }
     out=$(run_fill)
-    if echo "$out" | grep -q "^6 buildings need an address, 0 already answered" \
+    if echo "$out" | grep -q "^7 buildings need an address, 0 already answered" \
        && echo "$out" | grep -qE '^ a. same building +[|] +2 [|] +2 [|] +0 [|] +0$' \
        && echo "$out" | grep -qE '^ b. within 50 m +[|] +1 [|] +1 [|] +0 [|] +0$' \
-       && echo "$out" | grep -qE '^ d. over 200 m +[|] +1 [|] +0 [|] +1 [|] +0$' \
+       && echo "$out" | grep -qE '^ d. over 200 m +[|] +2 [|] +1 [|] +1 [|] +0$' \
        && echo "$out" | grep -qE '^ e. error +[|] +1 [|]' \
        && echo "$out" | grep -qE '^ e. no result +[|] +1 [|]' \
-       && echo "$out" | grep -qE '^ Verizon +[|] +7 [|] +1 [|] +3 [|] +3$' \
-       && echo "$out" | grep -q "^OSM ADDRESS FILL NOT DONE: 1 of 6 requests failed" \
+       && echo "$out" | grep -qE '^ Verizon +[|] +8 [|] +1 [|] +3 [|] +4$' \
+       && echo "$out" | grep -q "^OSM ADDRESS FILL NOT DONE: 1 of 7 requests failed" \
        && ! grep -qE '^40.0[78] ' "$fill/log" \
        && [ "$(grep -c 'TruGeo-carrier-nodes' "$fill/log")" = "$(wc -l < "$fill/log")" ]; then
         echo "  ok   address fill, first run: every answer kind, the error reported, the addressed and unattributed buildings not asked"
@@ -444,7 +444,7 @@ if fresh_db; then
     fi
     : > "$fill/log"
     out=$(run_fill)
-    if echo "$out" | grep -q "^6 buildings need an address, 5 already answered" \
+    if echo "$out" | grep -q "^7 buildings need an address, 6 already answered" \
        && [ "$(grep -c '^40.06 ' "$fill/log")" = "$(wc -l < "$fill/log")" ] \
        && echo "$out" | grep -q "^OSM ADDRESS FILL NOT DONE: 1 of 1 requests failed"; then
         echo "  ok   address fill, again run: resumes and asks only for the failed building"
@@ -462,18 +462,18 @@ if fresh_db; then
     }
     : > "$fill/log"
     out=$(run_llm)
-    if echo "$out" | grep -q "3 buildings need an address, 0 already settled" \
+    if echo "$out" | grep -q "4 buildings need an address, 0 already settled" \
        && echo "$out" | grep -qE '^ address +[|] found +[|] +2 [|] +1 [|]' \
-       && echo "$out" | grep -qE '^ unknown +[|] +[|] +1 [|] +0 [|]' \
+       && echo "$out" | grep -qE '^ unknown +[|] +[|] +2 [|] +0 [|]' \
        && echo "$out" | grep -qE '^ w6 +[|] 1 Far Street, Boston, MA 02110 [|]' \
        && echo "$out" | grep -qE '^ a. osm tags +[|] +1$' \
        && echo "$out" | grep -qE '^ b. nominatim +[|] +3$' \
        && echo "$out" | grep -qE '^ c. llm, verified +[|] +1$' \
-       && echo "$out" | grep -qE '^ d. none +[|] +2$' \
+       && echo "$out" | grep -qE '^ d. none +[|] +3$' \
        && echo "$out" | grep -q "^OSM ADDRESS LLM DONE" \
-       && [ "$(grep -c '^llm Bearer fixture-key' "$fill/log")" = 3 ] \
+       && [ "$(grep -c '^llm Bearer fixture-key' "$fill/log")" = 4 ] \
        && [ "$(grep -c '^search TruGeo-carrier-nodes' "$fill/log")" = 2 ]; then
-        echo "  ok   LLM addresses, first run: one accepted, one rejected at 110 km, one unknown"
+        echo "  ok   LLM addresses, first run: one accepted, one rejected at 110 km, two unknown, a full address beyond 200 m not taken"
     else
         echo "  FAIL LLM addresses, first run"
         echo "$out" | tail -40 | sed 's/^/        /'
@@ -481,7 +481,7 @@ if fresh_db; then
     fi
     : > "$fill/log"
     out=$(run_llm)
-    if echo "$out" | grep -q "3 buildings need an address, 3 already settled" \
+    if echo "$out" | grep -q "4 buildings need an address, 4 already settled" \
        && ! grep -q '^llm ' "$fill/log" \
        && echo "$out" | grep -q "^OSM ADDRESS LLM DONE"; then
         echo "  ok   LLM addresses, again run: resumes and asks the LLM nothing"

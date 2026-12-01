@@ -7,6 +7,8 @@
 --   w6  lat 40.05  no address tag    mock: no result
 --   w7  lat 40.06  no address tag    mock: HTTP 500, an error
 --   w8  lat 40.07  full address tag  must NOT be asked
+--   w10 lat 40.09  no address tag    mock: a FULL address 333 m away, which
+--                                    is beyond the 200 m accepted
 -- and w9, unattributed, with no address, which must not be asked either.
 
 DO $guard$
@@ -29,10 +31,11 @@ CREATE TABLE osm_exchange_addr_tbl (
 INSERT INTO osm_exchange_stage_tbl (osm_id, lon, lat, operator, name, ref, telecom, building)
 SELECT v.id, -71.0, v.lat, 'Verizon', '', '', 'exchange', 'yes'
 FROM (VALUES ('w1', 40.01), ('a4', 40.02), ('n3', 40.03), ('w5', 40.04),
-             ('w6', 40.05), ('w7', 40.06), ('w8', 40.07), ('w9', 40.08)) AS v(id, lat);
+             ('w6', 40.05), ('w7', 40.06), ('w8', 40.07), ('w9', 40.08),
+             ('w10', 40.09)) AS v(id, lat);
 
 INSERT INTO osm_carrier_tbl
-SELECT id, 'Verizon', 1 FROM unnest(ARRAY['w1', 'a4', 'n3', 'w5', 'w6', 'w7', 'w8']) AS id;
+SELECT id, 'Verizon', 1 FROM unnest(ARRAY['w1', 'a4', 'n3', 'w5', 'w6', 'w7', 'w8', 'w10']) AS id;
 
 -- Empty fields are NULL, as osm_exchange_addr.py actually stores them: its
 -- CSV import reads an empty field as NULL. The first version of this fixture
@@ -47,4 +50,5 @@ INSERT INTO osm_exchange_addr_tbl VALUES
  ('w6', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0),
  ('w7', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0),
  ('w8', '3', 'Main Street', NULL, 'Newton', 'MA', '02458', NULL, NULL, 5),
- ('w9', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
+ ('w9', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0),
+ ('w10', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
