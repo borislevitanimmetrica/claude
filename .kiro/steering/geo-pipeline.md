@@ -101,3 +101,23 @@ explained.
 Practical rule for any new analysis file: section 1 dumps
 `information_schema.columns` for every table it touches, and every later
 section uses only columns already proven to exist by a successful run.
+
+## Carrier nodes: how devices merge into headends and COs (boris rulings)
+
+- Devices, meaning the IP addresses of customer-proximate equipment, are
+  congregated to the carrier's headend, central office or wiring cabinet by
+  the ADDRESS of that building. The minimum separation (0.867 km,
+  `step5_config_tbl.min_separation_km`) applies here, to the merge. After the
+  merge, no two nodes of one merge group at different locations may lie
+  within the minimum separation.
+- Addresses come from OSM first. Where no source has one, identify it with
+  an LLM.
+- ITDK device locations and OSM exchange buildings are merged with each
+  other, not kept as separate sources. Example: the Verizon Newton, MA CO
+  serves both FIOS and DSL; the Brookline CO nearby serves only DSL.
+- Merge devices, never city averages. Grouping by city name is not useful
+  for large cities.
+- Devices merge with like devices. Within one carrier, cable (40), hybrid and
+  fibre (50) merge with each other. DSL (10) is the only exception: a
+  carrier's DSL network can be entirely separate and routed separately, so
+  DSL devices merge only with that carrier's DSL devices.

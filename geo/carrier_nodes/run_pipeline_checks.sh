@@ -140,6 +140,29 @@ if fresh_db; then
     step "extension AGAIN" geo/carrier_nodes/carrier_footprint_extension.sql
     step "assertions, extension scope and service" geo/carrier_nodes/carrier_extension_assert.sql
     step "assertions, also-serves add not move" geo/carrier_nodes/osm_also_serves_assert.sql
+    addrsrc=$(mktemp)
+    { P -At -c "SELECT DISTINCT osm_id FROM osm_carrier_tbl ORDER BY 1"
+      P -At -c "SELECT osm_id FROM osm_exchange_stage_tbl WHERE osm_id NOT IN (SELECT osm_id FROM osm_carrier_tbl) ORDER BY 1"
+    } | "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_fixture.py > "$addrsrc"
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              OSM_EXCHANGE_SRC="$addrsrc" python3 geo/carrier_nodes/osm_exchange_addr.py 2>&1)
+        if echo "$out" | grep -q "^OSM ADDRESSES DONE" \
+           && echo "$out" | grep -q "^read [0-9]* features, [0-9]* with an id, 1 unparsable lines" \
+           && [ "$(echo "$out" | grep -cE '^ a. street address +[|] +1$')" = 1 ] \
+           && [ "$(echo "$out" | grep -cE '^ b. street only +[|] +1$')" = 2 ] \
+           && echo "$out" | grep -qE '^ a. street address +[|] +2$' \
+           && echo "$out" | grep -qE '^ c. locality only +[|] +1$' \
+           && echo "$out" | grep -qE '^ d. none +[|] +1$' \
+           && echo "$out" | grep -qE '[|] 1 Main Street +[|] +[|] Newton +[|] MA +[|] 02458'; then
+            echo "  ok   OSM addresses, $pass run: each address case read as laid out"
+        else
+            echo "  FAIL OSM addresses, $pass run"
+            echo "$out" | tail -30 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    rm -f "$addrsrc"
     echo "  read-only evidence files, which must parse and resolve:"
     for f in geo/carrier_nodes/centurylink_fibre_evidence.sql \
              geo/carrier_nodes/centurylink_fibre_territory.sql \
