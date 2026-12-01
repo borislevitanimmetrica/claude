@@ -38,12 +38,18 @@
 --   e1  carrier 2, 0.5 km from P2, cable       joins P2
 --   d15 Andover centroid, fibre, 5 km from C2, the sole Andover building:
 --             left out, because it is over 2 km away
+--   w20 Lowell DSL building with NO address; only Nominatim gave its city.
+--       d16, a Lowell centroid DSL device 1 km away, must join it (fix 1)
+--   w21 a DSL building no name attributes, attributed to carrier 1 by the
+--       BDC DSL filer rule; d17, a measured DSL device 0.49 km away, must
+--       join it (fix 2)
 --   d12, d13  cable, 0.756 km apart near 45.66 N, 78.69 W: the pair the
 --             first grid missed, which must become ONE node
 --
 -- EXPECTED: broadband carrier 1, 7 nodes: {B1, B2, d1, d11}, {B5},
 -- {d2, d3, d4}, {d5}, {d10}, {d12, d13}, {C1, C2}, {C3}. dsl carrier 1,
--- 3 nodes: {B1}, {B3, d6}, {B4}. carrier 2, 1 node: {P2, e1}. 12 in all,
+-- 5 nodes: {B1}, {B3, d6}, {B4}, {w20, d16}, {w21, d17}. carrier 2, 1 node:
+-- {P2, e1}. 14 in all,
 -- 1 pair kept apart, 4 devices left out.
 -- ---------------------------------------------------------------------------
 
@@ -69,6 +75,17 @@ CREATE TABLE IF NOT EXISTS asn_technology_tbl (asn bigint, technology text);
 CREATE TABLE IF NOT EXISTS brand_discriminable_tbl (
     provider_id integer, brand_name text, apply_serving_rule boolean);
 CREATE TABLE IF NOT EXISTS tech_serves_tbl (verdict text, serves smallint);
+CREATE TABLE IF NOT EXISTS osm_carrier_tbl (osm_id text, provider_id integer, brand_name text);
+CREATE TABLE IF NOT EXISTS osm_exchange_bdc_attr_tbl (osm_id text, provider_id integer);
+CREATE TABLE IF NOT EXISTS osm_exchange_addr_fill_tbl (osm_id text, status text, locality text);
+INSERT INTO osm_carrier_tbl VALUES ('w1', 1, 'P1 Fiber'), ('w2', 1, 'P1 Fiber'), ('w5', 1, 'P1 Fiber'),
+ ('w4', 1, 'P1 DSL'), ('w3', 1, 'P1 DSL'), ('c1', 1, 'P1 Fiber'), ('c2', 1, 'P1 Fiber'),
+ ('c3', 1, 'P1 Fiber'), ('w9', 2, 'P2'), ('w20', 1, 'P1 DSL');
+INSERT INTO osm_exchange_bdc_attr_tbl VALUES ('w21', 1), ('w22', NULL);
+INSERT INTO osm_exchange_stage_tbl (osm_id, lon, lat, operator, name, ref, telecom, building) VALUES
+ ('w21', -71.5000, 43.0000, '', '', '', 'exchange', 'yes'),
+ ('w22', -72.0000, 43.5000, '', '', '', 'exchange', 'yes');
+INSERT INTO osm_exchange_addr_fill_tbl VALUES ('w20', 'ok', 'Lowell'), ('w2', 'ok', 'Newton');
 CREATE TABLE IF NOT EXISTS osm_building_addr_tbl (
     osm_id text PRIMARY KEY, source text, street_line text, locality text,
     state text, postcode text, km_from_building double precision);
@@ -94,7 +111,8 @@ INSERT INTO provider_tech_site_osm_tbl
  (8, 1, 'P1 Fiber', 50, 'osm_building', 'osm_exchange', 'c2', '', NULL, 42.5000, -70.99269, 1),
  (9, 1, 'P1 Fiber', 50, 'osm_building', 'osm_exchange', 'c3', '', NULL, 42.5000, -70.98416, 1),
  (10, 2, 'P2',      40, 'osm_building', 'osm_exchange', 'w9', '', NULL, 42.3370, -71.2092, 1),
- (11, 1, 'P1 Fiber', 50, 'itdk', 'itdk_node', NULL, 'Newton', 'MA', 42.3370, -71.2092, 3);
+ (11, 1, 'P1 Fiber', 50, 'itdk', 'itdk_node', NULL, 'Newton', 'MA', 42.3370, -71.2092, 3),
+ (12, 1, 'P1 DSL',   10, 'osm_building', 'osm_exchange', 'w20', '', NULL, 42.6334, -71.3162, 1);
 
 INSERT INTO osm_building_addr_tbl VALUES
  ('w1', 'a. osm tags', '1 Washington Street', 'Newton', 'MA', '02458', 0),
@@ -105,7 +123,8 @@ INSERT INTO osm_building_addr_tbl VALUES
  ('c1', 'd. none', NULL, NULL, NULL, NULL, NULL),
  ('c2', 'a. osm tags', '2 North Road', 'Andover', 'MA', '01810', 0),
  ('c3', 'd. none', NULL, NULL, NULL, NULL, NULL),
- ('w9', 'a. osm tags', '1 Washington Street', 'Newton', 'MA', '02458', 0);
+ ('w9', 'a. osm tags', '1 Washington Street', 'Newton', 'MA', '02458', 0),
+ ('w20', 'd. none', NULL, NULL, NULL, NULL, NULL);
 
 INSERT INTO node_asn_wide_tbl (node_ip, lat, lon, city, region_eff, grade, precision_band, origin_asn) VALUES
  ('10.0.0.1',  42.3235, -71.2092,  'Newton',      'MA', 'site_subcity', NULL, 101),
@@ -122,5 +141,7 @@ INSERT INTO node_asn_wide_tbl (node_ip, lat, lon, city, region_eff, grade, preci
  ('10.0.0.12', 42.2000, -71.00000, 'Quincy',      'MA', 'facility', NULL, 101),
  ('10.9.0.1',  42.3370, -71.20312, 'Newton',      'MA', 'site_subcity', NULL, 201),
  ('10.0.0.15', 42.5000, -70.93147, 'Andover', 'MA', 'city_fallback', NULL, 101),
+ ('10.0.0.16', 42.6334, -71.30400, 'Lowell',  'MA', 'city_fallback', NULL, 103),
+ ('10.0.0.17', 43.0000, -71.49400, 'Concord', 'NH', 'site_subcity', NULL, 103),
  ('10.0.0.13', 45.6642126604798, -78.69054144650929, 'Huntsville', 'ON', 'site_subcity', NULL, 102),
  ('10.0.0.14', 45.668966221481966, -78.68357982435695, 'Huntsville', 'ON', 'site_subcity', NULL, 102);

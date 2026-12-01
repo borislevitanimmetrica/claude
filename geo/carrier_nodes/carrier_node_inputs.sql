@@ -20,6 +20,7 @@
 
 \set ON_ERROR_STOP on
 \ir carrier_node_limits.sql
+\ir osm_building_attr.sql
 
 DO $precheck$
 DECLARE missing text;
@@ -52,7 +53,12 @@ BEGIN
                  ('osm_building_addr_tbl', 'osm_id'), ('osm_building_addr_tbl', 'source'),
                  ('osm_building_addr_tbl', 'street_line'),
                  ('osm_building_addr_tbl', 'locality'), ('osm_building_addr_tbl', 'state'),
-                 ('osm_building_addr_tbl', 'postcode')) AS v(t, c)
+                 ('osm_building_addr_tbl', 'postcode'),
+                 ('osm_exchange_addr_fill_tbl', 'osm_id'),
+                 ('osm_exchange_addr_fill_tbl', 'status'),
+                 ('osm_exchange_addr_fill_tbl', 'locality'),
+                 ('osm_exchange_stage_tbl', 'osm_id'),
+                 ('osm_building_attr_tbl', 'attribution')) AS v(t, c)
     WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns i
                       WHERE i.table_schema = current_schema()
                         AND i.table_name = v.t AND i.column_name = v.c);
@@ -133,18 +139,43 @@ COMMENT ON TABLE headend_node_device_tbl IS
 'One row per ITDK device, carrier, brand and wireline technology, selected as tech_serves_gated.sql selects them, not averaged by city. Built by carrier_node_inputs.sql.';
 
 DROP TABLE IF EXISTS headend_node_building_tbl;
+-- match_city is the city used to match city-centroid devices: the address
+-- locality, else the locality Nominatim's reverse lookup gave for the
+-- building's own point. boris 2026-11-30, fix 1: a building with no street
+-- address still has a city; before this, Omaha's three CenturyLink
+-- buildings had none, so the city looked empty.
+-- The second branch adds the buildings attributed by the single BDC DSL
+-- filer around them, for technology 10 only (fix 2).
 CREATE TABLE headend_node_building_tbl AS
-SELECT DISTINCT s.osm_id, s.provider_id, s.brand_name, s.technology::smallint AS technology,
-       s.lat, s.lon, a.source AS addr_source, a.street_line, a.locality, a.state,
-       a.postcode
-FROM provider_tech_site_osm_tbl s
-LEFT JOIN osm_building_addr_tbl a ON a.osm_id = s.osm_id
-WHERE s.source = 'osm_exchange'
-  AND s.technology IN (10, 40, 50)
-  AND s.lat IS NOT NULL AND s.lon IS NOT NULL;
+WITH f AS (
+    SELECT osm_id, min(nullif(btrim(locality), '')) AS locality
+    FROM osm_exchange_addr_fill_tbl WHERE status = 'ok' GROUP BY osm_id),
+named AS (
+    SELECT DISTINCT s.osm_id, s.provider_id, s.brand_name, s.technology::smallint AS technology,
+           s.lat, s.lon, 'osm name'::text AS attribution
+    FROM provider_tech_site_osm_tbl s
+    WHERE s.source = 'osm_exchange'
+      AND s.technology IN (10, 40, 50)
+      AND s.lat IS NOT NULL AND s.lon IS NOT NULL),
+bdc AS (
+    SELECT DISTINCT t.osm_id, t.provider_id, t.brand_name, 10::smallint AS technology,
+           st.lat, st.lon, 'bdc dsl filer'::text AS attribution
+    FROM osm_building_attr_tbl t
+    JOIN (SELECT osm_id, min(lat) AS lat, min(lon) AS lon FROM osm_exchange_stage_tbl
+          WHERE lat IS NOT NULL AND lon IS NOT NULL GROUP BY osm_id) st ON st.osm_id = t.osm_id
+    WHERE t.attribution = 'bdc dsl filer'
+      AND NOT EXISTS (SELECT 1 FROM named n WHERE n.osm_id = t.osm_id
+                                              AND n.provider_id = t.provider_id
+                                              AND n.technology = 10))
+SELECT u.osm_id, u.provider_id, u.brand_name, u.technology, u.lat, u.lon, u.attribution,
+       a.source AS addr_source, a.street_line, a.locality, a.state, a.postcode,
+       coalesce(nullif(btrim(a.locality), ''), f.locality) AS match_city
+FROM (SELECT * FROM named UNION ALL SELECT * FROM bdc) u
+LEFT JOIN osm_building_addr_tbl a ON a.osm_id = u.osm_id
+LEFT JOIN f ON f.osm_id = u.osm_id;
 
 COMMENT ON TABLE headend_node_building_tbl IS
-'One row per OSM exchange building, carrier, brand and wireline technology, as provider_tech_site_osm_tbl holds them, with the street address from osm_building_addr_tbl. Built by carrier_node_inputs.sql.';
+'One row per OSM exchange building, carrier, brand and wireline technology: as provider_tech_site_osm_tbl holds them, plus those attributed for DSL by the single BDC DSL filer around them; with the street address from osm_building_addr_tbl and match_city for city-centroid matching. Built by carrier_node_inputs.sql.';
 COMMIT;
 
 \echo
@@ -155,12 +186,20 @@ COMMIT;
 SELECT 'devices' AS input, CASE WHEN technology = 10 THEN 'dsl' ELSE 'broadband' END AS merge_group,
        count(DISTINCT (provider_id, node_ip)) AS items,
        count(DISTINCT provider_id) AS carriers
-FROM headend_node_device_tbl GROUP BY 2
+FROM headend_node_device_tbl GROUP BY 1, 2
 UNION ALL
-SELECT 'buildings', CASE WHEN technology = 10 THEN 'dsl' ELSE 'broadband' END,
+SELECT 'buildings, ' || attribution, CASE WHEN technology = 10 THEN 'dsl' ELSE 'broadband' END,
        count(DISTINCT (provider_id, osm_id)), count(DISTINCT provider_id)
-FROM headend_node_building_tbl GROUP BY 2
+FROM headend_node_building_tbl GROUP BY 1, 2
 ORDER BY 1, 2;
+
+\echo
+\echo Buildings with no city to match city-centroid devices against.
+\echo
+SELECT attribution, count(DISTINCT osm_id) AS buildings,
+       count(DISTINCT osm_id) FILTER (WHERE coalesce(match_city, '') = ''
+                                        AND coalesce(street_line, '') = '') AS no_city
+FROM headend_node_building_tbl GROUP BY 1 ORDER BY 1;
 
 \echo
 \echo Devices by location grade, distinct carrier and device.

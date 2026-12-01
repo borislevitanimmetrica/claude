@@ -71,7 +71,7 @@ SELECT c.brand_name,
        count(DISTINCT c.osm_id) FILTER (WHERE NOT ((coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '') OR coalesce(a.full_addr, '') <> '')
            AND NOT coalesce(f.full_address AND f.status = 'ok' AND f.within_limit, false))
          AS still_missing
-FROM osm_carrier_tbl c
+FROM osm_building_attr_tbl c
 JOIN osm_exchange_addr_tbl a ON a.osm_id = c.osm_id
 LEFT JOIN fill_tmp f ON f.osm_id = c.osm_id
 GROUP BY c.brand_name

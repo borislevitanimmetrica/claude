@@ -120,7 +120,7 @@ step() {
     return 0
 }
 
-echo "SUITE 1 of 11: the OSM extract dedupe"
+echo "SUITE 1 of 12: the OSM extract dedupe"
 if fresh_db; then
     step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
     P -q -c "CREATE TABLE IF NOT EXISTS carrier_tract_ext_tbl AS SELECT provider_id, technology, tract_geoid, 'native'::text AS footprint_source FROM carrier_tract_tbl" >/dev/null 2>&1
@@ -131,7 +131,7 @@ else
 fi
 
 echo
-echo "SUITE 2 of 11: the also-serves ruling and the appended footprint"
+echo "SUITE 2 of 12: the also-serves ruling and the appended footprint"
 if fresh_db; then
     step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -177,7 +177,7 @@ else
 fi
 
 echo
-echo "SUITE 3 of 11: the step 5 coverage choice"
+echo "SUITE 3 of 12: the step 5 coverage choice"
 if fresh_db; then
     step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
     step "step 5 part 1, the rule and the candidates" geo/carrier_nodes/step5_coverage_choice.sql
@@ -192,7 +192,7 @@ else
 fi
 
 echo
-echo "SUITE 4 of 11: the Connecticut tract crosswalk"
+echo "SUITE 4 of 12: the Connecticut tract crosswalk"
 if fresh_db; then
     step "fixture, a planning region and county mismatch" geo/carrier_nodes/connecticut_fixture.sql
     step "diagnosis, connecticut_diagnosis.sql" geo/carrier_nodes/connecticut_diagnosis.sql
@@ -204,7 +204,7 @@ else
 fi
 
 echo
-echo "SUITE 5 of 11: the H3 coverage build"
+echo "SUITE 5 of 12: the H3 coverage build"
 if fresh_db; then
     step "fixture, native, extension, out of scope and wireless cases" geo/carrier_nodes/h3_coverage_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -217,7 +217,7 @@ else
 fi
 
 echo
-echo "SUITE 6 of 11: the step 5 hexagon walk"
+echo "SUITE 6 of 12: the step 5 hexagon walk"
 H3_PY=${H3_PY:-python3}
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
@@ -286,7 +286,7 @@ else
 fi
 
 echo
-echo "SUITE 7 of 11: the H3 coverage build by tract"
+echo "SUITE 7 of 12: the H3 coverage build by tract"
 if fresh_db; then
     step "fixture, the coverage build fixture" geo/carrier_nodes/h3_coverage_fixture.sql
     step "fixture, location ids, a shared location, a split hexagon" geo/carrier_nodes/h3_tract_coverage_fixture.sql
@@ -300,7 +300,7 @@ else
 fi
 
 echo
-echo "SUITE 8 of 11: step 5 option C, the tract area test"
+echo "SUITE 8 of 12: step 5 option C, the tract area test"
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
     status=1
@@ -386,7 +386,7 @@ else
 fi
 
 echo
-echo "SUITE 9 of 11: nodes closer than the minimum separation, read only"
+echo "SUITE 9 of 12: nodes closer than the minimum separation, read only"
 if fresh_db; then
     step "fixture, close and far sites, spread city groups" geo/carrier_nodes/node_proximity_fixture.sql
     for pass in first again; do
@@ -413,7 +413,7 @@ else
 fi
 
 echo
-echo "SUITE 10 of 11: OSM addresses from Nominatim, against a local stand in"
+echo "SUITE 10 of 12: OSM addresses from Nominatim, against a local stand in"
 if fresh_db; then
     step "fixture, seven attributed buildings and one not" geo/carrier_nodes/osm_exchange_addr_fill_fixture.sql
     fill=$(mktemp -d)
@@ -522,7 +522,7 @@ else
 fi
 
 echo
-echo "SUITE 11 of 11: merging devices and buildings into headend and CO nodes"
+echo "SUITE 11 of 12: merging devices and buildings into headend and CO nodes"
 if fresh_db; then
     step "fixture, Newton and Brookline COs, a building chain, two carriers" geo/carrier_nodes/carrier_node_merge_fixture.sql
     prev=""
@@ -531,22 +531,25 @@ if fresh_db; then
               python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
         sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
                     -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
-        if echo "$out" | grep -q "^NODE MERGE DONE: 12 nodes" \
+        if echo "$out" | grep -q "^NODE MERGE DONE: 14 nodes" \
            && echo "$out" | grep -q "NOTICE:  all 4 merge checks pass" \
            && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +7 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +4 [|] +0 [|] +7 [|]' \
-           && echo "$out" | grep -qE '^ dsl +[|] building +[|] +3 [|] +3 [|] +1 [|]' \
+           && echo "$out" | grep -qE '^ dsl +[|] building +[|] +5 [|] +5 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ +1 [|] +0.699 [|] +0.699 [|] +1.299$' \
            && echo "$out" | grep -q "city centroid, 2 buildings of this carrier in that city" \
            && echo "$out" | grep -q "city centroid, no building of this carrier in that city" \
            && echo "$out" | grep -q "location grade region carries no building information" \
            && echo "$out" | grep -q "city centroid, the sole building of this carrier in that city is over 2.0 km away" \
-           && echo "$out" | grep -q "^merged into 12 nodes, 4 devices left out" \
+           && echo "$out" | grep -q "^merged into 14 nodes, 4 devices left out" \
            && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
            && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id IN ('10.0.0.13', '10.0.0.14')")" = 1 ] \
+           && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w20')")" = "10.0.0.16:city centroid to the sole building in the city,w20:primary building" ] \
+           && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w21')")" = "10.0.0.17:device to building,w21:primary building" ] \
+           && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w22'")" = 0 ] \
            && { [ -z "$prev" ] || [ "$prev" = "$sig" ]; }; then
-            echo "  ok   node merge, $pass run: 12 nodes, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, same result each run"
+            echo "  ok   node merge, $pass run: 14 nodes, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
         else
             echo "  FAIL node merge, $pass run"
             echo "$out" | tail -40 | sed 's/^/        /'
@@ -562,7 +565,7 @@ if fresh_db; then
           python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
     if echo "$out" | grep -q "^NODE MERGE NOT DONE: these tables already exist and were not built by this program: headend_node_close_pair_tbl. NOTHING WAS DROPPED" \
        && [ "$(P -At -c "SELECT x FROM someone_elses_view")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 12 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 14 ]; then
         echo "  ok   node merge, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL node merge, a table of the same name it did not build"
@@ -577,6 +580,39 @@ if fresh_db; then
     else
         echo "  FAIL node inputs, a table of the same name it did not build"
         tail -6 "$log" | sed 's/^/        /'
+        status=1
+    fi
+else
+    status=1
+fi
+
+echo
+echo "SUITE 12 of 12: exchange buildings attributed by the BDC DSL filer"
+if fresh_db; then
+    attrfix=$(mktemp)
+    "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_bdc_attr_fixture.py > "$attrfix"
+    step "fixture, one building per outcome" "$attrfix"
+    rm -f "$attrfix"
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_bdc_attr.py 2>&1)
+        got=$(P -At -c "SELECT string_agg(osm_id || ':' || coalesce(provider_id::text, '-') || ':' || left(outcome, 1), ',' ORDER BY osm_id) FROM osm_exchange_bdc_attr_tbl")
+        if echo "$out" | grep -q "^BDC ATTRIBUTION DONE: 6 buildings" \
+           && [ "$got" = "x1:1:a,x2:2:b,x3:-:c,x4:-:d,x5:-:e,x8:-:e" ] \
+           && echo "$out" | grep -qE '^ +2 [|] P2 Phone +[|] +1$'; then
+            echo "  ok   BDC attribution, $pass run: one filer in the cell or around it attributes, several or none do not, fibre filers ignored"
+        else
+            echo "  FAIL BDC attribution, $pass run: got $got"
+            echo "$out" | tail -12 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -f geo/carrier_nodes/osm_building_attr.sql >"$log" 2>&1
+    got=$(P -At -c "SELECT string_agg(osm_id || ':' || brand_name || ':' || attribution, ',' ORDER BY osm_id, brand_name) FROM osm_building_attr_tbl")
+    if [ "$got" = "x1:P1 DSL:bdc dsl filer,x2:P2 Phone:bdc dsl filer,x2:P2 Rural:bdc dsl filer,x6:P1 DSL:osm name" ]; then
+        echo "  ok   attributed buildings, by name and by BDC, each DSL brand"
+    else
+        echo "  FAIL attributed buildings: got $got"
         status=1
     fi
 else

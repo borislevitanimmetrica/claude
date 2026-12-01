@@ -205,8 +205,10 @@ def norm_city(s):
 
 
 def building_city(b):
-    if b["locality"]:
-        return norm_city(b["locality"])
+    """The address locality, else the Nominatim locality of the building's
+    point, else the city inside an LLM address line."""
+    if b["match_city"]:
+        return norm_city(b["match_city"])
     m = CITY_IN_LINE.search(b["street_line"] or "")
     return norm_city(m.group(1)) if m else ""
 
@@ -382,7 +384,7 @@ def main():
         return "dsl" if tech == 10 else "broadband"
 
     for r in rows_of("SELECT provider_id, technology, osm_id, lat, lon, brand_name, "
-                     "addr_source, street_line, locality, state, postcode "
+                     "addr_source, street_line, locality, state, postcode, match_city "
                      "FROM headend_node_building_tbl ORDER BY provider_id, osm_id",
                      "reading the buildings"):
         g = groups.setdefault((int(r[0]), group_of(int(r[1]))), {"b": {}, "d": {}})
@@ -390,7 +392,7 @@ def main():
                                       "brands": set(), "techs": set(),
                                       "addr_source": r[6] or "", "street_line": r[7] or "",
                                       "locality": r[8] or "", "state": r[9] or "",
-                                      "postcode": r[10] or ""})
+                                      "postcode": r[10] or "", "match_city": r[11] or ""})
         b["brands"].add(r[5])
         b["techs"].add(int(r[1]))
     for r in rows_of("SELECT provider_id, technology, node_ip, lat, lon, brand_name, "

@@ -126,7 +126,7 @@ SELECT a.osm_id, min(s.lat), min(s.lon),
                 nullif(min(f.postcode), ''))), ''), 'nothing') AS near
 FROM osm_exchange_addr_tbl a
 JOIN osm_exchange_stage_tbl s ON s.osm_id = a.osm_id
-JOIN osm_carrier_tbl c ON c.osm_id = a.osm_id
+JOIN osm_building_attr_tbl c ON c.osm_id = a.osm_id
 LEFT JOIN osm_exchange_addr_fill_tbl f ON f.osm_id = a.osm_id
 WHERE NOT ((coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '')
            OR coalesce(a.full_addr, '') <> '')
@@ -310,6 +310,8 @@ def main():
         not_done("these are missing: " + absent,
                  "run osm_exchange_addr.py and osm_exchange_addr_fill.py first")
 
+    psql(["-f", os.path.join(HERE, "osm_building_attr.sql")],
+         "listing every attributed building, osm_building_attr.sql")
     todo = []
     for row in csv.reader(psql(["-t", "--csv", "-c", TODO_SQL],
                                "listing the buildings").splitlines()):

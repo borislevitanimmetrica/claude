@@ -20,6 +20,7 @@
 
 \set ON_ERROR_STOP on
 \ir carrier_node_limits.sql
+\ir osm_building_attr.sql
 
 DO $precheck$
 DECLARE missing text;
@@ -38,7 +39,7 @@ $precheck$;
 BEGIN;
 DROP TABLE IF EXISTS osm_building_addr_tbl;
 CREATE TABLE osm_building_addr_tbl AS
-WITH b AS (SELECT DISTINCT osm_id FROM osm_carrier_tbl),
+WITH b AS (SELECT DISTINCT osm_id FROM osm_building_attr_tbl),
 own AS (
     SELECT a.osm_id,
            CASE WHEN coalesce(a.full_addr, '') <> ''
@@ -124,6 +125,6 @@ SELECT c.brand_name, count(DISTINCT c.osm_id) AS buildings,
        count(DISTINCT c.osm_id) FILTER (WHERE a.source = 'b. nominatim') AS nominatim,
        count(DISTINCT c.osm_id) FILTER (WHERE a.source = 'c. llm, verified') AS llm,
        count(DISTINCT c.osm_id) FILTER (WHERE a.source = 'd. none') AS none
-FROM osm_carrier_tbl c
+FROM osm_building_attr_tbl c
 JOIN osm_building_addr_tbl a ON a.osm_id = c.osm_id
 GROUP BY c.brand_name ORDER BY buildings DESC, c.brand_name LIMIT 25;

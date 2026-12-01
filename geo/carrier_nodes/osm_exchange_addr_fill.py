@@ -169,10 +169,12 @@ def main():
         not_done("these are missing: " + missing,
                  "run osm_exchange_addr.py first")
 
+    psql(["-f", os.path.join(HERE, "osm_building_attr.sql")],
+         "listing every attributed building, osm_building_attr.sql")
     out = psql(["-At", "-F", ",", "-c",
         "SELECT a.osm_id, min(s.lat), min(s.lon) FROM osm_exchange_addr_tbl a "
         "JOIN osm_exchange_stage_tbl s ON s.osm_id = a.osm_id "
-        "WHERE EXISTS (SELECT 1 FROM osm_carrier_tbl c WHERE c.osm_id = a.osm_id) "
+        "WHERE EXISTS (SELECT 1 FROM osm_building_attr_tbl c WHERE c.osm_id = a.osm_id) "
         "AND NOT ((coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '') "
         "OR coalesce(a.full_addr, '') <> '') "
         "AND s.lat IS NOT NULL AND s.lon IS NOT NULL "

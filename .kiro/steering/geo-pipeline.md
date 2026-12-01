@@ -146,3 +146,8 @@ section uses only columns already proven to exist by a successful run.
   building matched by city name in a large city is often just the only one
   OSM records (New York centroid devices went to a Queens building 12 km
   away before this rule).
+- An OSM exchange building no name attributes is attributed, for DSL only,
+  to the single carrier filing technology 10 in its H3 cell, else in the six
+  cells around it (boris 2026-11-30). Several or none: not attributed.
+- Every building has a city for city-centroid matching: its address
+  locality, else Nominatim's locality for its point (boris 2026-11-30).
