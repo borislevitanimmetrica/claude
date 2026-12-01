@@ -73,3 +73,101 @@ else is a decision, not an inference.
 - Verify in the sandbox before sending: `grep -c` for backslashes must be 0, and
   the code must build.
 - All SQL as double-quoted single-line Go strings; no backtick raw strings.
+
+## Schema: read the database, never the source file
+
+Three times in one session I wrote SQL against a column that does not exist,
+and every time the name came from reading Go or Python rather than the
+database:
+
+- `rdap_registrant` for `rdap_registrant_tbl`, taken from a filename
+- `rdap_registrant_tbl.registrant_zip`, which has never existed. The table
+  holds `start_ip, end_ip, registrant, registrant_role, handle, network_name,
+  rir, queried_for, http_status, note, fetched_at` and no address at all
+- `ip2city_dbiplite_traceroute_tbl.sampled_ip`, taken from the INSERT at
+  `geo/main.go` line 1325. The deployed table does not have it
+
+**Before writing SQL against any column, confirm it from
+`information_schema.columns`.** A source file states what the current build
+would write, not what the deployed table holds, and the two drift. The third
+case was the most expensive kind of wrong, because the file errored on its
+first statement and wasted a round trip.
+
+The drift is itself diagnostic and worth checking for deliberately: a table
+missing a column the current writer inserts proves those rows were written by
+an older build, which is how the 72,755 empty demand-side traceroute rows were
+explained.
+
+Practical rule for any new analysis file: section 1 dumps
+`information_schema.columns` for every table it touches, and every later
+section uses only columns already proven to exist by a successful run.
+
+## Carrier nodes: how devices merge into headends and COs (boris rulings)
+
+- Devices, meaning the IP addresses of customer-proximate equipment, are
+  congregated to the carrier's headend, central office or wiring cabinet by
+  the ADDRESS of that building. The minimum separation (0.867 km,
+  `step5_config_tbl.min_separation_km`) applies here, to the merge. After the
+  merge, no two nodes of one merge group at different locations may lie
+  within the minimum separation.
+- Addresses come from OSM first. Where no source has one, identify it with
+  an LLM.
+- ITDK device locations and OSM exchange buildings are merged with each
+  other, not kept as separate sources. Example: the Verizon Newton, MA CO
+  serves both FIOS and DSL; the Brookline CO nearby serves only DSL.
+- Merge devices, never city averages. Grouping by city name is not useful
+  for large cities.
+- Devices merge with like devices. Within one carrier, cable (40), hybrid and
+  fibre (50) merge with each other. DSL (10) is the only exception: a
+  carrier's DSL network can be entirely separate and routed separately, so
+  DSL devices merge only with that carrier's DSL devices.
+- ITDK devices placed only at a city centroid (grade city_fallback or
+  city_unchecked) carry no building information. boris ruling (a): merge such
+  a device only where its carrier, in that merge group, has a single
+  building in that city; otherwise leave it out of the merge.
+- Maximum distance from a carrier building is 2 km throughout (boris
+  2026-11-30), defined once as building_max_km() in
+  geo/carrier_nodes/carrier_node_limits.sql. It governs accepting a
+  Nominatim or LLM address for a building and congregating a device to a
+  building. It is not the minimum separation between nodes (0.867 km).
+- A carrier has several headends and COs in any medium or large city; they
+  must never be conflated (boris 2026-11-30). Merging is never by city name.
+  Two buildings share a node only when every pair of buildings in it is
+  within the minimum separation, so buildings never chain into one node.
+  A device joins only the NEAREST building within building_max_km().
+- Before creating or replacing any table, grep the repository and git
+  history for the name. carrier_node_tbl is the ITDK hostname table from
+  geo/carrier_nodes/schema.sql, with views carrier_node_located and
+  itdk_concentration on it. The headend merge writes headend_node_* tables,
+  and every file that replaces a table first checks that the existing table
+  carries its own "Built by" comment, and stops otherwise.
+- The 2 km building limit applies to city-centroid devices too: one joins
+  its city's sole carrier building only within building_max_km(). A sole
+  building matched by city name in a large city is often just the only one
+  OSM records (New York centroid devices went to a Queens building 12 km
+  away before this rule).
+- An OSM exchange building no name attributes is attributed, for DSL only,
+  to the single carrier filing technology 10 in its H3 cell, else in the six
+  cells around it (boris 2026-11-30). Several or none: not attributed.
+- Every building has a city for city-centroid matching: its address
+  locality, else Nominatim's locality for its point (boris 2026-11-30).
+- boris ruling 2 (b): a city-centroid device whose carrier, in that merge
+  group, has NO building in that city forms a node at the city centroid
+  (basis 'city centroid'). A centroid point within the minimum separation
+  of an existing node of the group joins it without moving it, so measured
+  locations are never pulled toward a centroid. A centroid device with no
+  city, two or more buildings in the city, or a sole building over
+  building_max_km() away is still left out.
+
+## ZIP model and steps 6 and 7 (boris rulings)
+
+- No shares or proportions. A ZIP is served by a carrier from its node, and
+  the IP addresses at a node target EVERY ZIP that node serves. Tracts or
+  h3 to tract to ZCTA to ZIP are both acceptable units.
+- Step 7 (step7_node_zcta.sql, node_zcta_tbl) is a set: a node serves every
+  ZCTA in which a tract assigned to it in step 5 has land.
+- Step 6 (step6_ip_node.sql, ip_node_tbl): a fixed ip-api range
+  (mobile_transit 'f', with a location) goes to the nearest node of its
+  carrier within building_max_km() in each merge group. boris ruling 3: a
+  range within the limit of both a DSL and a broadband node of its carrier
+  targets the ZIPs of BOTH.

@@ -1,0 +1,726 @@
+#!/bin/sh
+# run_pipeline_checks.sh - execute the ITDK-BDC pipeline against fixtures and
+# assert the rulings still hold, before anything is pushed or Boris runs it.
+#
+# WHY THIS EXISTS
+#
+# Boris, 2026-11-29: "What frustrates me is that you do not review your code
+# for bugs, which are extremely frequent." He was right, and the cause was not
+# a missing tool. geo/sessions/check_sql.sh and geo/sessions/run_sql_validation.sh
+# already existed, written by me in earlier sessions for this exact reason. Two
+# things had happened:
+#
+#   1. validation_schema.sql covered only the landmarks tables, so every
+#      carrier_nodes file failed the validator on a missing relation, and the
+#      consequence was that I stopped running it on the work I was doing. A
+#      validator that does not cover the code is the same as no validator.
+#
+#   2. run_sql_validation.sh runs each file INDEPENDENTLY against an empty
+#      schema. That is right for standalone analysis files. It cannot check
+#      this work, which is an ordered pipeline where each file builds what the
+#      next one reads, and where the interesting failures are rulings being
+#      silently reverted rather than SQL being malformed.
+#
+# In one session that gap let me ship: a DISTINCT with an ORDER BY not in the
+# select list, an orphaned WITH that made a file unparseable, a safety check
+# that reported 2,141 failures that did not exist, a bare apostrophe in \echo
+# that truncated the output mid-sentence, and a sample taken with LIMIT and no
+# ORDER BY whose numbers changed between runs. Every one of them is caught
+# below in seconds.
+#
+# WHAT IT PROVES
+#   Every file parses, and every column, table and type resolves.
+#   The pipeline runs in order with each file seeing what the previous built.
+#   Twenty three assertions over Boris's rulings still hold.
+#   Each fixture gets a CLEAN database, so no file passes on another's state.
+#
+# WHAT IT DOES NOT PROVE
+#   Nothing about results, row counts or speed on the real data. The fixtures
+#   hold a handful of rows chosen to exercise decisions, not to resemble
+#   production.
+#
+# USAGE, from the repository root:
+#   PGVAL_HOME=/projects/sandbox/.pgval sh geo/carrier_nodes/run_pipeline_checks.sh
+#
+# Exit 0 means every suite passed. Non-zero means at least one failed, and the
+# failure is printed. Contains no mid-line hash and no backslash escapes in
+# emitted text.
+
+set -u
+
+PGVAL_HOME=${PGVAL_HOME:-/projects/sandbox/.pgval}
+PGBIN="$PGVAL_HOME/pg/usr/bin"
+PGSOCK="$PGVAL_HOME/sock"
+PGUSER_V=${PGUSER_V:-pgval}
+PGDB=osm_dedupe_test
+
+export LD_LIBRARY_PATH="$PGVAL_HOME/pg/usr/lib64"
+
+if [ ! -x "$PGBIN/psql" ]; then
+    echo "No psql at $PGBIN. Set PGVAL_HOME to an extracted PostgreSQL."
+    exit 1
+fi
+
+if ! "$PGBIN/pg_isready" -h "$PGSOCK" -U "$PGUSER_V" >/dev/null 2>&1; then
+    mkdir -p "$PGVAL_HOME/data" "$PGSOCK"
+    rm -f "$PGSOCK"/.s.PGSQL.* "$PGVAL_HOME/data/postmaster.pid"
+    chown -R 65534:65534 "$PGVAL_HOME/data" "$PGSOCK" 2>/dev/null
+    if [ ! -f "$PGVAL_HOME/data/PG_VERSION" ]; then
+        setpriv --reuid=65534 --regid=65534 --clear-groups \
+            env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
+            "$PGBIN/initdb" -D "$PGVAL_HOME/data" -U "$PGUSER_V" --auth=trust >/dev/null 2>&1
+    fi
+    setpriv --reuid=65534 --regid=65534 --clear-groups \
+        env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
+        "$PGBIN/pg_ctl" -D "$PGVAL_HOME/data" -l "$PGVAL_HOME/data/server.log" \
+        -o "-k $PGSOCK -h ''" -w start >/dev/null 2>&1
+fi
+
+if ! "$PGBIN/pg_isready" -h "$PGSOCK" -U "$PGUSER_V" >/dev/null 2>&1; then
+    echo "Could not start the validation server. Last lines of its log:"
+    tail -10 "$PGVAL_HOME/data/server.log" 2>/dev/null | sed 's/^/    /'
+    exit 1
+fi
+
+P() { "$PGBIN/psql" -h "$PGSOCK" -U "$PGUSER_V" -d "$PGDB" -v ON_ERROR_STOP=1 -X "$@"; }
+PQ() { "$PGBIN/psql" -h "$PGSOCK" -U "$PGUSER_V" -d postgres -q "$@"; }
+
+status=0
+log=$(mktemp)
+
+fresh_db() {
+    PQ -c "DROP DATABASE IF EXISTS $PGDB" >/dev/null 2>&1
+    PQ -c "CREATE DATABASE $PGDB" >/dev/null 2>&1
+    P -q -f geo/sessions/validation_schema.sql >"$log" 2>&1
+    if grep -qE '^psql:.*(ERROR|FATAL)' "$log"; then
+        echo "FIXTURE FAILED loading validation_schema.sql:"
+        grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -5 | sed 's/^/    /'
+        return 1
+    fi
+    return 0
+}
+
+step() {
+    label="$1"
+    file="$2"
+    P -f "$file" >"$log" 2>&1
+    if grep -qE '^psql:.*(ERROR|FATAL)' "$log"; then
+        echo "  FAIL $label"
+        grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -5 | sed 's/^/        /'
+        status=1
+        return 1
+    fi
+    pass=$(grep -c 'NOTICE:.*assertions pass\|NOTICE:.*assertion passes' "$log")
+    if [ "$pass" -gt 0 ]; then
+        echo "  ok   $label"
+        grep -oE 'NOTICE:.*assertions? pass(es)?' "$log" | sed 's/^/        /'
+    else
+        echo "  ok   $label"
+    fi
+    return 0
+}
+
+echo "SUITE 1 of 12: the OSM extract dedupe"
+if fresh_db; then
+    step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
+    P -q -c "CREATE TABLE IF NOT EXISTS carrier_tract_ext_tbl AS SELECT provider_id, technology, tract_geoid, 'native'::text AS footprint_source FROM carrier_tract_tbl" >/dev/null 2>&1
+    step "pipeline, osm_fill_holes.sql"  geo/carrier_nodes/osm_fill_holes.sql
+    step "assertions, twelve dedupe outcomes" geo/carrier_nodes/osm_dedupe_assert.sql
+else
+    status=1
+fi
+
+echo
+echo "SUITE 2 of 12: the also-serves ruling and the appended footprint"
+if fresh_db; then
+    step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
+    step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
+    step "pipeline, osm_fill_holes.sql" geo/carrier_nodes/osm_fill_holes.sql
+    step "pipeline AGAIN, to catch a non-idempotent insert" geo/carrier_nodes/osm_fill_holes.sql
+    step "extension AGAIN" geo/carrier_nodes/carrier_footprint_extension.sql
+    step "assertions, extension scope and service" geo/carrier_nodes/carrier_extension_assert.sql
+    step "assertions, also-serves add not move" geo/carrier_nodes/osm_also_serves_assert.sql
+    addrsrc=$(mktemp)
+    { P -At -c "SELECT DISTINCT osm_id FROM osm_carrier_tbl ORDER BY 1"
+      P -At -c "SELECT osm_id FROM osm_exchange_stage_tbl WHERE osm_id NOT IN (SELECT osm_id FROM osm_carrier_tbl) ORDER BY 1"
+    } | "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_fixture.py > "$addrsrc"
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              OSM_EXCHANGE_SRC="$addrsrc" python3 geo/carrier_nodes/osm_exchange_addr.py 2>&1)
+        if echo "$out" | grep -q "^OSM ADDRESSES DONE" \
+           && echo "$out" | grep -q "^read [0-9]* features, [0-9]* with an id, 1 unparsable lines" \
+           && [ "$(echo "$out" | grep -cE '^ a. street address +[|] +1$')" = 1 ] \
+           && [ "$(echo "$out" | grep -cE '^ b. street only +[|] +1$')" = 2 ] \
+           && echo "$out" | grep -qE '^ a. street address +[|] +2$' \
+           && echo "$out" | grep -qE '^ c. locality only +[|] +1$' \
+           && echo "$out" | grep -qE '^ d. none +[|] +1$' \
+           && echo "$out" | grep -qE '[|] 1 Main Street +[|] +[|] Newton +[|] MA +[|] 02458'; then
+            echo "  ok   OSM addresses, $pass run: each address case read as laid out"
+        else
+            echo "  FAIL OSM addresses, $pass run"
+            echo "$out" | tail -30 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    rm -f "$addrsrc"
+    echo "  read-only evidence files, which must parse and resolve:"
+    for f in geo/carrier_nodes/centurylink_fibre_evidence.sql \
+             geo/carrier_nodes/centurylink_fibre_territory.sql \
+             geo/carrier_nodes/quantum_fibre_evidence.sql \
+             geo/carrier_nodes/expansion_presentation.sql \
+             geo/carrier_nodes/bdc_vintage_and_split.sql \
+             geo/carrier_nodes/h3_probe.sql; do
+        step "  $f" "$f"
+    done
+else
+    status=1
+fi
+
+echo
+echo "SUITE 3 of 12: the step 5 coverage choice"
+if fresh_db; then
+    step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
+    step "step 5 part 1, the rule and the candidates" geo/carrier_nodes/step5_coverage_choice.sql
+    step "part 1 AGAIN, which is where the config insert broke" geo/carrier_nodes/step5_coverage_choice.sql
+    step "step 5 part 2, the chunked walk and the choice" geo/carrier_nodes/step5_walk.sql
+    step "part 2 AGAIN, which must resume and not duplicate" geo/carrier_nodes/step5_walk.sql
+    step "assertions, the gap moves and the control does not" geo/carrier_nodes/step5_assert.sql
+    step "report, read only" geo/carrier_nodes/step5_report.sql
+    step "part 1 again AFTER a walk, which now reads the measured rate" geo/carrier_nodes/step5_coverage_choice.sql
+else
+    status=1
+fi
+
+echo
+echo "SUITE 4 of 12: the Connecticut tract crosswalk"
+if fresh_db; then
+    step "fixture, a planning region and county mismatch" geo/carrier_nodes/connecticut_fixture.sql
+    step "diagnosis, connecticut_diagnosis.sql" geo/carrier_nodes/connecticut_diagnosis.sql
+    step "fix, connecticut_fix.sql" geo/carrier_nodes/connecticut_fix.sql
+    step "fix AGAIN, it rewrites identifiers so must be idempotent" geo/carrier_nodes/connecticut_fix.sql
+    step "assertions, rewritten not duplicated" geo/carrier_nodes/connecticut_assert.sql
+else
+    status=1
+fi
+
+echo
+echo "SUITE 5 of 12: the H3 coverage build"
+if fresh_db; then
+    step "fixture, native, extension, out of scope and wireless cases" geo/carrier_nodes/h3_coverage_fixture.sql
+    step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
+    step "build, h3_coverage_build.sql" geo/carrier_nodes/h3_coverage_build.sql
+    step "build AGAIN, which must resume and process nothing" geo/carrier_nodes/h3_coverage_build.sql
+    step "assertions, scope, add not move, and the empty land set" geo/carrier_nodes/h3_coverage_assert.sql
+    step "state check, read only" geo/carrier_nodes/h3_coverage_state.sql
+else
+    status=1
+fi
+
+echo
+echo "SUITE 6 of 12: the step 5 hexagon walk"
+H3_PY=${H3_PY:-python3}
+if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
+    echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
+    status=1
+elif fresh_db; then
+    step "fixture, the tract walk fixture" geo/carrier_nodes/step5_fixture.sql
+    step "step 5 part 1" geo/carrier_nodes/step5_coverage_choice.sql
+    step "step 5 part 2, the tract walk it is compared with" geo/carrier_nodes/step5_walk.sql
+    hexfix=$(mktemp)
+    "$H3_PY" geo/carrier_nodes/step5_hex_fixture.py > "$hexfix" 2>/dev/null
+    step "fixture, gap, served and unknown hexagons" "$hexfix"
+    rm -f "$hexfix"
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/step5_hex_walk.py 2>&1)
+        if echo "$out" | grep -q "^STEP 5 HEX DONE"; then
+            echo "  ok   hexagon walk, $pass run"
+        else
+            echo "  FAIL hexagon walk, $pass run"
+            echo "$out" | tail -5 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    step "assertions, gap and empty cells both interrupt" geo/carrier_nodes/step5_hex_assert.sql
+    step "empty hexagon comparison, read only" geo/carrier_nodes/step5_hex_empty_rule.sql
+    step "empty hexagon comparison AGAIN" geo/carrier_nodes/step5_hex_empty_rule.sql
+    step "assertions, unchanged after the comparison" geo/carrier_nodes/step5_hex_assert.sql
+    for pass in first again rebuild; do
+        flag=""
+        if [ "$pass" = rebuild ]; then
+            flag="--rebuild"
+        fi
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/step5_hex_reach.py $flag 2>&1)
+        if echo "$out" | grep -q "^STEP 5 REACH DONE"; then
+            echo "  ok   route test, $pass run"
+        else
+            echo "  FAIL route test, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+        if [ "$pass" = again ] && { ! echo "$out" | grep -q "reporting only" || echo "$out" | grep -q "computed and saved"; }; then
+            echo "  FAIL route test, again run recomputed instead of reporting only"
+            status=1
+        fi
+        if [ "$pass" = rebuild ] && ! echo "$out" | grep -q "computed and saved"; then
+            echo "  FAIL route test, rebuild run did not recompute"
+            status=1
+        fi
+    done
+    step "assertions, the detour passes and the gap band does not" geo/carrier_nodes/step5_hex_reach_assert.sql
+    step "report AGAIN by hand, read only" geo/carrier_nodes/step5_hex_reach_report.sql
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          "$H3_PY" geo/carrier_nodes/step5_hex_reach_diagnose.py 2>&1)
+    if echo "$out" | grep -q "^STEP 5 REACH DIAGNOSIS DONE" \
+       && echo "$out" | grep -q "^every one of 4 stored verdicts reproduced"; then
+        echo "  ok   route diagnosis, read only, reproduces every stored verdict"
+    else
+        echo "  FAIL route diagnosis"
+        echo "$out" | tail -8 | sed 's/^/        /'
+        status=1
+    fi
+    step "route assertions AGAIN, unchanged after the diagnosis" geo/carrier_nodes/step5_hex_reach_assert.sql
+else
+    status=1
+fi
+
+echo
+echo "SUITE 7 of 12: the H3 coverage build by tract"
+if fresh_db; then
+    step "fixture, the coverage build fixture" geo/carrier_nodes/h3_coverage_fixture.sql
+    step "fixture, location ids, a shared location, a split hexagon" geo/carrier_nodes/h3_tract_coverage_fixture.sql
+    step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
+    step "build, h3_coverage_build.sql, which the tract build is checked against" geo/carrier_nodes/h3_coverage_build.sql
+    step "tract build, h3_tract_coverage_build.sql" geo/carrier_nodes/h3_tract_coverage_build.sql
+    step "tract build AGAIN, which must resume and add nothing" geo/carrier_nodes/h3_tract_coverage_build.sql
+    step "assertions, counted once, split by tract, same hexagons" geo/carrier_nodes/h3_tract_coverage_assert.sql
+else
+    status=1
+fi
+
+echo
+echo "SUITE 8 of 12: step 5 option C, the tract area test"
+if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
+    echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
+    status=1
+elif fresh_db; then
+    step "fixture, the tract walk fixture" geo/carrier_nodes/step5_fixture.sql
+    step "step 5 part 1" geo/carrier_nodes/step5_coverage_choice.sql
+    step "step 5 part 2, the tract walk" geo/carrier_nodes/step5_walk.sql
+    areafix=$(mktemp)
+    if "$H3_PY" geo/carrier_nodes/step5_hex_area_fixture.py > "$areafix"; then
+        step "fixture, the area layout" "$areafix"
+    else
+        echo "  FAIL the area fixture could not build its layout"
+        status=1
+    fi
+    rm -f "$areafix"
+    for prog in step5_hex_walk.py step5_hex_reach.py; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/$prog 2>&1)
+        if echo "$out" | grep -q "^STEP 5 [A-Z]* DONE"; then
+            echo "  ok   $prog on the area layout, compared against"
+        else
+            echo "  FAIL $prog on the area layout"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    for pass in first again rebuild; do
+        flag=""
+        if [ "$pass" = rebuild ]; then
+            flag="--rebuild"
+        fi
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/step5_hex_area.py $flag 2>&1)
+        if echo "$out" | grep -q "^STEP 5 AREA DONE"; then
+            echo "  ok   area test, $pass run"
+        else
+            echo "  FAIL area test, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+        if [ "$pass" = again ] && { ! echo "$out" | grep -q "reporting only" || echo "$out" | grep -q "computed and saved"; }; then
+            echo "  FAIL area test, again run recomputed instead of reporting only"
+            status=1
+        fi
+        if [ "$pass" = rebuild ] && ! echo "$out" | grep -q "computed and saved"; then
+            echo "  FAIL area test, rebuild run did not recompute"
+            status=1
+        fi
+    done
+    step "assertions, any hexagon, obstacles, any node" geo/carrier_nodes/step5_hex_area_assert.sql
+    step "report AGAIN by hand, read only" geo/carrier_nodes/step5_hex_area_report.sql
+    step "assertions AGAIN, unchanged after the report" geo/carrier_nodes/step5_hex_area_assert.sql
+    P -q -c "ALTER TABLE step5_site_tract_tbl RENAME TO step5_site_tbl" -c "ALTER INDEX s5st_key_ix RENAME TO s5s_key_ix" -c "ALTER INDEX s5st_tract_ix RENAME TO s5s_tract_ix" >/dev/null 2>&1
+    step "promote, with the tract result where it is on boris's database" geo/carrier_nodes/step5_promote.sql
+    step "promote AGAIN, which rebuilds its own result" geo/carrier_nodes/step5_promote.sql
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/step5_hex_area_noncand.py 2>&1)
+        if echo "$out" | grep -q "^STEP 5 NONCANDIDATES DONE"; then
+            echo "  ok   noncandidate measurement, $pass run"
+        else
+            echo "  FAIL noncandidate measurement, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    step "assertions, the result, the kept tract result, the measurement" geo/carrier_nodes/step5_promote_assert.sql
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          "$H3_PY" geo/carrier_nodes/step5_hex_split_measure.py 2>&1)
+    if echo "$out" | grep -q "^STEP 5 SPLIT MEASURE DONE" \
+       && echo "$out" | grep -q "^every one of 5 tract nodes reproduced" \
+       && echo "$out" | grep -qE '^ +all [|] +5 [|] +0 [|] +2 [|] +0 [|] +1 [|] +1 [|] +1$' \
+       && echo "$out" | grep -qE '^ +does not connect to the tract node [|] +1$'; then
+        echo "  ok   split measure, read only: one tract of each kind, as laid out"
+    else
+        echo "  FAIL split measure"
+        echo "$out" | tail -12 | sed 's/^/        /'
+        status=1
+    fi
+    step "area assertions AGAIN, unchanged by the promotion" geo/carrier_nodes/step5_hex_area_assert.sql
+    step "fixture, the area layout as merged nodes" geo/carrier_nodes/step5_node_fixture.sql
+    step "step 4 on the nodes" geo/carrier_nodes/step4_node.sql
+    step "step 4 on the nodes AGAIN" geo/carrier_nodes/step4_node.sql
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "$H3_PY" geo/carrier_nodes/step5_node_assign.py 2>&1)
+        if echo "$out" | grep -q "^STEP 5 NODES DONE: 8 pairs" \
+           && echo "$out" | grep -q "NOTICE:  all step 5 node checks pass"; then
+            echo "  ok   step 5 on the nodes, $pass run"
+        else
+            echo "  FAIL step 5 on the nodes, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    step "assertions, moved to a connected node, beyond the limit, none connected, unplaced" geo/carrier_nodes/step5_node_assert.sql
+    zf=$(mktemp)
+    {
+        echo 'OID_ZCTA5_20|GEOID_ZCTA5_20|NAMELSAD_ZCTA5_20|AREALAND_ZCTA5_20|AREAWATER_ZCTA5_20|MTFCC_ZCTA5_20|CLASSFP_ZCTA5_20|FUNCSTAT_ZCTA5_20|OID_TRACT_20|GEOID_TRACT_20|NAMELSAD_TRACT_20|AREALAND_TRACT_20|AREAWATER_TRACT_20|MTFCC_TRACT_20|FUNCSTAT_TRACT_20|AREALAND_PART|AREAWATER_PART'
+        echo '1|80001|ZCTA5 80001|1|0|G6350|B5|S|1|08001000000|T|100|0|G5020|S|60|0'
+        echo '2|80002|ZCTA5 80002|1|0|G6350|B5|S|1|08001000000|T|100|0|G5020|S|40|0'
+        echo '||||||||1|08001000000|T|100|0|G5020|S|0|5'
+        echo '3|80003|ZCTA5 80003|1|0|G6350|B5|S|1|08001000000|T|100|0|G5020|S|0|7'
+        for t in 08001000001 08001000002 08001000003 08001000004 08001000005 08001000006 08001000007; do
+            echo "9|80009|ZCTA5 80009|1|0|G6350|B5|S|1|$t|T|100|0|G5020|S|100|0"
+        done
+    } > "$zf"
+    P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >"$log" 2>&1
+    P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >>"$log" 2>&1
+    step "step 7, nodes to ZIP codes" geo/carrier_nodes/step7_node_zcta.sql
+    step "step 7, nodes to ZIP codes AGAIN" geo/carrier_nodes/step7_node_zcta.sql
+    got=$(P -At -c "SELECT string_agg(node_id || ':' || zcta || ':' || tracts || ':' || array_to_string(technologies, '/'), ',' ORDER BY node_id, zcta) FROM node_zcta_tbl")
+    cols=$(P -At -c "SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_name = 'node_zcta_tbl'")
+    if ! grep -q "ERROR" "$log" && [ "$got" = "1:80009:2:50,2:80001:1:50,2:80002:1:50,2:80009:2:50,3:80009:1:50,4:80009:1:50" ] \
+       && [ "$cols" = "node_id,provider_id,merge_group,zcta,technologies,tracts" ]; then
+        echo "  ok   step 7: node 2 serves both ZCTAs of tract A, with no shares; the water-only part and the part with no ZCTA add nothing; unplaced tract E adds nothing"
+    else
+        echo "  FAIL step 7: got $got"
+        grep ERROR "$log" | head -3 | sed 's/^/        /'
+        status=1
+    fi
+    echo 'a|b|c' > "$zf"
+    echo '1|2|3' >> "$zf"
+    P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >"$log" 2>&1
+    if grep -q "ERROR" "$log" && [ "$(P -At -c "SELECT count(*) FROM tract_zcta_tbl")" = 10 ]; then
+        echo "  ok   step 7: a file in another layout stops, and the loaded table is kept"
+    else
+        echo "  FAIL step 7: a file in another layout"
+        tail -3 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    rm -f "$zf"
+    step "fixture, one ip-api range per step 6 outcome" geo/carrier_nodes/step6_ip_node_fixture.sql
+    step "step 6, ranges to nodes" geo/carrier_nodes/step6_ip_node.sql
+    step "step 6, ranges to nodes AGAIN" geo/carrier_nodes/step6_ip_node.sql
+    if grep -qE '^ a. ip-api ZIP among them +[|] +1$' "$log" \
+       && grep -qE '^ b. ip-api ZIP not among them +[|] +1$' "$log" \
+       && grep -qE '^ c. ip-api gave no ZIP +[|] +2$' "$log" \
+       && grep -qE '^ b. 1 +[|] +3$' "$log" \
+       && grep -qE '^ c. 2 to 3 +[|] +1$' "$log" \
+       && grep -qE '^ broadband and dsl +[|] +1$' "$log" \
+       && grep -qE '^ success +[|] f +[|] +9 [|] +9$' "$log"; then
+        echo "  ok   step 6 report: ZIP comparison, ZCTAs per range, a range in both groups, the probe table by tier"
+    else
+        echo "  FAIL step 6 report"
+        tail -40 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    step "assertions, every step 6 outcome, both groups, the nearest distance" geo/carrier_nodes/step6_ip_node_assert.sql
+    P -q -c "DROP TABLE ip_node_tbl" -c "CREATE TABLE ip_node_tbl (x integer)" -c "INSERT INTO ip_node_tbl VALUES (7)" >/dev/null 2>&1
+    P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
+    if grep -q "these tables exist and were not built by step6_ip_node.sql: ip_node_tbl. NOTHING WAS DROPPED" "$log" \
+       && [ "$(P -At -c "SELECT x FROM ip_node_tbl")" = 7 ] \
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 9 ]; then
+        echo "  ok   step 6, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL step 6, a table of the same name it did not build"
+        tail -4 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE ip_node_tbl" -c "INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, status, mobile_transit, lat, lon) VALUES ('10.1.0.0/24', 'Testco Fiber', 'success', 'f', 39.0, -103.0)" >/dev/null 2>&1
+    P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
+    if grep -q "1 networks appear more than once among the fixed ranges with a location" "$log" \
+       && [ "$(P -At -c "SELECT to_regclass('ip_node_tbl') IS NULL")" = t ] \
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 9 ]; then
+        echo "  ok   step 6, a network twice in the probe table: stops, and builds nothing"
+    else
+        echo "  FAIL step 6, a network twice in the probe table"
+        tail -4 "$log" | sed 's/^/        /'
+        status=1
+    fi
+else
+    status=1
+fi
+
+echo
+echo "SUITE 9 of 12: nodes closer than the minimum separation, read only"
+if fresh_db; then
+    step "fixture, close and far sites, spread city groups" geo/carrier_nodes/node_proximity_fixture.sql
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/node_proximity_measure.sql >"$log" 2>&1
+        if grep -qE '^psql:.*(ERROR|FATAL)' "$log"; then
+            echo "  FAIL measure, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            status=1
+        elif grep -qE '^ itdk_node and itdk_node +[|] +2 [|] +1 [|] +1 [|]' "$log" \
+             && grep -qE '^ itdk_node and osm_exchange +[|] +1 [|] +0 [|] +1 [|]' "$log" \
+             && grep -qE '^ +10 [|] +6 [|] +1$' "$log" \
+             && grep -qE '^ a. one point +[|] +1 [|] +2 [|]' "$log" \
+             && grep -qE '^ b. all within the minimum separation of the mean +[|] +1 [|] +2 [|]' "$log" \
+             && grep -qE '^ c. spread up to 5 km from the mean +[|] +1 [|] +3 [|]' "$log"; then
+            echo "  ok   measure, $pass run: 3 close pairs, 6 sites, 3 city groups, as laid out"
+        else
+            echo "  FAIL measure, $pass run: counts differ from the fixture layout"
+            sed -n '/PART 1/,$p' "$log" | head -30 | sed 's/^/        /'
+            status=1
+        fi
+    done
+else
+    status=1
+fi
+
+echo
+echo "SUITE 10 of 12: OSM addresses from Nominatim, against a local stand in"
+if fresh_db; then
+    step "fixture, seven attributed buildings and one not" geo/carrier_nodes/osm_exchange_addr_fill_fixture.sql
+    fill=$(mktemp -d)
+    python3 geo/carrier_nodes/nominatim_mock.py 18765 "$fill/log" &
+    mock=$!
+    sleep 1
+    run_fill() {
+        env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+            NOMINATIM_URL=http://127.0.0.1:18765 NOMINATIM_PAUSE=0.05 NOMINATIM_RETRY_SLEEP=0.01 \
+            ADDR_FILL_CSV="$fill/fill.csv" python3 geo/carrier_nodes/osm_exchange_addr_fill.py 2>&1
+    }
+    out=$(run_fill)
+    if echo "$out" | grep -q "^7 buildings need an address, 0 already answered" \
+       && echo "$out" | grep -qE '^ a. same building +[|] +2 [|] +2 [|] +0 [|] +0$' \
+       && echo "$out" | grep -qE '^ b. within 50 m +[|] +1 [|] +1 [|] +0 [|] +0$' \
+       && echo "$out" | grep -qE '^ d. 200 m to 2.0 km +[|] +1 [|] +0 [|] +1 [|] +0$' \
+       && echo "$out" | grep -qE '^ e. over 2.0 km +[|] +1 [|] +1 [|] +0 [|] +0$' \
+       && echo "$out" | grep -qE '^ f. error +[|] +1 [|]' \
+       && echo "$out" | grep -qE '^ f. no result +[|] +1 [|]' \
+       && echo "$out" | grep -qE '^ Verizon +[|] +8 [|] +1 [|] +3 [|] +4$' \
+       && echo "$out" | grep -q "^OSM ADDRESS FILL NOT DONE: 1 of 7 requests failed" \
+       && ! grep -qE '^40.0[78] ' "$fill/log" \
+       && [ "$(grep -c 'TruGeo-carrier-nodes' "$fill/log")" = "$(wc -l < "$fill/log")" ]; then
+        echo "  ok   address fill, first run: every answer kind, the error reported, the addressed and unattributed buildings not asked"
+    else
+        echo "  FAIL address fill, first run"
+        echo "$out" | tail -30 | sed 's/^/        /'
+        status=1
+    fi
+    : > "$fill/log"
+    out=$(run_fill)
+    if echo "$out" | grep -q "^7 buildings need an address, 6 already answered" \
+       && [ "$(grep -c '^40.06 ' "$fill/log")" = "$(wc -l < "$fill/log")" ] \
+       && echo "$out" | grep -q "^OSM ADDRESS FILL NOT DONE: 1 of 1 requests failed"; then
+        echo "  ok   address fill, again run: resumes and asks only for the failed building"
+    else
+        echo "  FAIL address fill, again run"
+        echo "$out" | tail -12 | sed 's/^/        /'
+        status=1
+    fi
+    run_llm() {
+        env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+            NOMINATIM_URL=http://127.0.0.1:18765 NOMINATIM_PAUSE=0.05 NOMINATIM_RETRY_SLEEP=0.01 \
+            LLM_API_URL=http://127.0.0.1:18765/v1/chat/completions LLM_API_KEY=fixture-key \
+            LLM_MODEL=fixture-model ADDR_LLM_CSV="$fill/llm.csv" LLM_RETRY_SLEEP=0.01 \
+            "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1
+    }
+    printf '%s\n' \
+        'osm_id,llm_status,llm_address,llm_reason,geocode_status,geo_lat,geo_lon,km_from_building,accepted,model,fetched_at' \
+        'w5,address,"12 Accept Street, Ayer, MA 01432",listed,found,40.0508,-71.0,1.2,f,old-model,2026-11-30T00:00:00+0000' \
+        'w6,address,"1 Far Street, Boston, MA 02110",a guess,found,41.0,-71.0,106.6,f,old-model,2026-11-30T00:00:00+0000' \
+        > "$fill/llm.csv"
+    : > "$fill/log"
+    out=$(run_llm)
+    if echo "$out" | grep -qE "4 buildings need an address, 1 already settled in .*, 3 to ask" \
+       && echo "$out" | grep -q "^converted .* the original is kept as .*llm.csv.v1.bak" \
+       && [ -f "$fill/llm.csv.v1.bak" ] \
+       && echo "$out" | grep -q "^1 answers rejected under an earlier, lower limit are within 2.0 km and are accepted without asking again" \
+       && echo "$out" | grep -qE '^ address +[|] found +[|] +2 [|] +1 [|]' \
+       && echo "$out" | grep -qE '^ unknown +[|] +[|] +1 [|] +0 [|]' \
+       && echo "$out" | grep -qE '^ error +[|] +[|] +1 [|] +0 [|]' \
+       && echo "$out" | grep -q "^asking about all 3 buildings in one request" \
+       && echo "$out" | grep -q "^  the LLM request failed, HTTP 429; waiting" \
+       && echo "$out" | grep -q "^the reply answered 2 of 3 buildings" \
+       && echo "$out" | grep -qE '^ w6 +[|] 1 Far Street, Boston, MA 02110 [|]' \
+       && echo "$out" | grep -qE '^ a. osm tags +[|] +1$' \
+       && echo "$out" | grep -qE '^ b. nominatim +[|] +3$' \
+       && echo "$out" | grep -qE '^ c. llm, verified +[|] +1$' \
+       && echo "$out" | grep -qE '^ d. none +[|] +3$' \
+       && echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: 1 of 3 buildings failed" \
+       && [ "$(grep -c '^llm Bearer fixture-key' "$fill/log")" = 2 ] \
+       && [ "$(grep -c '^search TruGeo-carrier-nodes' "$fill/log")" = 1 ]; then
+        echo "  ok   LLM addresses, first run: an old file converted, a 1.2 km answer accepted without asking, the 110 km one asked again once, one unknown, one left out"
+    else
+        echo "  FAIL LLM addresses, first run"
+        echo "$out" | tail -40 | sed 's/^/        /'
+        status=1
+    fi
+    : > "$fill/log"
+    out=$(run_llm)
+    if echo "$out" | grep -qE "4 buildings need an address, 3 already settled in .*, 1 to ask" \
+       && echo "$out" | grep -q "^asking about all 1 buildings in one request" \
+       && [ "$(grep -c '^llm ' "$fill/log")" = 1 ] \
+       && ! grep -q '^search ' "$fill/log" \
+       && echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: 1 of 1 buildings failed"; then
+        echo "  ok   LLM addresses, again run: one request, for the one building not yet answered; the far answer is not asked a third time"
+    else
+        echo "  FAIL LLM addresses, again run"
+        echo "$out" | tail -12 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          LLM_API_URL= LLM_API_KEY= LLM_MODEL= "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1)
+    if echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: these environment variables are not set"; then
+        echo "  ok   LLM addresses, no settings: stops and calls nothing"
+    else
+        echo "  FAIL LLM addresses, no settings"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    kill "$mock" 2>/dev/null
+    wait "$mock" 2>/dev/null
+    rm -rf "$fill"
+else
+    status=1
+fi
+
+echo
+echo "SUITE 11 of 12: merging devices and buildings into headend and CO nodes"
+if fresh_db; then
+    step "fixture, Newton and Brookline COs, a building chain, two carriers" geo/carrier_nodes/carrier_node_merge_fixture.sql
+    prev=""
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
+        sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
+                    -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
+        if echo "$out" | grep -q "^NODE MERGE DONE: 16 nodes" \
+           && echo "$out" | grep -q "NOTICE:  all 4 merge checks pass" \
+           && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +7 [|] +3 [|]' \
+           && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +4 [|] +0 [|] +8 [|]' \
+           && echo "$out" | grep -qE '^ broadband +[|] city centroid +[|] +2 [|] +0 [|] +3 [|]' \
+           && echo "$out" | grep -qE '^ dsl +[|] building +[|] +5 [|] +5 [|] +3 [|]' \
+           && echo "$out" | grep -qE '^ +1 [|] +0.699 [|] +0.699 [|] +1.299$' \
+           && echo "$out" | grep -q "city centroid, 2 buildings of this carrier in that city" \
+           && echo "$out" | grep -q "city centroid, the device has no city" \
+           && ! echo "$out" | grep -q "no building of this carrier in that city" \
+           && echo "$out" | grep -q "location grade region carries no building information" \
+           && echo "$out" | grep -q "city centroid, the sole building of this carrier in that city is over 2.0 km away" \
+           && echo "$out" | grep -q "^merged into 16 nodes, 4 devices left out" \
+           && [ "$(P -At -c "SELECT n.basis || ':' || n.locality || ':' || n.lat || ':' || n.lon || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.8') GROUP BY n.node_id")" = "city centroid:Springfield:42.1015:-72.5898:10.0.0.18=city centroid node,10.0.0.8=city centroid node" ] \
+           && [ "$(P -At -c "SELECT n.basis || ':' || n.locality || ':' || n.lat || ':' || string_agg(m.member_id || '=' || m.how, ',') FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.21') GROUP BY n.node_id")" = "city centroid:Lexington:42.4135:10.0.0.21=city centroid node" ] \
+           && [ "$(P -At -c "SELECT n.basis || ':' || round(n.lon::numeric, 6) || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.19') GROUP BY n.node_id")" = "devices:-71.294727:10.0.0.19=city centroid within the minimum separation of a node,10.0.0.2=device cluster,10.0.0.3=device cluster,10.0.0.4=device cluster" ] \
+           && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2" ] \
+           && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
+           && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id IN ('10.0.0.13', '10.0.0.14')")" = 1 ] \
+           && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w20')")" = "10.0.0.16:city centroid to the sole building in the city,w20:primary building" ] \
+           && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w21')")" = "10.0.0.17:device to building,w21:primary building" ] \
+           && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w22'")" = 0 ] \
+           && { [ -z "$prev" ] || [ "$prev" = "$sig" ]; }; then
+            echo "  ok   node merge, $pass run: 15 nodes, a city centroid node where the carrier has no building, a centroid within the separation of a node joins it without moving it, one beyond it gets its own node, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
+        else
+            echo "  FAIL node merge, $pass run"
+            echo "$out" | tail -40 | sed 's/^/        /'
+            status=1
+        fi
+        prev="$sig"
+    done
+    P -q -c "DROP TABLE headend_node_close_pair_tbl" \
+         -c "CREATE TABLE headend_node_close_pair_tbl (x integer)" \
+         -c "INSERT INTO headend_node_close_pair_tbl VALUES (7)" \
+         -c "CREATE VIEW someone_elses_view AS SELECT x FROM headend_node_close_pair_tbl" >/dev/null 2>&1
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
+    if echo "$out" | grep -q "^NODE MERGE NOT DONE: these tables already exist and were not built by this program: headend_node_close_pair_tbl. NOTHING WAS DROPPED" \
+       && [ "$(P -At -c "SELECT x FROM someone_elses_view")" = 7 ] \
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 16 ]; then
+        echo "  ok   node merge, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL node merge, a table of the same name it did not build"
+        echo "$out" | tail -6 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "CREATE TABLE headend_node_device_tbl_x AS SELECT 1" -c "COMMENT ON TABLE headend_node_device_tbl IS 'someone else'" >/dev/null 2>&1
+    P -f geo/carrier_nodes/carrier_node_inputs.sql >"$log" 2>&1
+    if grep -q "these tables already exist and were not built by carrier_node_inputs.sql: headend_node_device_tbl. NOTHING WAS DROPPED" "$log" \
+       && [ "$(P -At -c "SELECT obj_description('headend_node_device_tbl'::regclass, 'pg_class')")" = "someone else" ]; then
+        echo "  ok   node inputs, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL node inputs, a table of the same name it did not build"
+        tail -6 "$log" | sed 's/^/        /'
+        status=1
+    fi
+else
+    status=1
+fi
+
+echo
+echo "SUITE 12 of 12: exchange buildings attributed by the BDC DSL filer"
+if fresh_db; then
+    attrfix=$(mktemp)
+    "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_bdc_attr_fixture.py > "$attrfix"
+    step "fixture, one building per outcome" "$attrfix"
+    rm -f "$attrfix"
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_bdc_attr.py 2>&1)
+        got=$(P -At -c "SELECT string_agg(osm_id || ':' || coalesce(provider_id::text, '-') || ':' || left(outcome, 1), ',' ORDER BY osm_id) FROM osm_exchange_bdc_attr_tbl")
+        if echo "$out" | grep -q "^BDC ATTRIBUTION DONE: 6 buildings" \
+           && [ "$got" = "x1:1:a,x2:2:b,x3:-:c,x4:-:d,x5:-:e,x8:-:e" ] \
+           && echo "$out" | grep -qE '^ +2 [|] P2 Phone +[|] +1$'; then
+            echo "  ok   BDC attribution, $pass run: one filer in the cell or around it attributes, several or none do not, fibre filers ignored"
+        else
+            echo "  FAIL BDC attribution, $pass run: got $got"
+            echo "$out" | tail -12 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -f geo/carrier_nodes/osm_building_attr.sql >"$log" 2>&1
+    got=$(P -At -c "SELECT string_agg(osm_id || ':' || brand_name || ':' || attribution, ',' ORDER BY osm_id, brand_name) FROM osm_building_attr_tbl")
+    if [ "$got" = "x1:P1 DSL:bdc dsl filer,x2:P2 Phone:bdc dsl filer,x2:P2 Rural:bdc dsl filer,x6:P1 DSL:osm name" ]; then
+        echo "  ok   attributed buildings, by name and by BDC, each DSL brand"
+    else
+        echo "  FAIL attributed buildings: got $got"
+        status=1
+    fi
+else
+    status=1
+fi
+
+rm -f "$log"
+
+echo
+if [ "$status" -eq 0 ]; then
+    echo "pipeline checks: ALL SUITES PASSED"
+else
+    echo "pipeline checks: FAILURES ABOVE. Do not push."
+fi
+exit "$status"

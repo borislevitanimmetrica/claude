@@ -1,0 +1,225 @@
+-- ---------------------------------------------------------------------------
+-- INPUTS TO THE NODE MERGE. Run by carrier_node_merge.py, safe to run by
+-- hand. Builds two derived tables and changes nothing else:
+--
+--   headend_node_device_tbl    one row per ITDK device, carrier and
+--                              technology. The devices are selected EXACTLY
+--                              as tech_serves_gated.sql selects them for the
+--                              current sites, but are NOT averaged by city:
+--                              boris, merge devices, city averages are not
+--                              useful.
+--   headend_node_building_tbl  one row per OSM exchange building, carrier and
+--                              technology, as step 4 already uses them in
+--                              provider_tech_site_osm_tbl, with the address
+--                              from osm_building_addr_tbl.
+--
+-- Only technologies 10, 40 and 50 are kept, the wireline technologies the
+-- footprint and step 4 use. Devices of other technologies are counted, not
+-- kept.
+-- ---------------------------------------------------------------------------
+
+\set ON_ERROR_STOP on
+\ir carrier_node_limits.sql
+\ir osm_building_attr.sql
+
+DO $precheck$
+DECLARE missing text;
+BEGIN
+    SELECT string_agg(v.t || '.' || v.c, ', ') INTO missing
+    FROM (VALUES ('node_asn_wide_tbl', 'node_ip'), ('node_asn_wide_tbl', 'lat'),
+                 ('node_asn_wide_tbl', 'lon'), ('node_asn_wide_tbl', 'city'),
+                 ('node_asn_wide_tbl', 'region_eff'), ('node_asn_wide_tbl', 'grade'),
+                 ('node_asn_wide_tbl', 'origin_asn'),
+                 ('node_out_of_scope_tbl', 'node_ip'),
+                 ('asn_bdc_brand_map_tbl', 'asn'), ('asn_bdc_brand_map_tbl', 'decision'),
+                 ('asn_bdc_brand_map_tbl', 'bdc_provider_id'),
+                 ('asn_bdc_brand_map_tbl', 'bdc_brand_name'),
+                 ('asn_technology_tbl', 'asn'), ('asn_technology_tbl', 'technology'),
+                 ('brand_discriminable_tbl', 'provider_id'),
+                 ('brand_discriminable_tbl', 'brand_name'),
+                 ('brand_discriminable_tbl', 'apply_serving_rule'),
+                 ('brand_tech_tbl', 'provider_id'), ('brand_tech_tbl', 'brand_name'),
+                 ('brand_tech_tbl', 'technology'),
+                 ('tech_serves_tbl', 'verdict'), ('tech_serves_tbl', 'serves'),
+                 ('carrier_brand_scope_tbl', 'brand_name'),
+                 ('carrier_brand_scope_tbl', 'in_scope'),
+                 ('provider_tech_site_osm_tbl', 'osm_id'),
+                 ('provider_tech_site_osm_tbl', 'source'),
+                 ('provider_tech_site_osm_tbl', 'provider_id'),
+                 ('provider_tech_site_osm_tbl', 'brand_name'),
+                 ('provider_tech_site_osm_tbl', 'technology'),
+                 ('provider_tech_site_osm_tbl', 'lat'),
+                 ('provider_tech_site_osm_tbl', 'lon'),
+                 ('osm_building_addr_tbl', 'osm_id'), ('osm_building_addr_tbl', 'source'),
+                 ('osm_building_addr_tbl', 'street_line'),
+                 ('osm_building_addr_tbl', 'locality'), ('osm_building_addr_tbl', 'state'),
+                 ('osm_building_addr_tbl', 'postcode'),
+                 ('osm_exchange_addr_fill_tbl', 'osm_id'),
+                 ('osm_exchange_addr_fill_tbl', 'status'),
+                 ('osm_exchange_addr_fill_tbl', 'locality'),
+                 ('osm_exchange_stage_tbl', 'osm_id'),
+                 ('osm_building_attr_tbl', 'attribution')) AS v(t, c)
+    WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns i
+                      WHERE i.table_schema = current_schema()
+                        AND i.table_name = v.t AND i.column_name = v.c);
+    IF missing IS NOT NULL THEN
+        RAISE EXCEPTION 'these columns are missing: %. Nothing was built.', missing;
+    END IF;
+    RAISE NOTICE 'precheck passed';
+END
+$precheck$;
+
+-- NEVER REPLACE A TABLE THIS FILE DID NOT BUILD. The first version of the
+-- merge tried to drop carrier_node_tbl, which already existed on boris's
+-- database as the ITDK hostname table with two views on it; only the
+-- dependent views stopped it. So each table below is replaced only when it
+-- is absent or carries this file's own comment.
+DO $own$
+DECLARE clash text;
+BEGIN
+    SELECT string_agg(c.relname, ', ') INTO clash
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema()
+    WHERE c.relname IN ('headend_node_device_tbl', 'headend_node_building_tbl')
+      AND coalesce(obj_description(c.oid, 'pg_class'), '') NOT LIKE '%Built by carrier_node_inputs.sql.%';
+    IF clash IS NOT NULL THEN
+        RAISE EXCEPTION 'these tables already exist and were not built by carrier_node_inputs.sql: %. NOTHING WAS DROPPED. Tell me what they are before anything replaces them.', clash;
+    END IF;
+END
+$own$;
+
+BEGIN;
+DROP TABLE IF EXISTS headend_node_device_all_tmp;
+CREATE TEMP TABLE headend_node_device_all_tmp AS
+WITH in_scope AS (
+    SELECT n.node_ip, n.lat, n.lon, n.city, n.region_eff, n.grade, n.origin_asn
+    FROM node_asn_wide_tbl n
+    WHERE n.origin_asn IS NOT NULL
+      AND n.lat IS NOT NULL AND n.lon IS NOT NULL
+      AND n.grade <> 'facility'
+      AND NOT EXISTS (SELECT 1 FROM node_out_of_scope_tbl x
+                      WHERE x.node_ip = n.node_ip)
+), node_brand AS (
+    SELECT s.node_ip, s.lat, s.lon, s.city, s.region_eff, s.grade,
+           m.bdc_provider_id, m.bdc_brand_name, t.technology AS verdict
+    FROM in_scope s
+    JOIN asn_bdc_brand_map_tbl m ON m.asn = s.origin_asn
+    LEFT JOIN asn_technology_tbl t ON t.asn = s.origin_asn
+    WHERE m.decision = 'brand'
+      AND m.bdc_provider_id IS NOT NULL
+      AND m.bdc_brand_name IS NOT NULL
+)
+SELECT DISTINCT nb.node_ip, nb.lat, nb.lon, nb.city, nb.region_eff, nb.grade,
+       nb.bdc_provider_id AS provider_id, nb.bdc_brand_name AS brand_name,
+       bt.technology
+FROM node_brand nb
+JOIN brand_discriminable_tbl d
+  ON d.provider_id = nb.bdc_provider_id
+ AND d.brand_name  = nb.bdc_brand_name
+JOIN brand_tech_tbl bt
+  ON bt.provider_id = nb.bdc_provider_id
+ AND bt.brand_name  = nb.bdc_brand_name
+WHERE (NOT d.apply_serving_rule
+    OR nb.verdict IS NULL
+    OR EXISTS (SELECT 1 FROM tech_serves_tbl sv
+               WHERE sv.verdict = nb.verdict
+                 AND sv.serves  = bt.technology))
+  AND NOT EXISTS (SELECT 1 FROM carrier_brand_scope_tbl k
+                  WHERE k.brand_name = nb.bdc_brand_name
+                    AND k.in_scope IS FALSE);
+
+DROP TABLE IF EXISTS headend_node_device_tbl;
+CREATE TABLE headend_node_device_tbl AS
+SELECT node_ip, provider_id, brand_name, technology::smallint AS technology,
+       lat, lon, city, region_eff, grade
+FROM headend_node_device_all_tmp
+WHERE technology IN (10, 40, 50);
+
+COMMENT ON TABLE headend_node_device_tbl IS
+'One row per ITDK device, carrier, brand and wireline technology, selected as tech_serves_gated.sql selects them, not averaged by city. Built by carrier_node_inputs.sql.';
+
+DROP TABLE IF EXISTS headend_node_building_tbl;
+-- match_city is the city used to match city-centroid devices: the address
+-- locality, else the locality Nominatim's reverse lookup gave for the
+-- building's own point. boris 2026-11-30, fix 1: a building with no street
+-- address still has a city; before this, Omaha's three CenturyLink
+-- buildings had none, so the city looked empty.
+-- The second branch adds the buildings attributed by the single BDC DSL
+-- filer around them, for technology 10 only (fix 2).
+CREATE TABLE headend_node_building_tbl AS
+WITH f AS (
+    SELECT osm_id, min(nullif(btrim(locality), '')) AS locality
+    FROM osm_exchange_addr_fill_tbl WHERE status = 'ok' GROUP BY osm_id),
+named AS (
+    SELECT DISTINCT s.osm_id, s.provider_id, s.brand_name, s.technology::smallint AS technology,
+           s.lat, s.lon, 'osm name'::text AS attribution
+    FROM provider_tech_site_osm_tbl s
+    WHERE s.source = 'osm_exchange'
+      AND s.technology IN (10, 40, 50)
+      AND s.lat IS NOT NULL AND s.lon IS NOT NULL),
+bdc AS (
+    SELECT DISTINCT t.osm_id, t.provider_id, t.brand_name, 10::smallint AS technology,
+           st.lat, st.lon, 'bdc dsl filer'::text AS attribution
+    FROM osm_building_attr_tbl t
+    JOIN (SELECT osm_id, min(lat) AS lat, min(lon) AS lon FROM osm_exchange_stage_tbl
+          WHERE lat IS NOT NULL AND lon IS NOT NULL GROUP BY osm_id) st ON st.osm_id = t.osm_id
+    WHERE t.attribution = 'bdc dsl filer'
+      AND NOT EXISTS (SELECT 1 FROM named n WHERE n.osm_id = t.osm_id
+                                              AND n.provider_id = t.provider_id
+                                              AND n.technology = 10))
+SELECT u.osm_id, u.provider_id, u.brand_name, u.technology, u.lat, u.lon, u.attribution,
+       a.source AS addr_source, a.street_line, a.locality, a.state, a.postcode,
+       coalesce(nullif(btrim(a.locality), ''), f.locality) AS match_city
+FROM (SELECT * FROM named UNION ALL SELECT * FROM bdc) u
+LEFT JOIN osm_building_addr_tbl a ON a.osm_id = u.osm_id
+LEFT JOIN f ON f.osm_id = u.osm_id;
+
+COMMENT ON TABLE headend_node_building_tbl IS
+'One row per OSM exchange building, carrier, brand and wireline technology: as provider_tech_site_osm_tbl holds them, plus those attributed for DSL by the single BDC DSL filer around them; with the street address from osm_building_addr_tbl and match_city for city-centroid matching. Built by carrier_node_inputs.sql.';
+COMMIT;
+
+\echo
+\echo ===========================================================
+\echo THE MERGE INPUTS.
+\echo ===========================================================
+\echo
+SELECT 'devices' AS input, CASE WHEN technology = 10 THEN 'dsl' ELSE 'broadband' END AS merge_group,
+       count(DISTINCT (provider_id, node_ip)) AS items,
+       count(DISTINCT provider_id) AS carriers
+FROM headend_node_device_tbl GROUP BY 1, 2
+UNION ALL
+SELECT 'buildings, ' || attribution, CASE WHEN technology = 10 THEN 'dsl' ELSE 'broadband' END,
+       count(DISTINCT (provider_id, osm_id)), count(DISTINCT provider_id)
+FROM headend_node_building_tbl GROUP BY 1, 2
+ORDER BY 1, 2;
+
+\echo
+\echo Buildings with no city to match city-centroid devices against.
+\echo
+SELECT attribution, count(DISTINCT osm_id) AS buildings,
+       count(DISTINCT osm_id) FILTER (WHERE coalesce(match_city, '') = ''
+                                        AND coalesce(street_line, '') = '') AS no_city
+FROM headend_node_building_tbl GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo Devices by location grade, distinct carrier and device.
+\echo
+SELECT coalesce(grade, 'none') AS grade, count(DISTINCT (provider_id, node_ip)) AS devices
+FROM headend_node_device_tbl GROUP BY 1 ORDER BY 2 DESC;
+
+\echo
+\echo Device rows of technologies other than 10, 40 and 50, not kept.
+\echo
+SELECT technology, count(*) AS device_rows
+FROM headend_node_device_all_tmp
+WHERE technology NOT IN (10, 40, 50) OR technology IS NULL
+GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo CHECK. The same devices grouped by city, as the current site build does,
+\echo against provider_tech_site_tbl. Equal counts mean the merge starts from
+\echo the devices the current sites were built from.
+\echo
+SELECT (SELECT count(*) FROM (SELECT DISTINCT provider_id, brand_name, technology, city, region_eff
+                              FROM headend_node_device_all_tmp) g) AS city_groups_from_devices,
+       (SELECT count(*) FROM provider_tech_site_tbl) AS rows_in_provider_tech_site_tbl;
