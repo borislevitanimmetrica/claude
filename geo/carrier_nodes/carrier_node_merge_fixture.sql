@@ -33,7 +33,15 @@
 --                                              DSL building
 --   d7  Newton centroid, DSL                   left out: two Newton DSL
 --                                              buildings, B1 and B4
---   d8  Springfield centroid, fibre            left out: no building there
+--   d8  Springfield centroid, fibre            no building there, so a
+--                                              city centroid node (ruling 2 b)
+--   d18 Springfield centroid, cable, at d8     joins the same centroid node
+--   d19 Waltham centroid, cable, 0.33 km north of the {d2, d3, d4} node, no
+--             Waltham building: joins that node, which does NOT move
+--   d20 city centroid grade with no city, fibre  left out: no city to test
+--   d21 Lexington centroid, cable, 1.5 km north of the {d2, d3, d4} node, no
+--             Lexington building: beyond the minimum separation, so its own
+--             city centroid node
 --   d9  region grade, fibre                    left out: no building info
 --   e1  carrier 2, 0.5 km from P2, cable       joins P2
 --   d15 Andover centroid, fibre, 5 km from C2, the sole Andover building:
@@ -46,11 +54,12 @@
 --   d12, d13  cable, 0.756 km apart near 45.66 N, 78.69 W: the pair the
 --             first grid missed, which must become ONE node
 --
--- EXPECTED: broadband carrier 1, 7 nodes: {B1, B2, d1, d11}, {B5},
--- {d2, d3, d4}, {d5}, {d10}, {d12, d13}, {C1, C2}, {C3}. dsl carrier 1,
--- 5 nodes: {B1}, {B3, d6}, {B4}, {w20, d16}, {w21, d17}. carrier 2, 1 node:
--- {P2, e1}. 14 in all,
--- 1 pair kept apart, 4 devices left out.
+-- EXPECTED: broadband carrier 1, 10 nodes: {B1, B2, d1, d11}, {B5},
+-- {d2, d3, d4, d19}, {d5}, {d10}, {d12, d13}, {C1, C2}, {C3}, {d8, d18},
+-- {d21}.
+-- dsl carrier 1, 5 nodes: {B1}, {B3, d6}, {B4}, {w20, d16}, {w21, d17}.
+-- carrier 2, 1 node: {P2, e1}. 16 in all,
+-- 1 pair kept apart, 4 devices left out: d7, d9, d15, d20.
 -- ---------------------------------------------------------------------------
 
 DO $guard$
@@ -137,6 +146,10 @@ INSERT INTO node_asn_wide_tbl (node_ip, lat, lon, city, region_eff, grade, preci
  ('10.0.0.6',  42.3300, -71.12000, 'Brookline',   'MA', 'city_fallback', NULL, 103),
  ('10.0.0.7',  42.3370, -71.20000, 'Newton',      'MA', 'city_fallback', NULL, 103),
  ('10.0.0.8',  42.1015, -72.58980, 'Springfield', 'MA', 'city_unchecked', NULL, 101),
+ ('10.0.0.18', 42.1015, -72.58980, 'Springfield', 'MA', 'city_fallback', NULL, 102),
+ ('10.0.0.19', 42.4030, -71.29470, 'Waltham',     'MA', 'city_fallback', NULL, 102),
+ ('10.0.0.20', 42.2500, -71.50000, NULL,          'MA', 'city_fallback', NULL, 101),
+ ('10.0.0.21', 42.4135, -71.29470, 'Lexington',   'MA', 'city_fallback', NULL, 102),
  ('10.0.0.9',  42.3000, -71.80000, NULL,          'MA', 'region', NULL, 101),
  ('10.0.0.12', 42.2000, -71.00000, 'Quincy',      'MA', 'facility', NULL, 101),
  ('10.9.0.1',  42.3370, -71.20312, 'Newton',      'MA', 'site_subcity', NULL, 201),

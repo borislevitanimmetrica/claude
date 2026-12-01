@@ -151,3 +151,23 @@ section uses only columns already proven to exist by a successful run.
   cells around it (boris 2026-11-30). Several or none: not attributed.
 - Every building has a city for city-centroid matching: its address
   locality, else Nominatim's locality for its point (boris 2026-11-30).
+- boris ruling 2 (b): a city-centroid device whose carrier, in that merge
+  group, has NO building in that city forms a node at the city centroid
+  (basis 'city centroid'). A centroid point within the minimum separation
+  of an existing node of the group joins it without moving it, so measured
+  locations are never pulled toward a centroid. A centroid device with no
+  city, two or more buildings in the city, or a sole building over
+  building_max_km() away is still left out.
+
+## ZIP model and steps 6 and 7 (boris rulings)
+
+- No shares or proportions. A ZIP is served by a carrier from its node, and
+  the IP addresses at a node target EVERY ZIP that node serves. Tracts or
+  h3 to tract to ZCTA to ZIP are both acceptable units.
+- Step 7 (step7_node_zcta.sql, node_zcta_tbl) is a set: a node serves every
+  ZCTA in which a tract assigned to it in step 5 has land.
+- Step 6 (step6_ip_node.sql, ip_node_tbl): a fixed ip-api range
+  (mobile_transit 'f', with a location) goes to the nearest node of its
+  carrier within building_max_km() in each merge group. boris ruling 3: a
+  range within the limit of both a DSL and a broadband node of its carrier
+  targets the ZIPs of BOTH.

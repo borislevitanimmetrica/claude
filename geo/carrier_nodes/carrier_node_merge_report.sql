@@ -37,6 +37,41 @@ FROM headend_node_excluded_tbl GROUP BY 1, 2 ORDER BY 1, 3 DESC;
 
 \echo
 \echo ===========================================================
+\echo CITY CENTROID NODES, boris ruling 2 b: the carrier had no building in
+\echo the city. with_measured_node_in_city counts those where the carrier
+\echo has, in the same group, a devices node holding a measured device that
+\echo names the same city and state, so the centroid node is a second node
+\echo for a city already served by a measured one.
+\echo ===========================================================
+\echo
+SELECT n.merge_group, count(*) AS centroid_nodes, sum(n.devices) AS devices,
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM headend_node_member_tbl m
+           JOIN headend_node_tbl o ON o.node_id = m.node_id AND o.basis = 'devices'
+           JOIN headend_node_device_tbl d ON d.node_ip = m.member_id AND d.provider_id = m.provider_id
+           WHERE o.provider_id = n.provider_id AND o.merge_group = n.merge_group
+             AND m.member_kind = 'device' AND m.how = 'device cluster'
+             AND lower(d.city) = lower(n.locality)
+             AND coalesce(d.region_eff, '') = coalesce(n.state, ''))) AS with_measured_node_in_city,
+       count(DISTINCT n.provider_id) AS carriers
+FROM headend_node_tbl n WHERE n.basis = 'city centroid'
+GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo The 15 carriers with the most city centroid nodes.
+\echo
+SELECT n.provider_id,
+       (SELECT min(b) FROM headend_node_tbl x, unnest(x.brands) b
+        WHERE x.provider_id = n.provider_id AND x.basis = 'city centroid') AS a_brand,
+       count(*) FILTER (WHERE n.merge_group = 'broadband') AS broadband_centroid_nodes,
+       count(*) FILTER (WHERE n.merge_group = 'dsl') AS dsl_centroid_nodes,
+       sum(n.devices) AS devices
+FROM headend_node_tbl n
+WHERE n.basis = 'city centroid'
+GROUP BY n.provider_id ORDER BY count(*) DESC, 1 LIMIT 15;
+
+\echo
+\echo ===========================================================
 \echo THE SPREAD of each node: the furthest member from the node point.
 \echo ===========================================================
 \echo

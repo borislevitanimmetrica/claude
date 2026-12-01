@@ -14,7 +14,9 @@ office nodes. boris's rulings, recorded in .kiro/steering/geo-pipeline.md:
     are within it. This program CHECKS that, and stops if it does not hold.
   - The maximum distance from a building is building_max_km(), 2 km.
   - A device placed only at a city centroid joins a node only where its
-    carrier, in that group, has a single building in that city.
+    carrier, in that group, has a single building in that city. Where the
+    carrier has NO building in that city, the device forms a node at the
+    city centroid (boris ruling 2, b, 2026-12-01).
   - A carrier has several headends and COs in any medium or large city, and
     they must not be conflated (boris 2026-11-30). So two buildings end up in
     one node only when EVERY pair of buildings in it is within the minimum
@@ -47,6 +49,16 @@ THE STEPS, in each merge group:
      of. The first version allowed 50 km, my choice, which broke the 2 km
      limit and on boris's data sent New York centroid devices to a Queens
      building 12 km away, conflating COs in large cities.
+     Where the carrier, in that group, has NO building node in that city,
+     the device goes to a city centroid node instead (boris ruling 2, b).
+     Points are taken in order. A point within the minimum separation of a
+     node of the group already made, of any basis, joins the nearest such
+     node and does not move it; otherwise it starts a city centroid node at
+     the point. So no two nodes of a group end closer than the minimum
+     separation, and a measured location is never pulled toward a centroid.
+     A centroid device whose city is unknown, a city with two or more
+     buildings, or a sole building over building_max_km() away is still
+     left out with the reason: ruling 2 covers only a city with none.
   5. Devices of any other grade carry no building information and are left
      out with the reason.
 
@@ -110,7 +122,7 @@ CREATE TABLE headend_node_tbl (
     brands       text[]   NOT NULL,
     spread_km    double precision NOT NULL,
     CHECK (merge_group IN ('broadband', 'dsl')),
-    CHECK (basis IN ('building', 'devices')),
+    CHECK (basis IN ('building', 'devices', 'city centroid')),
     CHECK ((basis = 'building') = (osm_id IS NOT NULL)),
     CHECK (buildings + devices > 0));
 CREATE TABLE headend_node_member_tbl (
@@ -257,13 +269,17 @@ class Grid:
 
 
 class Node:
-    __slots__ = ("lat", "lon", "primary", "devices", "dev_sum", "buildings",
-                 "members", "alive", "key", "version")
+    __slots__ = ("lat", "lon", "primary", "devices", "dev_sum", "pos_n", "buildings",
+                 "members", "alive", "key", "version", "centroid", "city", "region")
 
     def __init__(self):
         self.primary = None
         self.devices = 0
         self.dev_sum = [0.0, 0.0]
+        self.pos_n = 0
+        self.centroid = False
+        self.city = ""
+        self.region = ""
         self.buildings = []
         self.members = []
         self.alive = True
@@ -279,8 +295,8 @@ def place(n):
     if n.primary is not None:
         n.lat, n.lon = n.primary["lat"], n.primary["lon"]
     else:
-        n.lat = n.dev_sum[0] / n.devices
-        n.lon = n.dev_sum[1] / n.devices
+        n.lat = n.dev_sum[0] / n.pos_n
+        n.lon = n.dev_sum[1] / n.pos_n
 
 
 def join(a, b):
@@ -288,6 +304,7 @@ def join(a, b):
     if b.primary is not None and (a.primary is None or rank(b.primary) < rank(a.primary)):
         a.primary = b.primary
     a.devices += b.devices
+    a.pos_n += b.pos_n
     a.dev_sum[0] += b.dev_sum[0]
     a.dev_sum[1] += b.dev_sum[1]
     a.buildings.extend(b.buildings)
@@ -396,12 +413,12 @@ def main():
         b["brands"].add(r[5])
         b["techs"].add(int(r[1]))
     for r in rows_of("SELECT provider_id, technology, node_ip, lat, lon, brand_name, "
-                     "city, grade FROM headend_node_device_tbl ORDER BY provider_id, node_ip",
+                     "city, grade, region_eff FROM headend_node_device_tbl ORDER BY provider_id, node_ip",
                      "reading the devices"):
         g = groups.setdefault((int(r[0]), group_of(int(r[1]))), {"b": {}, "d": {}})
         d = g["d"].setdefault(r[2], {"ip": r[2], "lat": float(r[3]), "lon": float(r[4]),
                                       "brands": set(), "techs": set(), "city": r[6],
-                                      "grade": r[7]})
+                                      "grade": r[7], "region": r[8]})
         d["brands"].add(r[5])
         d["techs"].add(int(r[1]))
     n_dev = sum(len(g["d"]) for g in groups.values())
@@ -442,6 +459,7 @@ def main():
                 if best is not None:
                     n = bnodes[best[1]]
                     n.devices += 1
+                    n.pos_n += 1
                     n.dev_sum[0] += d["lat"]
                     n.dev_sum[1] += d["lon"]
                     n.members.append(("device", d["ip"], d["lat"], d["lon"],
@@ -463,6 +481,7 @@ def main():
             n = Node()
             for d in at_point[pt]:
                 n.devices += 1
+                n.pos_n += 1
                 n.dev_sum[0] += d["lat"]
                 n.dev_sum[1] += d["lon"]
                 n.members.append(("device", d["ip"], d["lat"], d["lon"],
@@ -470,9 +489,6 @@ def main():
             place(n)
             nodes.append(n)
         agglomerate(nodes, sep, {})
-        kept, bad = check_separation(nodes, sep)
-        bad_total += bad
-        kept_pairs.extend((pid, grp, a, b, d) for (a, b, d) in kept)
 
         live = [n for n in nodes if n.alive]
         bycity = {}
@@ -481,6 +497,7 @@ def main():
                 continue
             for c in {building_city(b) for b in n.buildings} - {""}:
                 bycity.setdefault(c, []).append(n)
+        no_building = []
         for d in centroid:
             c = norm_city(d["city"])
             cands = list({id(n): n for n in bycity.get(c, [])}.values()) if c else []
@@ -492,9 +509,11 @@ def main():
                 n.members.append(("device", d["ip"], d["lat"], d["lon"],
                                   "city centroid to the sole building in the city",
                                   d["grade"], d["techs"]))
+            elif c and not cands:
+                no_building.append(d)
             else:
-                if not cands:
-                    why = "city centroid, no building of this carrier in that city"
+                if not c:
+                    why = "city centroid, the device has no city"
                 elif far:
                     why = ("city centroid, the sole building of this carrier in that "
                            "city is over %.1f km away" % max_km)
@@ -502,6 +521,43 @@ def main():
                     why = "city centroid, %d buildings of this carrier in that city" % len(cands)
                 excluded_rows.append([pid, grp, d["ip"], d["lat"], d["lon"], d["city"] or "",
                                       d["grade"] or "", why, d["techs"]])
+
+        # boris ruling 2, b: no building of this carrier in the city, so the
+        # device forms a node at the city centroid. Taken in point order.
+        cgrid = Grid(sep)
+        for i, n in enumerate(live):
+            cgrid.add(i, n.lat, n.lon)
+        for d in sorted(no_building, key=lambda x: (round(x["lat"], 6), round(x["lon"], 6), x["ip"])):
+            best = None
+            for i in cgrid.near(d["lat"], d["lon"]):
+                dist = km(d["lat"], d["lon"], live[i].lat, live[i].lon)
+                if dist < sep and (best is None or (dist, i) < best):
+                    best = (dist, i)
+            if best is not None:
+                n = live[best[1]]
+                n.devices += 1
+                n.members.append(("device", d["ip"], d["lat"], d["lon"],
+                                  "city centroid node" if n.centroid else
+                                  "city centroid within the minimum separation of a node",
+                                  d["grade"], d["techs"]))
+                continue
+            n = Node()
+            n.centroid = True
+            n.city = d["city"] or ""
+            n.region = d["region"] or ""
+            n.devices = 1
+            n.pos_n = 1
+            n.dev_sum = [d["lat"], d["lon"]]
+            n.members.append(("device", d["ip"], d["lat"], d["lon"], "city centroid node",
+                              d["grade"], d["techs"]))
+            place(n)
+            nodes.append(n)
+            live.append(n)
+            cgrid.add(len(live) - 1, n.lat, n.lon)
+
+        kept, bad = check_separation(nodes, sep)
+        bad_total += bad
+        kept_pairs.extend((pid, grp, a, b, d) for (a, b, d) in kept)
 
         for n in live:
             techs, brands = set(), set()
@@ -525,10 +581,12 @@ def main():
     for nid, (pid, grp, n, techs, brands, spread) in enumerate(node_rows, 1):
         p = n.primary
         out_nodes.append([nid, pid, grp, round(n.lat, 7), round(n.lon, 7),
-                          "building" if p else "devices",
+                          "building" if p else ("city centroid" if n.centroid else "devices"),
                           p["osm_id"] if p else "", p["addr_source"] if p else "",
-                          p["street_line"] if p else "", p["locality"] if p else "",
-                          p["state"] if p else "", p["postcode"] if p else "",
+                          p["street_line"] if p else "",
+                          p["locality"] if p else (n.city if n.centroid else ""),
+                          p["state"] if p else (n.region if n.centroid else ""),
+                          p["postcode"] if p else "",
                           len(n.buildings), n.devices,
                           "{" + ",".join(str(t) for t in sorted(techs)) + "}",
                           "{" + ",".join('"' + x.replace('"', '') + '"' for x in sorted(brands)) + "}",

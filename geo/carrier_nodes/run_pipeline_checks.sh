@@ -403,6 +403,7 @@ elif fresh_db; then
         echo '1|80001|ZCTA5 80001|1|0|G6350|B5|S|1|08001000000|T|100|0|G5020|S|60|0'
         echo '2|80002|ZCTA5 80002|1|0|G6350|B5|S|1|08001000000|T|100|0|G5020|S|40|0'
         echo '||||||||1|08001000000|T|100|0|G5020|S|0|5'
+        echo '3|80003|ZCTA5 80003|1|0|G6350|B5|S|1|08001000000|T|100|0|G5020|S|0|7'
         for t in 08001000001 08001000002 08001000003 08001000004 08001000005 08001000006 08001000007; do
             echo "9|80009|ZCTA5 80009|1|0|G6350|B5|S|1|$t|T|100|0|G5020|S|100|0"
         done
@@ -411,9 +412,11 @@ elif fresh_db; then
     P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >>"$log" 2>&1
     step "step 7, nodes to ZIP codes" geo/carrier_nodes/step7_node_zcta.sql
     step "step 7, nodes to ZIP codes AGAIN" geo/carrier_nodes/step7_node_zcta.sql
-    got=$(P -At -c "SELECT string_agg(z.zcta || ':' || round(z.share::numeric, 2) || ':' || round(n.locations::numeric, 1), ',' ORDER BY z.zcta) FROM tract_zcta_tbl z JOIN node_zcta_tbl n USING (zcta) WHERE z.tract_geoid = '08001000000' AND n.node_id = 2")
-    if ! grep -q "ERROR" "$log" && [ "$got" = "80001:0.60:22.8,80002:0.40:15.2" ]; then
-        echo "  ok   step 7: tract A, 38 locations at node 2, split 60 and 40 across its two ZCTAs; the part with no ZCTA dropped"
+    got=$(P -At -c "SELECT string_agg(node_id || ':' || zcta || ':' || tracts || ':' || array_to_string(technologies, '/'), ',' ORDER BY node_id, zcta) FROM node_zcta_tbl")
+    cols=$(P -At -c "SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_name = 'node_zcta_tbl'")
+    if ! grep -q "ERROR" "$log" && [ "$got" = "1:80009:2:50,2:80001:1:50,2:80002:1:50,2:80009:2:50,3:80009:1:50,4:80009:1:50" ] \
+       && [ "$cols" = "node_id,provider_id,merge_group,zcta,technologies,tracts" ]; then
+        echo "  ok   step 7: node 2 serves both ZCTAs of tract A, with no shares; the water-only part and the part with no ZCTA add nothing; unplaced tract E adds nothing"
     else
         echo "  FAIL step 7: got $got"
         grep ERROR "$log" | head -3 | sed 's/^/        /'
@@ -422,7 +425,7 @@ elif fresh_db; then
     echo 'a|b|c' > "$zf"
     echo '1|2|3' >> "$zf"
     P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >"$log" 2>&1
-    if grep -q "ERROR" "$log" && [ "$(P -At -c "SELECT count(*) FROM tract_zcta_tbl")" = 9 ]; then
+    if grep -q "ERROR" "$log" && [ "$(P -At -c "SELECT count(*) FROM tract_zcta_tbl")" = 10 ]; then
         echo "  ok   step 7: a file in another layout stops, and the loaded table is kept"
     else
         echo "  FAIL step 7: a file in another layout"
@@ -430,6 +433,45 @@ elif fresh_db; then
         status=1
     fi
     rm -f "$zf"
+    step "fixture, one ip-api range per step 6 outcome" geo/carrier_nodes/step6_ip_node_fixture.sql
+    step "step 6, ranges to nodes" geo/carrier_nodes/step6_ip_node.sql
+    step "step 6, ranges to nodes AGAIN" geo/carrier_nodes/step6_ip_node.sql
+    if grep -qE '^ a. ip-api ZIP among them +[|] +1$' "$log" \
+       && grep -qE '^ b. ip-api ZIP not among them +[|] +1$' "$log" \
+       && grep -qE '^ c. ip-api gave no ZIP +[|] +2$' "$log" \
+       && grep -qE '^ b. 1 +[|] +3$' "$log" \
+       && grep -qE '^ c. 2 to 3 +[|] +1$' "$log" \
+       && grep -qE '^ broadband and dsl +[|] +1$' "$log" \
+       && grep -qE '^ success +[|] f +[|] +9 [|] +9$' "$log"; then
+        echo "  ok   step 6 report: ZIP comparison, ZCTAs per range, a range in both groups, the probe table by tier"
+    else
+        echo "  FAIL step 6 report"
+        tail -40 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    step "assertions, every step 6 outcome, both groups, the nearest distance" geo/carrier_nodes/step6_ip_node_assert.sql
+    P -q -c "DROP TABLE ip_node_tbl" -c "CREATE TABLE ip_node_tbl (x integer)" -c "INSERT INTO ip_node_tbl VALUES (7)" >/dev/null 2>&1
+    P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
+    if grep -q "these tables exist and were not built by step6_ip_node.sql: ip_node_tbl. NOTHING WAS DROPPED" "$log" \
+       && [ "$(P -At -c "SELECT x FROM ip_node_tbl")" = 7 ] \
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 9 ]; then
+        echo "  ok   step 6, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL step 6, a table of the same name it did not build"
+        tail -4 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE ip_node_tbl" -c "INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, status, mobile_transit, lat, lon) VALUES ('10.1.0.0/24', 'Testco Fiber', 'success', 'f', 39.0, -103.0)" >/dev/null 2>&1
+    P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
+    if grep -q "1 networks appear more than once among the fixed ranges with a location" "$log" \
+       && [ "$(P -At -c "SELECT to_regclass('ip_node_tbl') IS NULL")" = t ] \
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 9 ]; then
+        echo "  ok   step 6, a network twice in the probe table: stops, and builds nothing"
+    else
+        echo "  FAIL step 6, a network twice in the probe table"
+        tail -4 "$log" | sed 's/^/        /'
+        status=1
+    fi
 else
     status=1
 fi
@@ -580,17 +622,22 @@ if fresh_db; then
               python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
         sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
                     -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
-        if echo "$out" | grep -q "^NODE MERGE DONE: 14 nodes" \
+        if echo "$out" | grep -q "^NODE MERGE DONE: 16 nodes" \
            && echo "$out" | grep -q "NOTICE:  all 4 merge checks pass" \
            && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +7 [|] +3 [|]' \
-           && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +4 [|] +0 [|] +7 [|]' \
+           && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +4 [|] +0 [|] +8 [|]' \
+           && echo "$out" | grep -qE '^ broadband +[|] city centroid +[|] +2 [|] +0 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ dsl +[|] building +[|] +5 [|] +5 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ +1 [|] +0.699 [|] +0.699 [|] +1.299$' \
            && echo "$out" | grep -q "city centroid, 2 buildings of this carrier in that city" \
-           && echo "$out" | grep -q "city centroid, no building of this carrier in that city" \
+           && echo "$out" | grep -q "city centroid, the device has no city" \
+           && ! echo "$out" | grep -q "no building of this carrier in that city" \
            && echo "$out" | grep -q "location grade region carries no building information" \
            && echo "$out" | grep -q "city centroid, the sole building of this carrier in that city is over 2.0 km away" \
-           && echo "$out" | grep -q "^merged into 14 nodes, 4 devices left out" \
+           && echo "$out" | grep -q "^merged into 16 nodes, 4 devices left out" \
+           && [ "$(P -At -c "SELECT n.basis || ':' || n.locality || ':' || n.lat || ':' || n.lon || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.8') GROUP BY n.node_id")" = "city centroid:Springfield:42.1015:-72.5898:10.0.0.18=city centroid node,10.0.0.8=city centroid node" ] \
+           && [ "$(P -At -c "SELECT n.basis || ':' || n.locality || ':' || n.lat || ':' || string_agg(m.member_id || '=' || m.how, ',') FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.21') GROUP BY n.node_id")" = "city centroid:Lexington:42.4135:10.0.0.21=city centroid node" ] \
+           && [ "$(P -At -c "SELECT n.basis || ':' || round(n.lon::numeric, 6) || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.19') GROUP BY n.node_id")" = "devices:-71.294727:10.0.0.19=city centroid within the minimum separation of a node,10.0.0.2=device cluster,10.0.0.3=device cluster,10.0.0.4=device cluster" ] \
            && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
            && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id IN ('10.0.0.13', '10.0.0.14')")" = 1 ] \
@@ -598,7 +645,7 @@ if fresh_db; then
            && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w21')")" = "10.0.0.17:device to building,w21:primary building" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w22'")" = 0 ] \
            && { [ -z "$prev" ] || [ "$prev" = "$sig" ]; }; then
-            echo "  ok   node merge, $pass run: 14 nodes, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
+            echo "  ok   node merge, $pass run: 15 nodes, a city centroid node where the carrier has no building, a centroid within the separation of a node joins it without moving it, one beyond it gets its own node, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
         else
             echo "  FAIL node merge, $pass run"
             echo "$out" | tail -40 | sed 's/^/        /'
@@ -614,7 +661,7 @@ if fresh_db; then
           python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
     if echo "$out" | grep -q "^NODE MERGE NOT DONE: these tables already exist and were not built by this program: headend_node_close_pair_tbl. NOTHING WAS DROPPED" \
        && [ "$(P -At -c "SELECT x FROM someone_elses_view")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 14 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 16 ]; then
         echo "  ok   node merge, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL node merge, a table of the same name it did not build"
