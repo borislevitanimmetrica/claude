@@ -22,7 +22,7 @@ office nodes. boris's rulings, recorded in .kiro/steering/geo-pipeline.md:
     and 0.7 km apart in a line do not become one node whose ends are 1.3 km
     apart. Where that rule refuses a join, the two nodes stay apart although
     they are closer than the minimum separation; each such pair is recorded
-    in carrier_node_close_pair_tbl and shown in the report for a ruling.
+    in headend_node_close_pair_tbl and shown in the report for a ruling.
 
 THE STEPS, in each merge group:
   1. Buildings. Each building is a node. Nodes closer than the minimum
@@ -50,9 +50,9 @@ THE STEPS, in each merge group:
      out with the reason.
 
 WHAT IT WRITES, replaced in one transaction, all derived:
-  carrier_node_tbl           one row per merged node
-  carrier_node_member_tbl    one row per building or device in a node
-  carrier_node_excluded_tbl  one row per device left out, with the reason
+  headend_node_tbl           one row per merged node
+  headend_node_member_tbl    one row per building or device in a node
+  headend_node_excluded_tbl  one row per device left out, with the reason
 It does NOT change provider_tech_site_osm_tbl, step 4 or anything after it.
 Then it runs carrier_node_merge_report.sql.
 
@@ -87,9 +87,9 @@ PREFIX = re.compile(r"^(city|town|village|township|borough) of\s+")
 CITY_IN_LINE = re.compile(r",\s*([^,]+?)\s*,\s*[A-Za-z]{2}\b[^,]*$")
 
 DDL = """
-DROP TABLE IF EXISTS carrier_node_tbl, carrier_node_member_tbl, carrier_node_excluded_tbl,
-                     carrier_node_close_pair_tbl;
-CREATE TABLE carrier_node_tbl (
+DROP TABLE IF EXISTS headend_node_tbl, headend_node_member_tbl, headend_node_excluded_tbl,
+                     headend_node_close_pair_tbl;
+CREATE TABLE headend_node_tbl (
     node_id      integer PRIMARY KEY,
     provider_id  integer  NOT NULL,
     merge_group  text     NOT NULL,
@@ -111,7 +111,7 @@ CREATE TABLE carrier_node_tbl (
     CHECK (basis IN ('building', 'devices')),
     CHECK ((basis = 'building') = (osm_id IS NOT NULL)),
     CHECK (buildings + devices > 0));
-CREATE TABLE carrier_node_member_tbl (
+CREATE TABLE headend_node_member_tbl (
     node_id      integer  NOT NULL,
     provider_id  integer  NOT NULL,
     merge_group  text     NOT NULL,
@@ -125,7 +125,7 @@ CREATE TABLE carrier_node_member_tbl (
     technologies smallint[] NOT NULL,
     PRIMARY KEY (provider_id, merge_group, member_kind, member_id),
     CHECK (member_kind IN ('building', 'device')));
-CREATE TABLE carrier_node_excluded_tbl (
+CREATE TABLE headend_node_excluded_tbl (
     provider_id  integer  NOT NULL,
     merge_group  text     NOT NULL,
     node_ip      text     NOT NULL,
@@ -136,7 +136,7 @@ CREATE TABLE carrier_node_excluded_tbl (
     reason       text     NOT NULL,
     technologies smallint[] NOT NULL,
     PRIMARY KEY (provider_id, merge_group, node_ip));
-CREATE TABLE carrier_node_close_pair_tbl (
+CREATE TABLE headend_node_close_pair_tbl (
     provider_id      integer NOT NULL,
     merge_group      text    NOT NULL,
     node_a           integer NOT NULL,
@@ -148,10 +148,10 @@ CREATE TABLE carrier_node_close_pair_tbl (
 """
 
 COMMENTS = """
-COMMENT ON TABLE carrier_node_tbl IS 'Headend and central office nodes: carrier devices and OSM exchange buildings merged, per carrier and merge group, broadband (40, 50) or dsl (10). No two nodes of one group are within the minimum separation. Built by carrier_node_merge.py.';
-COMMENT ON TABLE carrier_node_member_tbl IS 'The buildings and devices in each node of carrier_node_tbl, with how each joined. Built by carrier_node_merge.py.';
-COMMENT ON TABLE carrier_node_excluded_tbl IS 'Devices left out of the merge, with the reason. Built by carrier_node_merge.py.';
-COMMENT ON TABLE carrier_node_close_pair_tbl IS 'Pairs of nodes closer than the minimum separation, kept apart because joining them would put buildings more than the minimum separation apart in one node. building_span_km is that largest distance. For a ruling. Built by carrier_node_merge.py.';
+COMMENT ON TABLE headend_node_tbl IS 'Headend and central office nodes: carrier devices and OSM exchange buildings merged, per carrier and merge group, broadband (40, 50) or dsl (10). No two nodes of one group are within the minimum separation. Built by carrier_node_merge.py.';
+COMMENT ON TABLE headend_node_member_tbl IS 'The buildings and devices in each node of headend_node_tbl, with how each joined. Built by carrier_node_merge.py.';
+COMMENT ON TABLE headend_node_excluded_tbl IS 'Devices left out of the merge, with the reason. Built by carrier_node_merge.py.';
+COMMENT ON TABLE headend_node_close_pair_tbl IS 'Pairs of nodes closer than the minimum separation, kept apart because joining them would put buildings more than the minimum separation apart in one node. building_span_km is that largest distance. For a ruling. Built by carrier_node_merge.py.';
 """
 
 
@@ -367,7 +367,7 @@ def main():
 
     for r in rows_of("SELECT provider_id, technology, osm_id, lat, lon, brand_name, "
                      "addr_source, street_line, locality, state, postcode "
-                     "FROM carrier_node_building_tbl ORDER BY provider_id, osm_id",
+                     "FROM headend_node_building_tbl ORDER BY provider_id, osm_id",
                      "reading the buildings"):
         g = groups.setdefault((int(r[0]), group_of(int(r[1]))), {"b": {}, "d": {}})
         b = g["b"].setdefault(r[2], {"osm_id": r[2], "lat": float(r[3]), "lon": float(r[4]),
@@ -378,7 +378,7 @@ def main():
         b["brands"].add(r[5])
         b["techs"].add(int(r[1]))
     for r in rows_of("SELECT provider_id, technology, node_ip, lat, lon, brand_name, "
-                     "city, grade FROM carrier_node_device_tbl ORDER BY provider_id, node_ip",
+                     "city, grade FROM headend_node_device_tbl ORDER BY provider_id, node_ip",
                      "reading the devices"):
         g = groups.setdefault((int(r[0]), group_of(int(r[1]))), {"b": {}, "d": {}})
         d = g["d"].setdefault(r[2], {"ip": r[2], "lat": float(r[3]), "lon": float(r[4]),
@@ -525,6 +525,22 @@ def main():
         out_close.append([pid, grp, ia, ib, round(d, 4), round(building_span(a, b), 4)])
     out_close.sort()
 
+    # NEVER REPLACE A TABLE THIS PROGRAM DID NOT BUILD. The first version
+    # wrote to carrier_node_tbl, which already existed on boris's database as
+    # the ITDK hostname table with two views on it, and tried to drop it.
+    clash = psql(["-At", "-c",
+        "SELECT string_agg(c.relname, ', ') FROM pg_class c JOIN pg_namespace n "
+        "ON n.oid = c.relnamespace AND n.nspname = current_schema() "
+        "WHERE c.relname IN ('headend_node_tbl', 'headend_node_member_tbl', "
+        "'headend_node_excluded_tbl', 'headend_node_close_pair_tbl') "
+        "AND coalesce(obj_description(c.oid, 'pg_class'), '') "
+        "NOT LIKE '%Built by carrier_node_merge.py.%'"],
+        "checking the output tables").strip()
+    if clash:
+        not_done("these tables already exist and were not built by this program: "
+                 + clash + ". NOTHING WAS DROPPED",
+                 "tell me what they are before anything replaces them")
+
     tmp = tempfile.mkdtemp(prefix="node_merge_")
     try:
         paths = {}
@@ -534,29 +550,29 @@ def main():
             with open(paths[name], "w", newline="", encoding="utf-8") as fh:
                 csv.writer(fh, lineterminator=NL).writerows(data)
         psql(["-1", "-c", DDL,
-              "-c", "\\copy carrier_node_tbl (node_id, provider_id, merge_group, lat, lon, "
+              "-c", "\\copy headend_node_tbl (node_id, provider_id, merge_group, lat, lon, "
                     "basis, osm_id, addr_source, street_line, locality, state, postcode, "
                     "buildings, devices, technologies, brands, spread_km) FROM '"
                     + paths["nodes"] + "' WITH (FORMAT csv, NULL '')",
-              "-c", "\\copy carrier_node_member_tbl (node_id, provider_id, merge_group, "
+              "-c", "\\copy headend_node_member_tbl (node_id, provider_id, merge_group, "
                     "member_kind, member_id, lat, lon, km_to_node, how, grade, technologies) "
                     "FROM '" + paths["members"] + "' WITH (FORMAT csv, NULL '')",
-              "-c", "\\copy carrier_node_excluded_tbl (provider_id, merge_group, node_ip, lat, "
+              "-c", "\\copy headend_node_excluded_tbl (provider_id, merge_group, node_ip, lat, "
                     "lon, city, grade, reason, technologies) FROM '" + paths["excluded"]
                     + "' WITH (FORMAT csv, NULL '')",
-              "-c", "\\copy carrier_node_close_pair_tbl (provider_id, merge_group, node_a, "
+              "-c", "\\copy headend_node_close_pair_tbl (provider_id, merge_group, node_a, "
                     "node_b, km, building_span_km) FROM '" + paths["close"]
                     + "' WITH (FORMAT csv, NULL '')",
               "-c", COMMENTS], "saving the merge")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    psql(["-c", "ANALYZE carrier_node_tbl", "-c", "ANALYZE carrier_node_member_tbl"],
+    psql(["-c", "ANALYZE headend_node_tbl", "-c", "ANALYZE headend_node_member_tbl"],
          "analysing the merge")
     print("merged into %d nodes, %d devices left out, %.1f min"
           % (len(out_nodes), len(out_excl), (time.time() - t0) / 60.0), flush=True)
     sys.stdout.write(psql(["-P", "pager=off", "-f", REPORT],
                           "the report, carrier_node_merge_report.sql", notices=True))
-    print("NODE MERGE DONE: %d nodes in carrier_node_tbl; step 4 and the sites it "
+    print("NODE MERGE DONE: %d nodes in headend_node_tbl; step 4 and the sites it "
           "uses are unchanged" % len(out_nodes))
 
 

@@ -135,3 +135,9 @@ section uses only columns already proven to exist by a successful run.
   Two buildings share a node only when every pair of buildings in it is
   within the minimum separation, so buildings never chain into one node.
   A device joins only the NEAREST building within building_max_km().
+- Before creating or replacing any table, grep the repository and git
+  history for the name. carrier_node_tbl is the ITDK hostname table from
+  geo/carrier_nodes/schema.sql, with views carrier_node_located and
+  itdk_concentration on it. The headend merge writes headend_node_* tables,
+  and every file that replaces a table first checks that the existing table
+  carries its own "Built by" comment, and stops otherwise.

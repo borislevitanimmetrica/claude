@@ -2,13 +2,13 @@
 -- INPUTS TO THE NODE MERGE. Run by carrier_node_merge.py, safe to run by
 -- hand. Builds two derived tables and changes nothing else:
 --
---   carrier_node_device_tbl    one row per ITDK device, carrier and
+--   headend_node_device_tbl    one row per ITDK device, carrier and
 --                              technology. The devices are selected EXACTLY
 --                              as tech_serves_gated.sql selects them for the
 --                              current sites, but are NOT averaged by city:
 --                              boris, merge devices, city averages are not
 --                              useful.
---   carrier_node_building_tbl  one row per OSM exchange building, carrier and
+--   headend_node_building_tbl  one row per OSM exchange building, carrier and
 --                              technology, as step 4 already uses them in
 --                              provider_tech_site_osm_tbl, with the address
 --                              from osm_building_addr_tbl.
@@ -63,9 +63,28 @@ BEGIN
 END
 $precheck$;
 
+-- NEVER REPLACE A TABLE THIS FILE DID NOT BUILD. The first version of the
+-- merge tried to drop carrier_node_tbl, which already existed on boris's
+-- database as the ITDK hostname table with two views on it; only the
+-- dependent views stopped it. So each table below is replaced only when it
+-- is absent or carries this file's own comment.
+DO $own$
+DECLARE clash text;
+BEGIN
+    SELECT string_agg(c.relname, ', ') INTO clash
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema()
+    WHERE c.relname IN ('headend_node_device_tbl', 'headend_node_building_tbl')
+      AND coalesce(obj_description(c.oid, 'pg_class'), '') NOT LIKE '%Built by carrier_node_inputs.sql.%';
+    IF clash IS NOT NULL THEN
+        RAISE EXCEPTION 'these tables already exist and were not built by carrier_node_inputs.sql: %. NOTHING WAS DROPPED. Tell me what they are before anything replaces them.', clash;
+    END IF;
+END
+$own$;
+
 BEGIN;
-DROP TABLE IF EXISTS carrier_node_device_all_tmp;
-CREATE TEMP TABLE carrier_node_device_all_tmp AS
+DROP TABLE IF EXISTS headend_node_device_all_tmp;
+CREATE TEMP TABLE headend_node_device_all_tmp AS
 WITH in_scope AS (
     SELECT n.node_ip, n.lat, n.lon, n.city, n.region_eff, n.grade, n.origin_asn
     FROM node_asn_wide_tbl n
@@ -103,18 +122,18 @@ WHERE (NOT d.apply_serving_rule
                   WHERE k.brand_name = nb.bdc_brand_name
                     AND k.in_scope IS FALSE);
 
-DROP TABLE IF EXISTS carrier_node_device_tbl;
-CREATE TABLE carrier_node_device_tbl AS
+DROP TABLE IF EXISTS headend_node_device_tbl;
+CREATE TABLE headend_node_device_tbl AS
 SELECT node_ip, provider_id, brand_name, technology::smallint AS technology,
        lat, lon, city, region_eff, grade
-FROM carrier_node_device_all_tmp
+FROM headend_node_device_all_tmp
 WHERE technology IN (10, 40, 50);
 
-COMMENT ON TABLE carrier_node_device_tbl IS
+COMMENT ON TABLE headend_node_device_tbl IS
 'One row per ITDK device, carrier, brand and wireline technology, selected as tech_serves_gated.sql selects them, not averaged by city. Built by carrier_node_inputs.sql.';
 
-DROP TABLE IF EXISTS carrier_node_building_tbl;
-CREATE TABLE carrier_node_building_tbl AS
+DROP TABLE IF EXISTS headend_node_building_tbl;
+CREATE TABLE headend_node_building_tbl AS
 SELECT DISTINCT s.osm_id, s.provider_id, s.brand_name, s.technology::smallint AS technology,
        s.lat, s.lon, a.source AS addr_source, a.street_line, a.locality, a.state,
        a.postcode
@@ -124,7 +143,7 @@ WHERE s.source = 'osm_exchange'
   AND s.technology IN (10, 40, 50)
   AND s.lat IS NOT NULL AND s.lon IS NOT NULL;
 
-COMMENT ON TABLE carrier_node_building_tbl IS
+COMMENT ON TABLE headend_node_building_tbl IS
 'One row per OSM exchange building, carrier, brand and wireline technology, as provider_tech_site_osm_tbl holds them, with the street address from osm_building_addr_tbl. Built by carrier_node_inputs.sql.';
 COMMIT;
 
@@ -136,24 +155,24 @@ COMMIT;
 SELECT 'devices' AS input, CASE WHEN technology = 10 THEN 'dsl' ELSE 'broadband' END AS merge_group,
        count(DISTINCT (provider_id, node_ip)) AS items,
        count(DISTINCT provider_id) AS carriers
-FROM carrier_node_device_tbl GROUP BY 2
+FROM headend_node_device_tbl GROUP BY 2
 UNION ALL
 SELECT 'buildings', CASE WHEN technology = 10 THEN 'dsl' ELSE 'broadband' END,
        count(DISTINCT (provider_id, osm_id)), count(DISTINCT provider_id)
-FROM carrier_node_building_tbl GROUP BY 2
+FROM headend_node_building_tbl GROUP BY 2
 ORDER BY 1, 2;
 
 \echo
 \echo Devices by location grade, distinct carrier and device.
 \echo
 SELECT coalesce(grade, 'none') AS grade, count(DISTINCT (provider_id, node_ip)) AS devices
-FROM carrier_node_device_tbl GROUP BY 1 ORDER BY 2 DESC;
+FROM headend_node_device_tbl GROUP BY 1 ORDER BY 2 DESC;
 
 \echo
 \echo Device rows of technologies other than 10, 40 and 50, not kept.
 \echo
 SELECT technology, count(*) AS device_rows
-FROM carrier_node_device_all_tmp
+FROM headend_node_device_all_tmp
 WHERE technology NOT IN (10, 40, 50) OR technology IS NULL
 GROUP BY 1 ORDER BY 1;
 
@@ -163,5 +182,5 @@ GROUP BY 1 ORDER BY 1;
 \echo the devices the current sites were built from.
 \echo
 SELECT (SELECT count(*) FROM (SELECT DISTINCT provider_id, brand_name, technology, city, region_eff
-                              FROM carrier_node_device_all_tmp) g) AS city_groups_from_devices,
+                              FROM headend_node_device_all_tmp) g) AS city_groups_from_devices,
        (SELECT count(*) FROM provider_tech_site_tbl) AS rows_in_provider_tech_site_tbl;

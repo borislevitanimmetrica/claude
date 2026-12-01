@@ -529,8 +529,8 @@ if fresh_db; then
     for pass in first again; do
         out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
               python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
-        sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM carrier_node_tbl t" \
-                    -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM carrier_node_member_tbl t" 2>&1)
+        sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
+                    -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
         if echo "$out" | grep -q "^NODE MERGE DONE: 11 nodes" \
            && echo "$out" | grep -q "NOTICE:  all 4 merge checks pass" \
            && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +7 [|] +3 [|]' \
@@ -540,8 +540,8 @@ if fresh_db; then
            && echo "$out" | grep -q "city centroid, 2 buildings of this carrier in that city" \
            && echo "$out" | grep -q "city centroid, no building of this carrier in that city" \
            && echo "$out" | grep -q "location grade region carries no building information" \
-           && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM carrier_node_member_tbl WHERE node_id = (SELECT node_id FROM carrier_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2" ] \
-           && [ "$(P -At -c "SELECT count(*) FROM carrier_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
+           && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2" ] \
+           && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
            && { [ -z "$prev" ] || [ "$prev" = "$sig" ]; }; then
             echo "  ok   node merge, $pass run: 11 nodes, two Newton COs kept apart, the chain refused, DSL apart, same result each run"
         else
@@ -551,6 +551,31 @@ if fresh_db; then
         fi
         prev="$sig"
     done
+    P -q -c "DROP TABLE headend_node_close_pair_tbl" \
+         -c "CREATE TABLE headend_node_close_pair_tbl (x integer)" \
+         -c "INSERT INTO headend_node_close_pair_tbl VALUES (7)" \
+         -c "CREATE VIEW someone_elses_view AS SELECT x FROM headend_node_close_pair_tbl" >/dev/null 2>&1
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
+    if echo "$out" | grep -q "^NODE MERGE NOT DONE: these tables already exist and were not built by this program: headend_node_close_pair_tbl. NOTHING WAS DROPPED" \
+       && [ "$(P -At -c "SELECT x FROM someone_elses_view")" = 7 ] \
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 11 ]; then
+        echo "  ok   node merge, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL node merge, a table of the same name it did not build"
+        echo "$out" | tail -6 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "CREATE TABLE headend_node_device_tbl_x AS SELECT 1" -c "COMMENT ON TABLE headend_node_device_tbl IS 'someone else'" >/dev/null 2>&1
+    P -f geo/carrier_nodes/carrier_node_inputs.sql >"$log" 2>&1
+    if grep -q "these tables already exist and were not built by carrier_node_inputs.sql: headend_node_device_tbl. NOTHING WAS DROPPED" "$log" \
+       && [ "$(P -At -c "SELECT obj_description('headend_node_device_tbl'::regclass, 'pg_class')")" = "someone else" ]; then
+        echo "  ok   node inputs, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL node inputs, a table of the same name it did not build"
+        tail -6 "$log" | sed 's/^/        /'
+        status=1
+    fi
 else
     status=1
 fi
