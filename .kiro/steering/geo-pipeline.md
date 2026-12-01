@@ -125,3 +125,8 @@ section uses only columns already proven to exist by a successful run.
   city_unchecked) carry no building information. boris ruling (a): merge such
   a device only where its carrier, in that merge group, has a single
   building in that city; otherwise leave it out of the merge.
+- Maximum distance from a carrier building is 2 km throughout (boris
+  2026-11-30), defined once as building_max_km() in
+  geo/carrier_nodes/carrier_node_limits.sql. It governs accepting a
+  Nominatim or LLM address for a building and congregating a device to a
+  building. It is not the minimum separation between nodes (0.867 km).

@@ -39,7 +39,7 @@ def answer(lat, lon):
     if key == 40.05:
         return 200, {"error": "Unable to geocode"}
     if key == 40.09:
-        return 200, {"osm_type": "node", "osm_id": 88, "lat": str(lat + 0.003),
+        return 200, {"osm_type": "node", "osm_id": 88, "lat": str(lat + 0.03),
                      "lon": str(lon), "category": "place", "type": "house",
                      "address": {"house_number": "40", "road": "Epsilon Street",
                                  "town": "Lowell", "state": "Massachusetts"}}

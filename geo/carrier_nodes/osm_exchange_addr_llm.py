@@ -3,12 +3,13 @@ address, each checked against the building's position before it is accepted.
 
 WHY, boris: addresses come from OSM first, and from an LLM where no other
 source has one. After osm_exchange_addr.py (own tags) and
-osm_exchange_addr_fill.py (Nominatim, accepted out to 200 m, boris ruling),
+osm_exchange_addr_fill.py (Nominatim, accepted out to building_max_km()),
 the buildings left are those with no full street address from either.
 
-THE CHECK, boris ruling: an LLM answer is ACCEPTED only when Nominatim's
-forward search places it within the minimum separation, 0.867 km, of the
-building. An LLM can produce a plausible address that does not exist, and
+THE CHECK: an LLM answer is ACCEPTED only when Nominatim's forward search
+places it within building_max_km() of the building. That is 2 km, boris
+2026-11-30, raised from 0.867 km, and is defined once in
+carrier_node_limits.sql. An LLM can produce a plausible address that does not exist, and
 an unchecked one would be a guess recorded as fact. Rejected answers are
 kept, with the distance, and reported; nothing is dropped silently.
 
@@ -20,7 +21,7 @@ HOW
      building per request and hit HTTP 429 on 40 of 134. llm_adjudicate.py
      measured that answers can change with what else is in a batch; here
      that risk is contained, because no answer is accepted until Nominatim
-     places it within 0.867 km of the building. A building the reply leaves
+     places it within building_max_km() of the building. A building the reply leaves
      out is recorded as an error and asked again on a rerun.
   3. For an address answer, a Nominatim forward search, at most one request
      every 1.1 seconds, and the distance from its result to the building.
@@ -58,6 +59,7 @@ import llm_adjudicate as llm
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FINAL = os.path.join(HERE, "osm_exchange_addr_final.sql")
+LIMITS = os.path.join(HERE, "carrier_node_limits.sql")
 OUT = os.environ.get("ADDR_LLM_CSV", "/home/boris/geo/osm_exchange_addr_llm.csv")
 BASE = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
 PAUSE = float(os.environ.get("NOMINATIM_PAUSE", "1.1"))
@@ -66,9 +68,14 @@ LLM_RETRY_SLEEP = float(os.environ.get("LLM_RETRY_SLEEP", "60"))
 AGENT = "TruGeo-carrier-nodes/1.0 (headend and central office address lookup)"
 PSQL = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
 NL = chr(10)
-COLS = ["osm_id", "llm_status", "llm_address", "llm_reason", "geocode_status",
-        "geo_lat", "geo_lon", "km_from_building", "accepted", "model",
-        "fetched_at"]
+COLS_V1 = ["osm_id", "llm_status", "llm_address", "llm_reason", "geocode_status",
+           "geo_lat", "geo_lon", "km_from_building", "accepted", "model",
+           "fetched_at"]
+# limit_km is the limit an answer was judged against. An answer rejected for
+# distance is asked again once when the limit is raised above it, and not
+# again after that. A file in the first layout was judged at 0.867 km.
+COLS = COLS_V1 + ["limit_km"]
+V1_LIMIT = "0.867"
 
 PROMPT = """You are finding the street addresses of telephone exchange, central office and cable headend buildings in the United States.
 
@@ -86,8 +93,11 @@ NUMBER|UNKNOWN|short reason
 Buildings:
 """
 
+# The table holds nothing of its own: it is rebuilt from the CSV on every run,
+# so a change of limit can never meet a CHECK written for the old one.
 DDL = """
-CREATE TABLE IF NOT EXISTS osm_exchange_addr_llm_tbl (
+DROP TABLE IF EXISTS osm_exchange_addr_llm_tbl;
+CREATE TABLE osm_exchange_addr_llm_tbl (
     osm_id           text PRIMARY KEY,
     llm_status       text NOT NULL,
     llm_address      text,
@@ -99,11 +109,12 @@ CREATE TABLE IF NOT EXISTS osm_exchange_addr_llm_tbl (
     accepted         boolean NOT NULL,
     model            text,
     fetched_at       timestamptz NOT NULL,
+    limit_km         numeric NOT NULL,
     CHECK (llm_status IN ('address', 'unknown', 'unparsable', 'error')),
     CHECK (NOT accepted OR (llm_status = 'address' AND geocode_status = 'found'
-                            AND km_from_building <= 0.867)));
+                            AND km_from_building <= building_max_km())));
 COMMENT ON TABLE osm_exchange_addr_llm_tbl IS
-'LLM answers for the attributed exchange buildings with no street address from OSM tags or Nominatim. accepted only when Nominatim places the answer within 0.867 km of the building, boris ruling. Built by osm_exchange_addr_llm.py from /home/boris/geo/osm_exchange_addr_llm.csv.';
+'LLM answers for the attributed exchange buildings with no street address from OSM tags or Nominatim. accepted only when Nominatim places the answer within building_max_km() of the building. limit_km is the limit the answer was judged against. Built by osm_exchange_addr_llm.py from /home/boris/geo/osm_exchange_addr_llm.csv.';
 """
 
 TODO_SQL = """
@@ -121,7 +132,7 @@ WHERE NOT ((coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '')
            OR coalesce(a.full_addr, '') <> '')
   AND NOT coalesce(f.status = 'ok' AND coalesce(f.house_number, '') <> ''
                    AND coalesce(f.road, '') <> ''
-                   AND (f.same_feature OR f.km_from_building <= 0.2), false)
+                   AND (f.same_feature OR f.km_from_building <= building_max_km()), false)
   AND s.lat IS NOT NULL AND s.lon IS NOT NULL
 GROUP BY a.osm_id
 ORDER BY a.osm_id
@@ -240,6 +251,30 @@ def geocode(address):
     return "error", None, None, last
 
 
+def upgrade_v1():
+    """Convert a CSV written by the first layout, keeping the original."""
+    with open(OUT, newline="", encoding="utf-8") as fh:
+        rows = list(csv.reader(fh))
+    if not rows or rows[0] != COLS_V1:
+        return
+    backup = OUT + ".v1.bak"
+    if os.path.exists(backup):
+        not_done(OUT + " is in the first layout and " + backup + " already "
+                 "exists, so converting would overwrite a backup",
+                 "move " + backup + " aside and rerun; nothing was changed")
+    shutil.copy2(OUT, backup)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh, lineterminator=NL)
+        w.writerow(COLS)
+        for row in rows[1:]:
+            if len(row) == len(COLS_V1):
+                w.writerow(row + [V1_LIMIT])
+    os.replace(tmp, OUT)
+    print("converted %s to the layout that records the limit; the original "
+          "is kept as %s" % (OUT, backup), flush=True)
+
+
 def main():
     if sys.argv[1:]:
         not_done("this script takes no arguments")
@@ -257,6 +292,15 @@ def main():
                  + ", not " + repr(wire))
     caller = llm.WIRES[wire]
 
+    psql(["-f", LIMITS], "defining the distance limits, carrier_node_limits.sql")
+    limit_text = psql(["-At", "-c", "SELECT building_max_km()"],
+                      "reading the distance limit").strip()
+    try:
+        limit = float(limit_text)
+    except ValueError:
+        not_done("building_max_km() returned " + repr(limit_text),
+                 "report this line")
+
     absent = psql(["-At", "-c",
         "SELECT string_agg(n, ', ') FROM (VALUES ('osm_exchange_addr_tbl'), "
         "('osm_exchange_addr_fill_tbl'), ('osm_carrier_tbl'), "
@@ -272,7 +316,11 @@ def main():
         if row:
             todo.append((row[0], float(row[1]), float(row[2]), row[3], row[4], row[5]))
 
+    if os.path.exists(OUT):
+        upgrade_v1()
     done = {}
+    accepted_now = 0
+    reask = 0
     if os.path.exists(OUT):
         with open(OUT, newline="", encoding="utf-8") as fh:
             rd = csv.reader(fh)
@@ -281,10 +329,27 @@ def main():
                          "not written by this script",
                          "move it aside and rerun; nothing was changed")
             for row in rd:
-                if (len(row) == len(COLS) and row[1] in ("address", "unknown")
+                if not (len(row) == len(COLS) and row[1] in ("address", "unknown")
                         and row[4] in ("found", "not found", "")):
-                    done[row[0]] = row
+                    continue
+                if row[1] == "address" and row[4] == "found":
+                    dist = float(row[7])
+                    if dist > limit and float(row[11]) < limit:
+                        # Rejected for distance under a lower limit and still
+                        # beyond this one: ask once more under this limit.
+                        done.pop(row[0], None)
+                        continue
+                    row[8] = "t" if dist <= limit else "f"
+                done[row[0]] = row
+    todo_ids = {t[0] for t in todo}
+    for k, row in done.items():
+        if k in todo_ids and row[8] == "t" and float(row[11]) < limit:
+            accepted_now += 1
     left = [t for t in todo if t[0] not in done]
+    if accepted_now:
+        print("%d answers rejected under an earlier, lower limit are within %s km "
+              "and are accepted without asking again" % (accepted_now, limit_text),
+              flush=True)
     print("wire %s, model %s. %d buildings need an address, %d already settled "
           "in %s, %d to ask" % (wire, model, len(todo), len(todo) - len(left),
                                 OUT, len(left)), flush=True)
@@ -326,7 +391,7 @@ def main():
                 if gstat == "found":
                     glat, glon = la, lo
                     dist = round(km(lat, lon, la, lo), 4)
-                    ok = "t" if dist <= 0.867 else "f"
+                    ok = "t" if dist <= limit else "f"
                 elif gstat == "error":
                     reason = (reason + "; geocode " + gerr).strip("; ")
                 wait = PAUSE - (time.time() - t0)
@@ -335,7 +400,7 @@ def main():
             if status == "error" or gstat == "error":
                 errors += 1
             row = [osm_id, status, address, reason, gstat, glat, glon, dist,
-                   ok, model, stamp]
+                   ok, model, stamp, limit_text]
             w.writerow(row)
             fh.flush()
             rows[osm_id] = row

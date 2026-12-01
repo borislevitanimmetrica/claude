@@ -9,14 +9,17 @@
 --                        street, or addr:full
 --   b. nominatim         Nominatim's reverse answer, with a house number and
 --                        road, from the building itself or an object within
---                        200 m of it (boris ruling: accept out to 200 m)
---   c. llm, verified     an LLM answer that Nominatim places within 0.867 km
---                        of the building (boris ruling)
+--                        building_max_km() of it
+--   c. llm, verified     an LLM answer that Nominatim places within
+--                        building_max_km() of the building
+-- building_max_km() is 2 km, boris 2026-11-30, and is defined once in
+-- carrier_node_limits.sql.
 -- A house number such as 43;45;51;53 is kept as it is: boris ruled that
 -- multi-number addresses are valid.
 -- ---------------------------------------------------------------------------
 
 \set ON_ERROR_STOP on
+\ir carrier_node_limits.sql
 
 DO $precheck$
 DECLARE missing text;
@@ -56,7 +59,7 @@ nom AS (
     FROM osm_exchange_addr_fill_tbl f
     WHERE f.status = 'ok' AND coalesce(f.house_number, '') <> ''
       AND coalesce(f.road, '') <> ''
-      AND (f.same_feature OR f.km_from_building <= 0.2)),
+      AND (f.same_feature OR f.km_from_building <= building_max_km())),
 llm AS (
     SELECT l.osm_id, l.llm_address, l.km_from_building AS km
     FROM osm_exchange_addr_llm_tbl l
@@ -80,12 +83,12 @@ LEFT JOIN llm ON llm.osm_id = b.osm_id;
 
 ALTER TABLE osm_building_addr_tbl ADD PRIMARY KEY (osm_id);
 COMMENT ON TABLE osm_building_addr_tbl IS
-'One street address per carrier attributed exchange building: OSM tags, else Nominatim within 200 m, else an LLM answer Nominatim places within 0.867 km. source d means none of the three has one. For an LLM address the whole address is in street_line. Built by osm_exchange_addr_final.sql.';
+'One street address per carrier attributed exchange building: OSM tags, else Nominatim within building_max_km(), else an LLM answer Nominatim places within building_max_km(). source d means none of the three has one. For an LLM address the whole address is in street_line. Built by osm_exchange_addr_final.sql.';
 COMMIT;
 
 \echo
 \echo ===========================================================
-\echo LLM ANSWERS, and whether each passed the 0.867 km check.
+\echo LLM ANSWERS, and whether each passed the check, within building_max_km().
 \echo ===========================================================
 \echo
 SELECT llm_status,

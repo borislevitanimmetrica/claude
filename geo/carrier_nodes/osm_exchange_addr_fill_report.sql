@@ -5,11 +5,14 @@
 --   same building     the returned object IS the exchange building
 --   within 50 m       another object, its point within 50 m of the building
 --   50 to 200 m       likewise, further
---   over 200 m        likewise, further still
--- A full address is a house number and a road.
+--   200 m to limit    likewise, out to building_max_km(), which is accepted
+--   over the limit    likewise, further, which is not accepted
+-- A full address is a house number and a road. building_max_km() is 2 km,
+-- boris 2026-11-30, defined once in carrier_node_limits.sql.
 -- ---------------------------------------------------------------------------
 
 \set ON_ERROR_STOP on
+\ir carrier_node_limits.sql
 
 DO $precheck$
 BEGIN
@@ -22,11 +25,14 @@ $precheck$;
 
 CREATE TEMP TABLE fill_tmp AS
 SELECT f.*,
-       CASE WHEN f.status <> 'ok' THEN 'e. ' || f.status
+       CASE WHEN f.status <> 'ok' THEN 'f. ' || f.status
             WHEN f.same_feature THEN 'a. same building'
             WHEN f.km_from_building <= 0.05 THEN 'b. within 50 m'
             WHEN f.km_from_building <= 0.2 THEN 'c. 50 to 200 m'
-            ELSE 'd. over 200 m' END AS source_object,
+            WHEN f.km_from_building <= building_max_km()
+            THEN 'd. 200 m to ' || building_max_km() || ' km'
+            ELSE 'e. over ' || building_max_km() || ' km' END AS source_object,
+       f.same_feature OR f.km_from_building <= building_max_km() AS within_limit,
        coalesce(f.house_number, '') <> '' AND coalesce(f.road, '') <> '' AS full_address
 FROM osm_exchange_addr_fill_tbl f;
 
@@ -55,15 +61,15 @@ GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15;
 \echo
 \echo All attributed buildings, own tags and Nominatim together, by brand,
 \echo for the 25 brands with the most buildings. near_full is a full address
-\echo from the building itself or an object within 50 m.
+\echo from the building itself or an object within building_max_km().
 \echo
 SELECT c.brand_name,
        count(DISTINCT c.osm_id) AS buildings,
        count(DISTINCT c.osm_id) FILTER (WHERE (coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '') OR coalesce(a.full_addr, '') <> '') AS own_tags,
        count(DISTINCT c.osm_id) FILTER (WHERE f.full_address
-           AND f.source_object IN ('a. same building', 'b. within 50 m')) AS near_full,
+           AND f.status = 'ok' AND f.within_limit) AS near_full,
        count(DISTINCT c.osm_id) FILTER (WHERE NOT ((coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '') OR coalesce(a.full_addr, '') <> '')
-           AND NOT coalesce(f.full_address AND f.source_object IN ('a. same building', 'b. within 50 m'), false))
+           AND NOT coalesce(f.full_address AND f.status = 'ok' AND f.within_limit, false))
          AS still_missing
 FROM osm_carrier_tbl c
 JOIN osm_exchange_addr_tbl a ON a.osm_id = c.osm_id

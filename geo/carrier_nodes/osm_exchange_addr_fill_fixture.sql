@@ -7,8 +7,8 @@
 --   w6  lat 40.05  no address tag    mock: no result
 --   w7  lat 40.06  no address tag    mock: HTTP 500, an error
 --   w8  lat 40.07  full address tag  must NOT be asked
---   w10 lat 40.09  no address tag    mock: a FULL address 333 m away, which
---                                    is beyond the 200 m accepted
+--   w10 lat 40.09  no address tag    mock: a FULL address 3.3 km away, which
+--                                    is beyond the 2 km accepted
 -- and w9, unattributed, with no address, which must not be asked either.
 
 DO $guard$
