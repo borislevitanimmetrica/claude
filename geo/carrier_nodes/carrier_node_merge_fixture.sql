@@ -79,7 +79,7 @@ INSERT INTO step5_config_tbl (gap_unit, distance_multiple, step_pctile, step_km,
                               min_separation_km, note)
 VALUES ('one_census_tract', 2.0, 0.10, 0.867, 0.867, 'fixture');
 
-CREATE TABLE IF NOT EXISTS node_out_of_scope_tbl (node_ip text);
+CREATE TABLE IF NOT EXISTS node_out_of_scope_tbl (node_ip inet);
 CREATE TABLE IF NOT EXISTS asn_technology_tbl (asn bigint, technology text);
 CREATE TABLE IF NOT EXISTS brand_discriminable_tbl (
     provider_id integer, brand_name text, apply_serving_rule boolean);

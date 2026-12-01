@@ -317,8 +317,12 @@ CREATE TABLE bdc_availability_tbl (
     h3_res8_id     text,
     tract_geoid    text GENERATED ALWAYS AS (left(block_geoid, 11)) STORED);
 
+-- node_ip is inet, as on boris's database: verified 2026-12-01 from the
+-- error "operator does not exist: inet = text" on
+-- headend_node_device_tbl.node_ip, which carrier_node_inputs.sql copies
+-- from this column. It was text here, so the gate could not catch that.
 CREATE TABLE node_asn_wide_tbl (
-    node_ip        text,
+    node_ip        inet,
     lat            double precision,
     lon            double precision,
     city           text,

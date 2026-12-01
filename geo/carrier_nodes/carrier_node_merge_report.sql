@@ -48,7 +48,8 @@ SELECT n.merge_group, count(*) AS centroid_nodes, sum(n.devices) AS devices,
        count(*) FILTER (WHERE EXISTS (
            SELECT 1 FROM headend_node_member_tbl m
            JOIN headend_node_tbl o ON o.node_id = m.node_id AND o.basis = 'devices'
-           JOIN headend_node_device_tbl d ON d.node_ip = m.member_id AND d.provider_id = m.provider_id
+           JOIN headend_node_device_tbl d ON d.provider_id = m.provider_id
+            AND d.node_ip = CASE WHEN m.member_kind = 'device' THEN m.member_id::inet END
            WHERE o.provider_id = n.provider_id AND o.merge_group = n.merge_group
              AND m.member_kind = 'device' AND m.how = 'device cluster'
              AND lower(d.city) = lower(n.locality)

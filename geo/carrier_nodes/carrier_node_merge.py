@@ -176,7 +176,7 @@ def not_done(reason, remedy=None):
     sys.exit(1)
 
 
-def psql(args, what, notices=False):
+def psql(args, what, notices=False, remedy="fix what they name and rerun; nothing was replaced"):
     try:
         p = subprocess.run(PSQL + args, capture_output=True, text=True)
     except FileNotFoundError:
@@ -187,8 +187,7 @@ def psql(args, what, notices=False):
         print("  psql said:")
         for ln in tail:
             print("    " + ln)
-        not_done(what + " failed, see the lines above",
-                 "fix what they name and rerun; nothing was replaced")
+        not_done(what + " failed, see the lines above", remedy)
     if notices:
         for ln in (p.stderr or "").splitlines():
             if "NOTICE:" in ln and "does not exist, skipping" not in ln:
@@ -647,12 +646,15 @@ def main():
               "-f", CHECK], "saving and checking the merge", notices=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    saved = ("THE MERGE WAS SAVED and passed its checks; only this step failed. "
+             "Steps 4 to 7 may run on it. Fix what the lines name, then run "
+             "carrier_node_merge_report.sql by itself")
     psql(["-c", "ANALYZE headend_node_tbl", "-c", "ANALYZE headend_node_member_tbl"],
-         "analysing the merge")
+         "analysing the merge", remedy=saved)
     print("merged into %d nodes, %d devices left out, %.1f min"
           % (len(out_nodes), len(out_excl), (time.time() - t0) / 60.0), flush=True)
     sys.stdout.write(psql(["-P", "pager=off", "-f", REPORT],
-                          "the report, carrier_node_merge_report.sql"))
+                          "the report, carrier_node_merge_report.sql", remedy=saved))
     print("NODE MERGE DONE: %d nodes in headend_node_tbl; step 4 and the sites it "
           "uses are unchanged" % len(out_nodes))
 
