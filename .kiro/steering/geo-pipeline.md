@@ -130,3 +130,8 @@ section uses only columns already proven to exist by a successful run.
   geo/carrier_nodes/carrier_node_limits.sql. It governs accepting a
   Nominatim or LLM address for a building and congregating a device to a
   building. It is not the minimum separation between nodes (0.867 km).
+- A carrier has several headends and COs in any medium or large city; they
+  must never be conflated (boris 2026-11-30). Merging is never by city name.
+  Two buildings share a node only when every pair of buildings in it is
+  within the minimum separation, so buildings never chain into one node.
+  A device joins only the NEAREST building within building_max_km().
