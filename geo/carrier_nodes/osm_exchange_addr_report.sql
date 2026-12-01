@@ -28,12 +28,20 @@ BEGIN
 END
 $precheck$;
 
+-- The loader's CSV import stores an empty field as NULL, so every test
+-- below goes through coalesce; NULL compared with '' is NULL, not true.
 CREATE TEMP TABLE addr_class_tmp AS
-SELECT a.*,
-       CASE WHEN (a.housenumber <> '' AND a.street <> '') OR a.full_addr <> ''
+SELECT a.osm_id, coalesce(a.housenumber, '') AS housenumber,
+       coalesce(a.street, '') AS street, coalesce(a.unit, '') AS unit,
+       coalesce(a.city, '') AS city, coalesce(a.state, '') AS state,
+       coalesce(a.postcode, '') AS postcode, coalesce(a.full_addr, '') AS full_addr,
+       coalesce(a.place, '') AS place, a.addr_tags,
+       CASE WHEN (coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '')
+                 OR coalesce(a.full_addr, '') <> ''
             THEN 'a. street address'
-            WHEN a.street <> '' THEN 'b. street only'
-            WHEN a.city <> '' OR a.postcode <> '' OR a.place <> '' THEN 'c. locality only'
+            WHEN coalesce(a.street, '') <> '' THEN 'b. street only'
+            WHEN coalesce(a.city, '') <> '' OR coalesce(a.postcode, '') <> ''
+                 OR coalesce(a.place, '') <> '' THEN 'c. locality only'
             ELSE 'd. none' END AS addr_class
 FROM osm_exchange_addr_tbl a;
 

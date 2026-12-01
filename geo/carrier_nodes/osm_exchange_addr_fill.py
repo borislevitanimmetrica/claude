@@ -173,7 +173,8 @@ def main():
         "SELECT a.osm_id, min(s.lat), min(s.lon) FROM osm_exchange_addr_tbl a "
         "JOIN osm_exchange_stage_tbl s ON s.osm_id = a.osm_id "
         "WHERE EXISTS (SELECT 1 FROM osm_carrier_tbl c WHERE c.osm_id = a.osm_id) "
-        "AND NOT ((a.housenumber <> '' AND a.street <> '') OR a.full_addr <> '') "
+        "AND NOT ((coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '') "
+        "OR coalesce(a.full_addr, '') <> '') "
         "AND s.lat IS NOT NULL AND s.lon IS NOT NULL "
         "GROUP BY a.osm_id ORDER BY a.osm_id"], "listing the buildings")
     todo = []

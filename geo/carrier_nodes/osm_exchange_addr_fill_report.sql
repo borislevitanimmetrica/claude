@@ -59,10 +59,10 @@ GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15;
 \echo
 SELECT c.brand_name,
        count(DISTINCT c.osm_id) AS buildings,
-       count(DISTINCT c.osm_id) FILTER (WHERE (a.housenumber <> '' AND a.street <> '') OR a.full_addr <> '') AS own_tags,
+       count(DISTINCT c.osm_id) FILTER (WHERE (coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '') OR coalesce(a.full_addr, '') <> '') AS own_tags,
        count(DISTINCT c.osm_id) FILTER (WHERE f.full_address
            AND f.source_object IN ('a. same building', 'b. within 50 m')) AS near_full,
-       count(DISTINCT c.osm_id) FILTER (WHERE NOT ((a.housenumber <> '' AND a.street <> '') OR a.full_addr <> '')
+       count(DISTINCT c.osm_id) FILTER (WHERE NOT ((coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '') OR coalesce(a.full_addr, '') <> '')
            AND NOT coalesce(f.full_address AND f.source_object IN ('a. same building', 'b. within 50 m'), false))
          AS still_missing
 FROM osm_carrier_tbl c

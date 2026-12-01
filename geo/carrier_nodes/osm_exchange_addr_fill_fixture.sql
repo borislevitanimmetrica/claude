@@ -34,12 +34,17 @@ FROM (VALUES ('w1', 40.01), ('a4', 40.02), ('n3', 40.03), ('w5', 40.04),
 INSERT INTO osm_carrier_tbl
 SELECT id, 'Verizon', 1 FROM unnest(ARRAY['w1', 'a4', 'n3', 'w5', 'w6', 'w7', 'w8']) AS id;
 
+-- Empty fields are NULL, as osm_exchange_addr.py actually stores them: its
+-- CSV import reads an empty field as NULL. The first version of this fixture
+-- used empty strings, so it could not show that the fill skipped every
+-- building on boris's database. w1 keeps empty strings, so both forms are
+-- tested.
 INSERT INTO osm_exchange_addr_tbl VALUES
  ('w1', '', '', '', '', '', '', '', '', 0),
- ('a4', '', '', '', '', '', '', '', '', 0),
- ('n3', '', 'Gamma Lane', '', '', '', '', '', '', 1),
- ('w5', '', '', '', 'Ayer', '', '', '', '', 1),
- ('w6', '', '', '', '', '', '', '', '', 0),
- ('w7', '', '', '', '', '', '', '', '', 0),
- ('w8', '3', 'Main Street', '', 'Newton', 'MA', '02458', '', '', 5),
- ('w9', '', '', '', '', '', '', '', '', 0);
+ ('a4', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0),
+ ('n3', NULL, 'Gamma Lane', NULL, NULL, NULL, NULL, NULL, NULL, 1),
+ ('w5', NULL, NULL, NULL, 'Ayer', NULL, NULL, NULL, NULL, 1),
+ ('w6', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0),
+ ('w7', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0),
+ ('w8', '3', 'Main Street', NULL, 'Newton', 'MA', '02458', NULL, NULL, 5),
+ ('w9', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);

@@ -121,3 +121,7 @@ section uses only columns already proven to exist by a successful run.
   fibre (50) merge with each other. DSL (10) is the only exception: a
   carrier's DSL network can be entirely separate and routed separately, so
   DSL devices merge only with that carrier's DSL devices.
+- ITDK devices placed only at a city centroid (grade city_fallback or
+  city_unchecked) carry no building information. boris ruling (a): merge such
+  a device only where its carrier, in that merge group, has a single
+  building in that city; otherwise leave it out of the merge.
