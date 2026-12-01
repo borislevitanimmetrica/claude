@@ -120,7 +120,7 @@ step() {
     return 0
 }
 
-echo "SUITE 1 of 8: the OSM extract dedupe"
+echo "SUITE 1 of 9: the OSM extract dedupe"
 if fresh_db; then
     step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
     P -q -c "CREATE TABLE IF NOT EXISTS carrier_tract_ext_tbl AS SELECT provider_id, technology, tract_geoid, 'native'::text AS footprint_source FROM carrier_tract_tbl" >/dev/null 2>&1
@@ -131,7 +131,7 @@ else
 fi
 
 echo
-echo "SUITE 2 of 8: the also-serves ruling and the appended footprint"
+echo "SUITE 2 of 9: the also-serves ruling and the appended footprint"
 if fresh_db; then
     step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -154,7 +154,7 @@ else
 fi
 
 echo
-echo "SUITE 3 of 8: the step 5 coverage choice"
+echo "SUITE 3 of 9: the step 5 coverage choice"
 if fresh_db; then
     step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
     step "step 5 part 1, the rule and the candidates" geo/carrier_nodes/step5_coverage_choice.sql
@@ -169,7 +169,7 @@ else
 fi
 
 echo
-echo "SUITE 4 of 8: the Connecticut tract crosswalk"
+echo "SUITE 4 of 9: the Connecticut tract crosswalk"
 if fresh_db; then
     step "fixture, a planning region and county mismatch" geo/carrier_nodes/connecticut_fixture.sql
     step "diagnosis, connecticut_diagnosis.sql" geo/carrier_nodes/connecticut_diagnosis.sql
@@ -181,7 +181,7 @@ else
 fi
 
 echo
-echo "SUITE 5 of 8: the H3 coverage build"
+echo "SUITE 5 of 9: the H3 coverage build"
 if fresh_db; then
     step "fixture, native, extension, out of scope and wireless cases" geo/carrier_nodes/h3_coverage_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -194,7 +194,7 @@ else
 fi
 
 echo
-echo "SUITE 6 of 8: the step 5 hexagon walk"
+echo "SUITE 6 of 9: the step 5 hexagon walk"
 H3_PY=${H3_PY:-python3}
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
@@ -263,7 +263,7 @@ else
 fi
 
 echo
-echo "SUITE 7 of 8: the H3 coverage build by tract"
+echo "SUITE 7 of 9: the H3 coverage build by tract"
 if fresh_db; then
     step "fixture, the coverage build fixture" geo/carrier_nodes/h3_coverage_fixture.sql
     step "fixture, location ids, a shared location, a split hexagon" geo/carrier_nodes/h3_tract_coverage_fixture.sql
@@ -277,7 +277,7 @@ else
 fi
 
 echo
-echo "SUITE 8 of 8: step 5 option C, the tract area test"
+echo "SUITE 8 of 9: step 5 option C, the tract area test"
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
     status=1
@@ -358,6 +358,33 @@ elif fresh_db; then
         status=1
     fi
     step "area assertions AGAIN, unchanged by the promotion" geo/carrier_nodes/step5_hex_area_assert.sql
+else
+    status=1
+fi
+
+echo
+echo "SUITE 9 of 9: nodes closer than the minimum separation, read only"
+if fresh_db; then
+    step "fixture, close and far sites, spread city groups" geo/carrier_nodes/node_proximity_fixture.sql
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/node_proximity_measure.sql >"$log" 2>&1
+        if grep -qE '^psql:.*(ERROR|FATAL)' "$log"; then
+            echo "  FAIL measure, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            status=1
+        elif grep -qE '^ itdk_node and itdk_node +[|] +2 [|] +1 [|] +1 [|]' "$log" \
+             && grep -qE '^ itdk_node and osm_exchange +[|] +1 [|] +0 [|] +1 [|]' "$log" \
+             && grep -qE '^ +10 [|] +6 [|] +1$' "$log" \
+             && grep -qE '^ a. one point +[|] +1 [|] +2 [|]' "$log" \
+             && grep -qE '^ b. all within the minimum separation of the mean +[|] +1 [|] +2 [|]' "$log" \
+             && grep -qE '^ c. spread up to 5 km from the mean +[|] +1 [|] +3 [|]' "$log"; then
+            echo "  ok   measure, $pass run: 3 close pairs, 6 sites, 3 city groups, as laid out"
+        else
+            echo "  FAIL measure, $pass run: counts differ from the fixture layout"
+            sed -n '/PART 1/,$p' "$log" | head -30 | sed 's/^/        /'
+            status=1
+        fi
+    done
 else
     status=1
 fi
