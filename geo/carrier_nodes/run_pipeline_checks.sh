@@ -397,6 +397,39 @@ elif fresh_db; then
         fi
     done
     step "assertions, moved to a connected node, beyond the limit, none connected, unplaced" geo/carrier_nodes/step5_node_assert.sql
+    zf=$(mktemp)
+    {
+        echo 'OID_ZCTA5_20|GEOID_ZCTA5_20|NAMELSAD_ZCTA5_20|AREALAND_ZCTA5_20|AREAWATER_ZCTA5_20|MTFCC_ZCTA5_20|CLASSFP_ZCTA5_20|FUNCSTAT_ZCTA5_20|OID_TRACT_20|GEOID_TRACT_20|NAMELSAD_TRACT_20|AREALAND_TRACT_20|AREAWATER_TRACT_20|MTFCC_TRACT_20|FUNCSTAT_TRACT_20|AREALAND_PART|AREAWATER_PART'
+        echo '1|80001|ZCTA5 80001|1|0|G6350|B5|S|1|08001000000|T|100|0|G5020|S|60|0'
+        echo '2|80002|ZCTA5 80002|1|0|G6350|B5|S|1|08001000000|T|100|0|G5020|S|40|0'
+        echo '||||||||1|08001000000|T|100|0|G5020|S|0|5'
+        for t in 08001000001 08001000002 08001000003 08001000004 08001000005 08001000006 08001000007; do
+            echo "9|80009|ZCTA5 80009|1|0|G6350|B5|S|1|$t|T|100|0|G5020|S|100|0"
+        done
+    } > "$zf"
+    P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >"$log" 2>&1
+    P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >>"$log" 2>&1
+    step "step 7, nodes to ZIP codes" geo/carrier_nodes/step7_node_zcta.sql
+    step "step 7, nodes to ZIP codes AGAIN" geo/carrier_nodes/step7_node_zcta.sql
+    got=$(P -At -c "SELECT string_agg(z.zcta || ':' || round(z.share::numeric, 2) || ':' || round(n.locations::numeric, 1), ',' ORDER BY z.zcta) FROM tract_zcta_tbl z JOIN node_zcta_tbl n USING (zcta) WHERE z.tract_geoid = '08001000000' AND n.node_id = 2")
+    if ! grep -q "ERROR" "$log" && [ "$got" = "80001:0.60:22.8,80002:0.40:15.2" ]; then
+        echo "  ok   step 7: tract A, 38 locations at node 2, split 60 and 40 across its two ZCTAs; the part with no ZCTA dropped"
+    else
+        echo "  FAIL step 7: got $got"
+        grep ERROR "$log" | head -3 | sed 's/^/        /'
+        status=1
+    fi
+    echo 'a|b|c' > "$zf"
+    echo '1|2|3' >> "$zf"
+    P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >"$log" 2>&1
+    if grep -q "ERROR" "$log" && [ "$(P -At -c "SELECT count(*) FROM tract_zcta_tbl")" = 9 ]; then
+        echo "  ok   step 7: a file in another layout stops, and the loaded table is kept"
+    else
+        echo "  FAIL step 7: a file in another layout"
+        tail -3 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    rm -f "$zf"
 else
     status=1
 fi
