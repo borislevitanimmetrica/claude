@@ -120,7 +120,7 @@ step() {
     return 0
 }
 
-echo "SUITE 1 of 9: the OSM extract dedupe"
+echo "SUITE 1 of 10: the OSM extract dedupe"
 if fresh_db; then
     step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
     P -q -c "CREATE TABLE IF NOT EXISTS carrier_tract_ext_tbl AS SELECT provider_id, technology, tract_geoid, 'native'::text AS footprint_source FROM carrier_tract_tbl" >/dev/null 2>&1
@@ -131,7 +131,7 @@ else
 fi
 
 echo
-echo "SUITE 2 of 9: the also-serves ruling and the appended footprint"
+echo "SUITE 2 of 10: the also-serves ruling and the appended footprint"
 if fresh_db; then
     step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -177,7 +177,7 @@ else
 fi
 
 echo
-echo "SUITE 3 of 9: the step 5 coverage choice"
+echo "SUITE 3 of 10: the step 5 coverage choice"
 if fresh_db; then
     step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
     step "step 5 part 1, the rule and the candidates" geo/carrier_nodes/step5_coverage_choice.sql
@@ -192,7 +192,7 @@ else
 fi
 
 echo
-echo "SUITE 4 of 9: the Connecticut tract crosswalk"
+echo "SUITE 4 of 10: the Connecticut tract crosswalk"
 if fresh_db; then
     step "fixture, a planning region and county mismatch" geo/carrier_nodes/connecticut_fixture.sql
     step "diagnosis, connecticut_diagnosis.sql" geo/carrier_nodes/connecticut_diagnosis.sql
@@ -204,7 +204,7 @@ else
 fi
 
 echo
-echo "SUITE 5 of 9: the H3 coverage build"
+echo "SUITE 5 of 10: the H3 coverage build"
 if fresh_db; then
     step "fixture, native, extension, out of scope and wireless cases" geo/carrier_nodes/h3_coverage_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -217,7 +217,7 @@ else
 fi
 
 echo
-echo "SUITE 6 of 9: the step 5 hexagon walk"
+echo "SUITE 6 of 10: the step 5 hexagon walk"
 H3_PY=${H3_PY:-python3}
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
@@ -286,7 +286,7 @@ else
 fi
 
 echo
-echo "SUITE 7 of 9: the H3 coverage build by tract"
+echo "SUITE 7 of 10: the H3 coverage build by tract"
 if fresh_db; then
     step "fixture, the coverage build fixture" geo/carrier_nodes/h3_coverage_fixture.sql
     step "fixture, location ids, a shared location, a split hexagon" geo/carrier_nodes/h3_tract_coverage_fixture.sql
@@ -300,7 +300,7 @@ else
 fi
 
 echo
-echo "SUITE 8 of 9: step 5 option C, the tract area test"
+echo "SUITE 8 of 10: step 5 option C, the tract area test"
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
     status=1
@@ -386,7 +386,7 @@ else
 fi
 
 echo
-echo "SUITE 9 of 9: nodes closer than the minimum separation, read only"
+echo "SUITE 9 of 10: nodes closer than the minimum separation, read only"
 if fresh_db; then
     step "fixture, close and far sites, spread city groups" geo/carrier_nodes/node_proximity_fixture.sql
     for pass in first again; do
@@ -408,6 +408,54 @@ if fresh_db; then
             status=1
         fi
     done
+else
+    status=1
+fi
+
+echo
+echo "SUITE 10 of 10: OSM addresses from Nominatim, against a local stand in"
+if fresh_db; then
+    step "fixture, seven attributed buildings and one not" geo/carrier_nodes/osm_exchange_addr_fill_fixture.sql
+    fill=$(mktemp -d)
+    python3 geo/carrier_nodes/nominatim_mock.py 18765 "$fill/log" &
+    mock=$!
+    sleep 1
+    run_fill() {
+        env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+            NOMINATIM_URL=http://127.0.0.1:18765 NOMINATIM_PAUSE=0.05 NOMINATIM_RETRY_SLEEP=0.01 \
+            ADDR_FILL_CSV="$fill/fill.csv" python3 geo/carrier_nodes/osm_exchange_addr_fill.py 2>&1
+    }
+    out=$(run_fill)
+    if echo "$out" | grep -q "^6 buildings need an address, 0 already answered" \
+       && echo "$out" | grep -qE '^ a. same building +[|] +2 [|] +2 [|] +0 [|] +0$' \
+       && echo "$out" | grep -qE '^ b. within 50 m +[|] +1 [|] +1 [|] +0 [|] +0$' \
+       && echo "$out" | grep -qE '^ d. over 200 m +[|] +1 [|] +0 [|] +1 [|] +0$' \
+       && echo "$out" | grep -qE '^ e. error +[|] +1 [|]' \
+       && echo "$out" | grep -qE '^ e. no result +[|] +1 [|]' \
+       && echo "$out" | grep -qE '^ Verizon +[|] +7 [|] +1 [|] +3 [|] +3$' \
+       && echo "$out" | grep -q "^OSM ADDRESS FILL NOT DONE: 1 of 6 requests failed" \
+       && ! grep -qE '^40.0[78] ' "$fill/log" \
+       && [ "$(grep -c 'TruGeo-carrier-nodes' "$fill/log")" = "$(wc -l < "$fill/log")" ]; then
+        echo "  ok   address fill, first run: every answer kind, the error reported, the addressed and unattributed buildings not asked"
+    else
+        echo "  FAIL address fill, first run"
+        echo "$out" | tail -30 | sed 's/^/        /'
+        status=1
+    fi
+    : > "$fill/log"
+    out=$(run_fill)
+    if echo "$out" | grep -q "^6 buildings need an address, 5 already answered" \
+       && [ "$(grep -c '^40.06 ' "$fill/log")" = "$(wc -l < "$fill/log")" ] \
+       && echo "$out" | grep -q "^OSM ADDRESS FILL NOT DONE: 1 of 1 requests failed"; then
+        echo "  ok   address fill, again run: resumes and asks only for the failed building"
+    else
+        echo "  FAIL address fill, again run"
+        echo "$out" | tail -12 | sed 's/^/        /'
+        status=1
+    fi
+    kill "$mock" 2>/dev/null
+    wait "$mock" 2>/dev/null
+    rm -rf "$fill"
 else
     status=1
 fi
