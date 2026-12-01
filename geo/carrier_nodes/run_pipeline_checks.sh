@@ -531,10 +531,10 @@ if fresh_db; then
               python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
         sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
                     -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
-        if echo "$out" | grep -q "^NODE MERGE DONE: 11 nodes" \
+        if echo "$out" | grep -q "^NODE MERGE DONE: 12 nodes" \
            && echo "$out" | grep -q "NOTICE:  all 4 merge checks pass" \
            && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +7 [|] +3 [|]' \
-           && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +3 [|] +0 [|] +5 [|]' \
+           && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +4 [|] +0 [|] +7 [|]' \
            && echo "$out" | grep -qE '^ dsl +[|] building +[|] +3 [|] +3 [|] +1 [|]' \
            && echo "$out" | grep -qE '^ +1 [|] +0.699 [|] +0.699 [|] +1.299$' \
            && echo "$out" | grep -q "city centroid, 2 buildings of this carrier in that city" \
@@ -542,8 +542,9 @@ if fresh_db; then
            && echo "$out" | grep -q "location grade region carries no building information" \
            && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
+           && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id IN ('10.0.0.13', '10.0.0.14')")" = 1 ] \
            && { [ -z "$prev" ] || [ "$prev" = "$sig" ]; }; then
-            echo "  ok   node merge, $pass run: 11 nodes, two Newton COs kept apart, the chain refused, DSL apart, same result each run"
+            echo "  ok   node merge, $pass run: 12 nodes, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, same result each run"
         else
             echo "  FAIL node merge, $pass run"
             echo "$out" | tail -40 | sed 's/^/        /'
@@ -559,7 +560,7 @@ if fresh_db; then
           python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
     if echo "$out" | grep -q "^NODE MERGE NOT DONE: these tables already exist and were not built by this program: headend_node_close_pair_tbl. NOTHING WAS DROPPED" \
        && [ "$(P -At -c "SELECT x FROM someone_elses_view")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 11 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 12 ]; then
         echo "  ok   node merge, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL node merge, a table of the same name it did not build"

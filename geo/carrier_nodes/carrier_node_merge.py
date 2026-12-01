@@ -54,7 +54,8 @@ WHAT IT WRITES, replaced in one transaction, all derived:
   headend_node_member_tbl    one row per building or device in a node
   headend_node_excluded_tbl  one row per device left out, with the reason
 It does NOT change provider_tech_site_osm_tbl, step 4 or anything after it.
-Then it runs carrier_node_merge_report.sql.
+The checks in carrier_node_merge_check.sql run INSIDE the same transaction,
+so if any fails nothing is replaced. Then it runs carrier_node_merge_report.sql.
 
 Ends in one line beginning NODE MERGE DONE or NODE MERGE NOT DONE.
 
@@ -77,6 +78,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 INPUTS = os.path.join(HERE, "carrier_node_inputs.sql")
 REPORT = os.path.join(HERE, "carrier_node_merge_report.sql")
+CHECK = os.path.join(HERE, "carrier_node_merge_check.sql")
 PSQL = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
 NL = chr(10)
 PRECISE = {"operator_named", "site_subcity", "site_subcity_unmeasured"}
@@ -177,7 +179,7 @@ def psql(args, what, notices=False):
                  "fix what they name and rerun; nothing was replaced")
     if notices:
         for ln in (p.stderr or "").splitlines():
-            if "NOTICE:" in ln:
+            if "NOTICE:" in ln and "does not exist, skipping" not in ln:
                 print(ln[ln.index("NOTICE:"):], flush=True)
     return p.stdout
 
@@ -188,9 +190,13 @@ def rows_of(query, what):
 
 
 def km(lat1, lon1, lat2, lon2):
+    """Distance in km, wrapping the longitude difference. The east-west
+    term uses the cosine of the MEAN latitude, so km(a, b) equals km(b, a).
+    The first version used the first point's latitude, which made a pair at
+    the minimum separation close one way and not the other."""
     d = ((lon2 - lon1 + 540) % 360) - 180
     return 6371 * math.sqrt(math.radians(lat2 - lat1) ** 2 +
-                            (math.radians(d) * math.cos(math.radians(lat1))) ** 2)
+                            (math.radians(d) * math.cos(math.radians((lat1 + lat2) / 2))) ** 2)
 
 
 def norm_city(s):
@@ -206,19 +212,29 @@ def building_city(b):
 
 
 class Grid:
-    """Points bucketed in square cells of a given size in km, for finding
-    neighbours within that distance. Cells are measured in km from the
-    point's own latitude, so a neighbour search of one cell each way finds
-    every point within the cell size."""
+    """Points bucketed in cells, for finding every point within cell_km.
+
+    Cells are fixed in DEGREES, the same for every point, so two close
+    points always land in the same or adjacent cells. The first version
+    scaled each point's longitude by the cosine of its own latitude, which
+    shifted points at different latitudes by up to a cell, and missed 5,444
+    of 137,806 close pairs in a sandbox test; that is why two pairs within
+    the minimum separation survived on boris's data. The east-west cell is
+    sized for latitude 72, north of every US point, so it is never too
+    narrow. US longitudes east of 180, in the Aleutians, are shifted by 360
+    so the island chain is continuous."""
+
+    COS_MIN = math.cos(math.radians(72.0))
 
     def __init__(self, cell_km):
-        self.cell = cell_km
+        self.dlat = cell_km / 111.195
+        self.dlon = cell_km / (111.195 * self.COS_MIN)
         self.cells = {}
 
     def key(self, lat, lon):
-        y = lat * 110.574
-        x = lon * 111.320 * math.cos(math.radians(lat))
-        return (int(math.floor(x / self.cell)), int(math.floor(y / self.cell)))
+        if lon > 0:
+            lon -= 360.0
+        return (int(math.floor(lon / self.dlon)), int(math.floor(lat / self.dlat)))
 
     def add(self, item, lat, lon):
         k = self.key(lat, lon)
@@ -226,9 +242,9 @@ class Grid:
         return k
 
     def remove(self, item, k):
-        s = self.cells.get(k)
-        if s:
-            s.discard(item)
+        c = self.cells.get(k)
+        if c:
+            c.discard(item)
 
     def near(self, lat, lon):
         kx, ky = self.key(lat, lon)
@@ -563,7 +579,8 @@ def main():
               "-c", "\\copy headend_node_close_pair_tbl (provider_id, merge_group, node_a, "
                     "node_b, km, building_span_km) FROM '" + paths["close"]
                     + "' WITH (FORMAT csv, NULL '')",
-              "-c", COMMENTS], "saving the merge")
+              "-c", COMMENTS,
+              "-f", CHECK], "saving and checking the merge", notices=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     psql(["-c", "ANALYZE headend_node_tbl", "-c", "ANALYZE headend_node_member_tbl"],
@@ -571,7 +588,7 @@ def main():
     print("merged into %d nodes, %d devices left out, %.1f min"
           % (len(out_nodes), len(out_excl), (time.time() - t0) / 60.0), flush=True)
     sys.stdout.write(psql(["-P", "pager=off", "-f", REPORT],
-                          "the report, carrier_node_merge_report.sql", notices=True))
+                          "the report, carrier_node_merge_report.sql"))
     print("NODE MERGE DONE: %d nodes in headend_node_tbl; step 4 and the sites it "
           "uses are unchanged" % len(out_nodes))
 

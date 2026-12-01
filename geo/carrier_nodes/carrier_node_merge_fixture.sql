@@ -36,11 +36,13 @@
 --   d8  Springfield centroid, fibre            left out: no building there
 --   d9  region grade, fibre                    left out: no building info
 --   e1  carrier 2, 0.5 km from P2, cable       joins P2
+--   d12, d13  cable, 0.756 km apart near 45.66 N, 78.69 W: the pair the
+--             first grid missed, which must become ONE node
 --
 -- EXPECTED: broadband carrier 1, 7 nodes: {B1, B2, d1, d11}, {B5},
--- {d2, d3, d4}, {d5}, {d10}, {C1, C2}, {C3}. dsl carrier 1, 3 nodes: {B1},
--- {B3, d6}, {B4}. carrier 2, 1 node: {P2, e1}. 11 in all, 1 pair kept apart,
--- 3 devices left out.
+-- {d2, d3, d4}, {d5}, {d10}, {d12, d13}, {C1, C2}, {C3}. dsl carrier 1,
+-- 3 nodes: {B1}, {B3, d6}, {B4}. carrier 2, 1 node: {P2, e1}. 12 in all,
+-- 1 pair kept apart, 3 devices left out.
 -- ---------------------------------------------------------------------------
 
 DO $guard$
@@ -116,4 +118,6 @@ INSERT INTO node_asn_wide_tbl (node_ip, lat, lon, city, region_eff, grade, preci
  ('10.0.0.8',  42.1015, -72.58980, 'Springfield', 'MA', 'city_unchecked', NULL, 101),
  ('10.0.0.9',  42.3000, -71.80000, NULL,          'MA', 'region', NULL, 101),
  ('10.0.0.12', 42.2000, -71.00000, 'Quincy',      'MA', 'facility', NULL, 101),
- ('10.9.0.1',  42.3370, -71.20312, 'Newton',      'MA', 'site_subcity', NULL, 201);
+ ('10.9.0.1',  42.3370, -71.20312, 'Newton',      'MA', 'site_subcity', NULL, 201),
+ ('10.0.0.13', 45.6642126604798, -78.69054144650929, 'Huntsville', 'ON', 'site_subcity', NULL, 102),
+ ('10.0.0.14', 45.668966221481966, -78.68357982435695, 'Huntsville', 'ON', 'site_subcity', NULL, 102);
