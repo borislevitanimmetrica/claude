@@ -1,5 +1,6 @@
-"""A stand in for the Nominatim reverse endpoint, for the check of
-osm_exchange_addr_fill.py only. Serves on 127.0.0.1 at the port given as the
+"""A stand in for the Nominatim reverse and search endpoints, and for an
+OpenAI style LLM endpoint, for the checks of osm_exchange_addr_fill.py and
+osm_exchange_addr_llm.py only. Serves on 127.0.0.1 at the port given as the
 first argument and answers by latitude, as osm_exchange_addr_fill_fixture.sql
 lays the buildings out. It also records every request it receives, with its
 User-Agent, to the file given as the second argument.
@@ -40,9 +41,47 @@ def answer(lat, lon):
     return 500, {"error": "server"}
 
 
+def search(q):
+    if "Accept Street" in q:
+        return [{"lat": "40.045", "lon": "-71.0"}]
+    if "Far Street" in q:
+        return [{"lat": "41.0", "lon": "-71.0"}]
+    return []
+
+
+def llm_reply(prompt):
+    if "latitude 40.0400000" in prompt:
+        return "ADDRESS|12 Accept Street, Ayer, MA 01432|listed central office"
+    if "latitude 40.0500000" in prompt:
+        return "ADDRESS|1 Far Street, Boston, MA 02110|a guess"
+    return "UNKNOWN|not known"
+
+
 class H(BaseHTTPRequestHandler):
+    def send_json(self, code, body):
+        data = json.dumps(body).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(n).decode("utf-8"))
+        prompt = body["messages"][0]["content"]
+        with open(LOG, "a") as fh:
+            fh.write("llm " + self.headers.get("Authorization", "") + chr(10))
+        self.send_json(200, {"choices": [{"message": {"content": llm_reply(prompt)}}]})
+
     def do_GET(self):
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        parsed = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(parsed.query)
+        if parsed.path.endswith("/search"):
+            with open(LOG, "a") as fh:
+                fh.write("search " + self.headers.get("User-Agent", "") + chr(10))
+            self.send_json(200, search(q["q"][0]))
+            return
         lat = float(q["lat"][0])
         lon = float(q["lon"][0])
         with open(LOG, "a") as fh:

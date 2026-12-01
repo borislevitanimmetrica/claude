@@ -453,6 +453,52 @@ if fresh_db; then
         echo "$out" | tail -12 | sed 's/^/        /'
         status=1
     fi
+    run_llm() {
+        env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+            NOMINATIM_URL=http://127.0.0.1:18765 NOMINATIM_PAUSE=0.05 NOMINATIM_RETRY_SLEEP=0.01 \
+            LLM_API_URL=http://127.0.0.1:18765/v1/chat/completions LLM_API_KEY=fixture-key \
+            LLM_MODEL=fixture-model ADDR_LLM_CSV="$fill/llm.csv" \
+            "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1
+    }
+    : > "$fill/log"
+    out=$(run_llm)
+    if echo "$out" | grep -q "3 buildings need an address, 0 already settled" \
+       && echo "$out" | grep -qE '^ address +[|] found +[|] +2 [|] +1 [|]' \
+       && echo "$out" | grep -qE '^ unknown +[|] +[|] +1 [|] +0 [|]' \
+       && echo "$out" | grep -qE '^ w6 +[|] 1 Far Street, Boston, MA 02110 [|]' \
+       && echo "$out" | grep -qE '^ a. osm tags +[|] +1$' \
+       && echo "$out" | grep -qE '^ b. nominatim +[|] +3$' \
+       && echo "$out" | grep -qE '^ c. llm, verified +[|] +1$' \
+       && echo "$out" | grep -qE '^ d. none +[|] +2$' \
+       && echo "$out" | grep -q "^OSM ADDRESS LLM DONE" \
+       && [ "$(grep -c '^llm Bearer fixture-key' "$fill/log")" = 3 ] \
+       && [ "$(grep -c '^search TruGeo-carrier-nodes' "$fill/log")" = 2 ]; then
+        echo "  ok   LLM addresses, first run: one accepted, one rejected at 110 km, one unknown"
+    else
+        echo "  FAIL LLM addresses, first run"
+        echo "$out" | tail -40 | sed 's/^/        /'
+        status=1
+    fi
+    : > "$fill/log"
+    out=$(run_llm)
+    if echo "$out" | grep -q "3 buildings need an address, 3 already settled" \
+       && ! grep -q '^llm ' "$fill/log" \
+       && echo "$out" | grep -q "^OSM ADDRESS LLM DONE"; then
+        echo "  ok   LLM addresses, again run: resumes and asks the LLM nothing"
+    else
+        echo "  FAIL LLM addresses, again run"
+        echo "$out" | tail -12 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          LLM_API_URL= LLM_API_KEY= LLM_MODEL= "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1)
+    if echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: these environment variables are not set"; then
+        echo "  ok   LLM addresses, no settings: stops and calls nothing"
+    else
+        echo "  FAIL LLM addresses, no settings"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
     kill "$mock" 2>/dev/null
     wait "$mock" 2>/dev/null
     rm -rf "$fill"

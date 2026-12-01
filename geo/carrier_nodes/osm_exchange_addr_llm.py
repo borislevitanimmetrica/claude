@@ -1,0 +1,318 @@
+"""Street addresses from an LLM for the exchange buildings OSM could not
+address, each checked against the building's position before it is accepted.
+
+WHY, boris: addresses come from OSM first, and from an LLM where no other
+source has one. After osm_exchange_addr.py (own tags) and
+osm_exchange_addr_fill.py (Nominatim, accepted out to 200 m, boris ruling),
+the buildings left are those with no full street address from either.
+
+THE CHECK, boris ruling: an LLM answer is ACCEPTED only when Nominatim's
+forward search places it within the minimum separation, 0.867 km, of the
+building. An LLM can produce a plausible address that does not exist, and
+an unchecked one would be a guess recorded as fact. Rejected answers are
+kept, with the distance, and reported; nothing is dropped silently.
+
+HOW
+  1. For each remaining building: its carrier brands, its OSM name, its
+     coordinates, and the road and locality Nominatim returned, if any.
+  2. One LLM request per building, alone, because llm_adjudicate.py measured
+     that answers change with what else is in a batch. The prompt asks for
+     the street address or UNKNOWN, and says not to guess.
+  3. For an address answer, a Nominatim forward search, at most one request
+     every 1.1 seconds, and the distance from its result to the building.
+  4. Every answer is appended to /home/boris/geo/osm_exchange_addr_llm.csv as
+     it arrives, so a cancel loses nothing and a rerun asks only for what is
+     not yet settled.
+  5. Loads osm_exchange_addr_llm_tbl in one transaction, then runs
+     osm_exchange_addr_final.sql, which builds osm_building_addr_tbl: one
+     address per attributed building, from the best source that has one.
+
+The LLM is set by the same environment variables as llm_adjudicate.py:
+LLM_API_URL, LLM_API_KEY, LLM_MODEL, and optionally LLM_WIRE.
+
+Ends in one line beginning OSM ADDRESS LLM DONE or NOT DONE.
+
+Usage:
+    python3 /home/boris/geo/src/claude/geo/carrier_nodes/osm_exchange_addr_llm.py
+"""
+
+import csv
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import llm_adjudicate as llm
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FINAL = os.path.join(HERE, "osm_exchange_addr_final.sql")
+OUT = os.environ.get("ADDR_LLM_CSV", "/home/boris/geo/osm_exchange_addr_llm.csv")
+BASE = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
+PAUSE = float(os.environ.get("NOMINATIM_PAUSE", "1.1"))
+RETRY_SLEEP = float(os.environ.get("NOMINATIM_RETRY_SLEEP", "10"))
+AGENT = "TruGeo-carrier-nodes/1.0 (headend and central office address lookup)"
+PSQL = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
+NL = chr(10)
+COLS = ["osm_id", "llm_status", "llm_address", "llm_reason", "geocode_status",
+        "geo_lat", "geo_lon", "km_from_building", "accepted", "model",
+        "fetched_at"]
+
+PROMPT = """You are finding the street address of one telephone exchange, central office or cable headend building in the United States.
+
+Carrier: {brands}
+Name of the building in OpenStreetMap: {name}
+Location of the building: latitude {lat}, longitude {lon}
+OpenStreetMap places it on or near: {near}
+
+Give the street address of THIS building: house number, street, city, state and ZIP code.
+
+If you do not know the address of this specific building, answer UNKNOWN. Do not give the address of a different building, and do not invent a house number. Do not guess.
+
+Reply with exactly one line and nothing else, in one of these two forms:
+
+ADDRESS|house number and street, city, state ZIP|short reason
+UNKNOWN|short reason
+"""
+
+DDL = """
+CREATE TABLE IF NOT EXISTS osm_exchange_addr_llm_tbl (
+    osm_id           text PRIMARY KEY,
+    llm_status       text NOT NULL,
+    llm_address      text,
+    llm_reason       text,
+    geocode_status   text,
+    geo_lat          double precision,
+    geo_lon          double precision,
+    km_from_building double precision,
+    accepted         boolean NOT NULL,
+    model            text,
+    fetched_at       timestamptz NOT NULL,
+    CHECK (llm_status IN ('address', 'unknown', 'unparsable', 'error')),
+    CHECK (NOT accepted OR (llm_status = 'address' AND geocode_status = 'found'
+                            AND km_from_building <= 0.867)));
+COMMENT ON TABLE osm_exchange_addr_llm_tbl IS
+'LLM answers for the attributed exchange buildings with no street address from OSM tags or Nominatim. accepted only when Nominatim places the answer within 0.867 km of the building, boris ruling. Built by osm_exchange_addr_llm.py from /home/boris/geo/osm_exchange_addr_llm.csv.';
+"""
+
+TODO_SQL = """
+SELECT a.osm_id, min(s.lat), min(s.lon),
+       coalesce(nullif(min(btrim(coalesce(s.name, ''))), ''), 'none') AS name,
+       string_agg(DISTINCT c.brand_name, '; ' ORDER BY c.brand_name) AS brands,
+       coalesce(nullif(btrim(concat_ws(', ', nullif(min(f.road), ''),
+                nullif(min(f.locality), ''), nullif(min(f.state), ''),
+                nullif(min(f.postcode), ''))), ''), 'nothing') AS near
+FROM osm_exchange_addr_tbl a
+JOIN osm_exchange_stage_tbl s ON s.osm_id = a.osm_id
+JOIN osm_carrier_tbl c ON c.osm_id = a.osm_id
+LEFT JOIN osm_exchange_addr_fill_tbl f ON f.osm_id = a.osm_id
+WHERE NOT ((coalesce(a.housenumber, '') <> '' AND coalesce(a.street, '') <> '')
+           OR coalesce(a.full_addr, '') <> '')
+  AND NOT coalesce(f.status = 'ok' AND coalesce(f.house_number, '') <> ''
+                   AND coalesce(f.road, '') <> ''
+                   AND (f.same_feature OR f.km_from_building <= 0.2), false)
+  AND s.lat IS NOT NULL AND s.lon IS NOT NULL
+GROUP BY a.osm_id
+ORDER BY a.osm_id
+"""
+
+
+def not_done(reason, remedy=None):
+    print("OSM ADDRESS LLM NOT DONE: " + reason)
+    if remedy:
+        print("  remedy: " + remedy)
+    sys.exit(1)
+
+
+def psql(args, what):
+    try:
+        p = subprocess.run(PSQL + args, capture_output=True, text=True)
+    except FileNotFoundError:
+        not_done("psql was not found on the PATH",
+                 "run this from the same shell where psql works")
+    if p.returncode != 0:
+        tail = [ln for ln in (p.stderr or "").splitlines() if ln.strip()][-6:]
+        print("  psql said:")
+        for ln in tail:
+            print("    " + ln)
+        not_done(what + " failed, see the lines above",
+                 "fix what they name and rerun; answers already fetched are kept in " + OUT)
+    return p.stdout
+
+
+def km(lat1, lon1, lat2, lon2):
+    d = ((lon2 - lon1 + 540) % 360) - 180
+    return 6371 * math.sqrt(math.radians(lat2 - lat1) ** 2 +
+                            (math.radians(d) * math.cos(math.radians(lat1))) ** 2)
+
+
+def parse(text):
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if len(lines) != 1:
+        return "unparsable", "", "the reply had %d lines" % len(lines)
+    parts = [p.strip() for p in lines[0].split("|")]
+    if parts[0].upper() == "UNKNOWN":
+        return "unknown", "", llm.one_line(" ".join(parts[1:]))[:200]
+    if parts[0].upper() == "ADDRESS" and len(parts) >= 2 and parts[1]:
+        return "address", llm.one_line(parts[1])[:300], llm.one_line(" ".join(parts[2:]))[:200]
+    return "unparsable", "", llm.one_line(lines[0])[:200]
+
+
+def geocode(address):
+    q = urllib.parse.urlencode({"format": "jsonv2", "q": address, "limit": "1",
+                                "countrycodes": "us"})
+    req = urllib.request.Request(BASE.rstrip("/") + "/search?" + q,
+                                 headers={"User-Agent": AGENT})
+    last = ""
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                ans = json.loads(r.read().decode("utf-8"))
+            if not ans:
+                return "not found", None, None, ""
+            return "found", float(ans[0]["lat"]), float(ans[0]["lon"]), ""
+        except urllib.error.HTTPError as e:
+            last = "HTTP %d" % e.code
+            if e.code in (429, 500, 502, 503, 504):
+                time.sleep(RETRY_SLEEP * (attempt + 1))
+                continue
+            return "error", None, None, last
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last = "network: " + str(getattr(e, "reason", e))
+            time.sleep(RETRY_SLEEP * (attempt + 1))
+        except (ValueError, KeyError, IndexError, TypeError):
+            return "error", None, None, "the answer was not usable JSON"
+    return "error", None, None, last
+
+
+def main():
+    if sys.argv[1:]:
+        not_done("this script takes no arguments")
+    url = os.environ.get("LLM_API_URL", "").strip()
+    key = os.environ.get("LLM_API_KEY", "").strip()
+    model = os.environ.get("LLM_MODEL", "").strip()
+    missing = [n for n, v in (("LLM_API_URL", url), ("LLM_API_KEY", key),
+                              ("LLM_MODEL", model)) if not v]
+    if missing:
+        not_done("these environment variables are not set: " + ", ".join(missing),
+                 "set them as for llm_adjudicate.py; nothing was called")
+    wire = os.environ.get("LLM_WIRE", "").strip().lower() or llm.infer_wire(url)
+    if wire not in llm.WIRES:
+        not_done("LLM_WIRE must be one of " + ", ".join(sorted(llm.WIRES))
+                 + ", not " + repr(wire))
+    caller = llm.WIRES[wire]
+
+    absent = psql(["-At", "-c",
+        "SELECT string_agg(n, ', ') FROM (VALUES ('osm_exchange_addr_tbl'), "
+        "('osm_exchange_addr_fill_tbl'), ('osm_carrier_tbl'), "
+        "('osm_exchange_stage_tbl')) AS v(n) WHERE to_regclass(v.n) IS NULL"],
+        "checking the tables").strip()
+    if absent:
+        not_done("these are missing: " + absent,
+                 "run osm_exchange_addr.py and osm_exchange_addr_fill.py first")
+
+    todo = []
+    for row in csv.reader(psql(["-t", "--csv", "-c", TODO_SQL],
+                               "listing the buildings").splitlines()):
+        if row:
+            todo.append((row[0], float(row[1]), float(row[2]), row[3], row[4], row[5]))
+
+    done = {}
+    if os.path.exists(OUT):
+        with open(OUT, newline="", encoding="utf-8") as fh:
+            rd = csv.reader(fh)
+            if next(rd, None) != COLS:
+                not_done(OUT + " exists but has a different header, so it was "
+                         "not written by this script",
+                         "move it aside and rerun; nothing was changed")
+            for row in rd:
+                if (len(row) == len(COLS) and row[1] in ("address", "unknown")
+                        and row[4] in ("found", "not found", "")):
+                    done[row[0]] = row
+    left = [t for t in todo if t[0] not in done]
+    print("wire %s, model %s. %d buildings need an address, %d already settled "
+          "in %s, %d to ask" % (wire, model, len(todo), len(todo) - len(left),
+                                OUT, len(left)), flush=True)
+
+    rows = {k: v for k, v in done.items() if k in {t[0] for t in todo}}
+    errors = 0
+    new_file = not os.path.exists(OUT)
+    with open(OUT, "a", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh, lineterminator=NL)
+        if new_file:
+            w.writerow(COLS)
+        for n, (osm_id, lat, lon, name, brands, near) in enumerate(left, 1):
+            prompt = PROMPT.format(brands=brands, name=name, lat="%.7f" % lat,
+                                   lon="%.7f" % lon, near=near)
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+            try:
+                reply = caller(url, key, model, prompt, 60)
+                status, address, reason = parse(reply)
+            except urllib.error.HTTPError as e:
+                status, address, reason = "error", "", "HTTP %d" % e.code
+            except Exception as e:
+                status, address, reason = "error", "", llm.one_line(
+                    type(e).__name__ + ": " + str(e))[:200]
+            gstat, glat, glon, dist, ok = "", "", "", "", "f"
+            if status == "address":
+                t0 = time.time()
+                gstat, la, lo, gerr = geocode(address)
+                if gstat == "found":
+                    glat, glon = la, lo
+                    dist = round(km(lat, lon, la, lo), 4)
+                    ok = "t" if dist <= 0.867 else "f"
+                elif gstat == "error":
+                    reason = (reason + "; geocode " + gerr).strip("; ")
+                wait = PAUSE - (time.time() - t0)
+                if wait > 0:
+                    time.sleep(wait)
+            if status == "error" or gstat == "error":
+                errors += 1
+                print("  %s: %s" % (osm_id, reason), flush=True)
+            row = [osm_id, status, address, reason, gstat, glat, glon, dist,
+                   ok, model, stamp]
+            w.writerow(row)
+            fh.flush()
+            rows[osm_id] = row
+            if errors >= 3 and errors == n:
+                not_done("the first three buildings all failed, last: " + reason,
+                         "check the LLM settings and the connection, then rerun; it resumes")
+            if n % 10 == 0 or n == len(left):
+                print("%d of %d asked" % (n, len(left)), flush=True)
+
+    psql(["-c", DDL], "creating osm_exchange_addr_llm_tbl")
+    tmp = tempfile.mkdtemp(prefix="addr_llm_")
+    try:
+        path = os.path.join(tmp, "llm.csv")
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            csv.writer(fh, lineterminator=NL).writerows(rows.values())
+        psql(["-1", "-c", "TRUNCATE osm_exchange_addr_llm_tbl",
+              "-c", "\\copy osm_exchange_addr_llm_tbl (" + ", ".join(COLS)
+                    + ") FROM '" + path + "' WITH (FORMAT csv, NULL '')"],
+             "loading the answers")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    sys.stdout.write(psql(["-P", "pager=off", "-f", FINAL],
+                          "the final address build, osm_exchange_addr_final.sql"))
+    if errors:
+        not_done("%d of %d buildings failed, recorded as errors in the report "
+                 "above; the other answers are saved" % (errors, len(left)),
+                 "rerun the same command, which asks only for those")
+    print("OSM ADDRESS LLM DONE: %d buildings in osm_exchange_addr_llm_tbl, "
+          "and osm_building_addr_tbl rebuilt" % len(rows))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print()
+        not_done("cancelled", "answers already fetched are kept in " + OUT
+                 + "; rerun the same command to resume")
