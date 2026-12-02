@@ -26,16 +26,17 @@ office nodes. boris's rulings, recorded in .kiro/steering/geo-pipeline.md:
     they are closer than the minimum separation; each such pair is recorded
     in headend_node_close_pair_tbl and shown in the report for a ruling.
 
-THE DEVICE RULE, boris ruling c, 2026-12-01, reversible:
-  --devices last-hop   the default. Only devices that were the last carrier
-                       hop of a reached traceroute, headend_node_device_tbl
-                       .last_hop, take part; the others are left out with
-                       the reason "not the last carrier hop of any
-                       traceroute". ITDK and the traces also hold backbone
-                       and aggregation routers, which are not customer
-                       proximate.
-  --devices all        every device, as before the ruling. Rerunning with
-                       this flag restores the earlier merge exactly.
+THE DEVICE RULE:
+  --devices all        the default: every device.
+  --devices last-hop   only devices that were the last NAMED carrier hop of
+                       a reached traceroute, headend_node_device_tbl
+                       .last_hop; the others are left out with the reason
+                       "not the last carrier hop of any traceroute". boris
+                       ruled this in on 2026-12-01 and out the same day:
+                       the customer-facing router often has no PTR name, so
+                       the last named hop is often an aggregation router.
+                       On his data it placed half as many ranges. Kept only
+                       so the comparison can be repeated.
   The rule in force is written into the headend_node_tbl comment and the
   last line. Buildings are not affected: an OSM exchange is a CO.
 
@@ -399,13 +400,13 @@ RULES = {"last-hop": "last carrier hop only", "all": "all devices"}
 
 def main():
     args = sys.argv[1:]
-    mode = "last-hop"
+    mode = "all"
     if args:
         if len(args) == 2 and args[0] == "--devices" and args[1] in RULES:
             mode = args[1]
         else:
             not_done("the only argument is --devices last-hop or --devices all",
-                     "run it with no argument for the default, last-hop")
+                     "run it with no argument for the default, all devices")
     print("device rule: " + RULES[mode], flush=True)
     t0 = time.time()
     sys.stdout.write(psql(["-P", "pager=off", "-f", INPUTS],

@@ -450,6 +450,80 @@ elif fresh_db; then
         status=1
     fi
     step "assertions, every step 6 outcome, both groups, the nearest distance" geo/carrier_nodes/step6_ip_node_assert.sql
+    P -q -c "INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis) VALUES (7, 900001, 'broadband', 39.0, -104.0884, 'devices'), (8, 900001, 'broadband', 39.0, -103.7653, 'devices'), (9, 900001, 'broadband', 39.0, -103.70, 'devices'), (10, 900002, 'broadband', 39.0, -99.9826, 'devices')" \
+         -c "INSERT INTO node_zcta_tbl (node_id, provider_id, merge_group, zcta, technologies, tracts) VALUES (8, 900001, 'broadband', '80001', '{50}', 1), (9, 900001, 'broadband', '80001', '{50}', 1)" \
+         -c "INSERT INTO ip_node_tbl (network, provider_id, merge_group, node_id, km) VALUES ('10.2.0.0/24', 900001, 'broadband', 7, 0.1), ('10.2.1.0/24', 900001, 'broadband', 7, 0.2)" >/dev/null 2>&1
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/node_overlap_measure.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
+           && grep -qE '^ broadband +[|] +0 [|] +2 [|] +1 [|] +2 [|] +3$' "$log" \
+           && grep -qE '^ broadband +[|] +9 [|] +4 [|] +6$' "$log" \
+           && grep -qE '^ dsl +[|] +1 [|] +0 [|] +0$' "$log" \
+           && grep -qE '^ broadband +[|] c. 5 to 10 km +[|] +1$' "$log" \
+           && grep -qE '^ broadband +[|] e. 25 km or more +[|] +1$' "$log" \
+           && grep -qE '^ broadband +[|] a. under 2 km +[|] +1 [|] +2$' "$log" \
+           && grep -qE '^ broadband +[|] e. none within 25 km +[|] +2 [|] +0$' "$log" \
+           && grep -qE '^ dsl +[|] e. none within 25 km +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ broadband +[|] devices +[|] +9 [|] +3 [|] +2$' "$log" \
+           && grep -q "NODE OVERLAP MEASURE DONE" "$log"; then
+            echo "  ok   overlap measure, $pass run: pairs by distance, a ZIP shared by three nodes up to 8.6 km apart, a node serving no ZIP 1 km from one that does, holding 2 ranges"
+        else
+            echo "  FAIL overlap measure, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            sed -n '/1. PAIRS OF NODES/,$p' "$log" | head -60 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "DELETE FROM ip_node_tbl WHERE node_id = 7" -c "DELETE FROM node_zcta_tbl WHERE node_id IN (8, 9)" -c "DELETE FROM headend_node_tbl WHERE node_id IN (7, 8, 9, 10)" >/dev/null 2>&1
+    sdir=$(mktemp -d)
+    P -q -c "CREATE TABLE ipapi_name_candidate_tbl (ipapi_name text, ranges bigint, rank_for_name integer, tier integer, provider_id integer, brand_name text, shared_tokens integer, compact_equal boolean, brand_within_name boolean, name_within_brand boolean)" \
+         -c "INSERT INTO ipapi_name_candidate_tbl VALUES ('Mystery Net', 5, 1, 1, 900001, 'Testco', 1, false, false, false), ('Mystery Net', 5, 2, 2, 900002, 'Otherco', 0, false, false, false)" \
+         -c "INSERT INTO ip_node_range_tbl (network, isp, asn, zip, lat, lon, id_source, outcome, provider_id, nearest_km) VALUES ('10.3.0.0/24', 'Mystery Net', NULL, NULL, 39, -104, 'no carrier identified', 'no carrier identified', NULL, NULL), ('10.3.1.0/24', 'Mystery Net', NULL, NULL, 39, -104, 'no carrier identified', 'no carrier identified', NULL, NULL), ('10.3.2.0/24', 'Lonely ISP', NULL, NULL, 39, -104, 'no carrier identified', 'no carrier identified', NULL, NULL), ('10.3.3.0/24', NULL, NULL, NULL, 39, -104, 'no carrier identified', 'no carrier identified', NULL, NULL)" \
+         -c "INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, \"as\", status, mobile_transit, lat, lon) VALUES ('10.3.0.0/24', 'Mystery Net', 'Mystery Org', 'AS64999 Mystery', 'success', 'f', 39, -104), ('10.3.1.0/24', 'Mystery Net', 'Mystery Org', 'AS64999 Mystery', 'success', 'f', 39, -104), ('10.3.2.0/24', 'Lonely ISP', NULL, NULL, 'success', 'f', 39, -104), ('10.3.9.0/24', 'Lonely ISP', NULL, NULL, 'success', 'm', 39, -104)" >/dev/null 2>&1
+    printf 'ipapi_name\tapproved\nOld Name\t\n' > "$sdir/carrier_name_candidates.tsv"
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              python3 geo/carrier_nodes/step6_name_sheets.py --dir "$sdir" 2>&1)
+        if echo "$out" | grep -q "^NAME SHEETS DONE" \
+           && echo "$out" | grep -q "^  2 names, 3 ranges; 1 names in the candidate sheet, 1 in the unmatched sheet" \
+           && echo "$out" | grep -q "^  1 more such ranges have no ip-api isp name" \
+           && [ "$(cut -f1,2,6,11,12,13,16 "$sdir/carrier_name_candidates.tsv" | tr '\t\n' ':;')" = "ipapi_name:unplaced_fixed_ranges:brand_name:ipapi_org:ipapi_as:zip_capable_ranges:approved;Mystery Net:2:Testco:Mystery Org:AS64999 Mystery:2:;Mystery Net:2:Otherco:Mystery Org:AS64999 Mystery:2:;" ] \
+           && [ "$(cut -f1,2,3,4,8 "$sdir/carrier_name_unmatched.tsv" | tr '\t\n' ':;')" = "ipapi_name:unplaced_fixed_ranges:zip_capable_ranges:dma_only_ranges:bdc_brand_name_you_give;Lonely ISP:1:1:1:;" ] \
+           && [ -f "$sdir/carrier_name_candidates.tsv.prev" ]; then
+            echo "  ok   name sheets, $pass run: only names step 6 could not place, ranked, one row per candidate, the earlier empty sheet kept as .prev"
+        else
+            echo "  FAIL name sheets, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            cat "$sdir/carrier_name_candidates.tsv" "$sdir/carrier_name_unmatched.tsv" 2>&1 | head -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    python3 -c "import sys; p = sys.argv[1]; r = open(p).read().split(chr(10)); r[1] = r[1] + 'Testco'; open(p, 'w').write(chr(10).join(r))" "$sdir/carrier_name_candidates.tsv"
+    python3 -c "import sys; p = sys.argv[1]; r = open(p).read().split(chr(10)); r[1] = r[1] + 'NOT A CARRIER'; open(p, 'w').write(chr(10).join(r))" "$sdir/carrier_name_unmatched.tsv"
+    before=$(md5sum "$sdir/carrier_name_candidates.tsv" | cut -d' ' -f1)
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/step6_name_sheets.py --dir "$sdir" 2>&1)
+    if echo "$out" | grep -q "^NAME SHEETS NOT DONE: .*carrier_name_candidates.tsv already has 1 answers filled in. NOTHING WAS WRITTEN" \
+       && [ "$(md5sum "$sdir/carrier_name_candidates.tsv" | cut -d' ' -f1)" = "$before" ]; then
+        echo "  ok   name sheets, a sheet with an answer: stops, and overwrites nothing"
+    else
+        echo "  FAIL name sheets, a sheet with an answer"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "CREATE OR REPLACE FUNCTION carrier_name_compact(t text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT lower(regexp_replace(t, ''[^A-Za-z0-9]'', '''', ''g''))'" >/dev/null 2>&1
+    sed "s|/home/boris/geo/carrier_name_|$sdir/carrier_name_|g" geo/carrier_nodes/load_name_map.sql > "$sdir/load.sql"
+    P -f "$sdir/load.sql" >"$log" 2>&1
+    got=$(P -At -c "SELECT string_agg(ipapi_name || ':' || decision || ':' || coalesce(bdc_provider_id::text, '-'), ',' ORDER BY ipapi_name) FROM ipapi_bdc_name_map_tbl WHERE ipapi_name IN ('Mystery Net', 'Lonely ISP')")
+    if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && [ "$got" = "Lonely ISP:not_a_carrier:-,Mystery Net:brand:900001" ]; then
+        echo "  ok   name sheets, as filled: load_name_map.sql reads both, a brand and NOT A CARRIER"
+    else
+        echo "  FAIL name sheets, load_name_map.sql on the sheets: got $got"
+        grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+        status=1
+    fi
+    rm -rf "$sdir"
+    P -q -c "DELETE FROM ipapi_bdc_name_map_tbl WHERE ipapi_name IN ('Mystery Net', 'Lonely ISP')" -c "DELETE FROM ip_node_range_tbl WHERE network <<= '10.3.0.0/16'" -c "DELETE FROM ip2city_dbiplite_probe_tbl WHERE network <<= '10.3.0.0/16'" >/dev/null 2>&1
     P -q -c "DROP TABLE ip_node_tbl" -c "CREATE TABLE ip_node_tbl (x integer)" -c "INSERT INTO ip_node_tbl VALUES (7)" >/dev/null 2>&1
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "these tables exist and were not built by step6_ip_node.sql: ip_node_tbl. NOTHING WAS DROPPED" "$log" \
@@ -619,7 +693,7 @@ if fresh_db; then
     prev=""
     for pass in first again; do
         out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
-              python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
+              python3 geo/carrier_nodes/carrier_node_merge.py --devices last-hop 2>&1)
         sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
                     -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
         if echo "$out" | grep -q "^NODE MERGE DONE: 17 nodes in headend_node_tbl, device rule last carrier hop only" \
@@ -652,7 +726,7 @@ if fresh_db; then
            && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w21')")" = "10.0.0.17:device to building,w21:primary building" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w22'")" = 0 ] \
            && { [ -z "$prev" ] || [ "$prev" = "$sig" ]; }; then
-            echo "  ok   node merge, $pass run: 17 nodes, only last carrier hops by a landmark or mtr range trace, a city centroid node where the carrier has no building, a centroid within the separation of a node joins it without moving it, one beyond it gets its own node, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
+            echo "  ok   node merge, $pass run, --devices last-hop: 17 nodes, only last carrier hops by a landmark or mtr range trace, a city centroid node where the carrier has no building, a centroid within the separation of a node joins it without moving it, one beyond it gets its own node, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
         else
             echo "  FAIL node merge, $pass run"
             echo "$out" | tail -40 | sed 's/^/        /'
@@ -662,6 +736,8 @@ if fresh_db; then
     done
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
           python3 geo/carrier_nodes/carrier_node_merge.py --devices all 2>&1)
+    allsig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
+                   -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
     if echo "$out" | grep -q "^NODE MERGE DONE: 23 nodes in headend_node_tbl, device rule all devices" \
        && echo "$out" | grep -q "^merged into 23 nodes, 4 devices left out" \
        && ! echo "$out" | grep -q "not the last carrier hop" \
@@ -676,17 +752,18 @@ if fresh_db; then
           python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
     sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
                 -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
-    if echo "$out" | grep -q "^NODE MERGE DONE: 17 nodes" && [ "$prev" = "$sig" ]; then
-        echo "  ok   node merge, the default again after --devices all: identical to the first run"
+    if echo "$out" | grep -q "^NODE MERGE DONE: 23 nodes in headend_node_tbl, device rule all devices" \
+       && echo "$out" | grep -q "^device rule: all devices" && [ "$allsig" = "$sig" ]; then
+        echo "  ok   node merge, the default: all devices, identical to --devices all"
     else
-        echo "  FAIL node merge, the default again after --devices all"
+        echo "  FAIL node merge, the default"
         echo "$out" | tail -6 | sed 's/^/        /'
         status=1
     fi
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
           python3 geo/carrier_nodes/carrier_node_merge.py --devices some 2>&1)
     if echo "$out" | grep -q "^NODE MERGE NOT DONE: the only argument is --devices last-hop or --devices all" \
-       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 17 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 23 ]; then
         echo "  ok   node merge, an unknown argument: stops, and replaces nothing"
     else
         echo "  FAIL node merge, an unknown argument"
@@ -723,7 +800,7 @@ if fresh_db; then
           python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
     if echo "$out" | grep -q "^NODE MERGE NOT DONE: these tables already exist and were not built by this program: headend_node_close_pair_tbl. NOTHING WAS DROPPED" \
        && [ "$(P -At -c "SELECT x FROM someone_elses_view")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 17 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 23 ]; then
         echo "  ok   node merge, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL node merge, a table of the same name it did not build"

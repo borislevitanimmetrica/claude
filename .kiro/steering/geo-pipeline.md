@@ -159,7 +159,11 @@ section uses only columns already proven to exist by a successful run.
   city, two or more buildings in the city, or a sole building over
   building_max_km() away is still left out.
 
-- boris ruling (c), 2026-12-01, REVERSIBLE: only devices that were the last
+- REVERSED the same day (boris 2026-12-01): the last NAMED hop is worthless
+  as a customer-facing test, because the customer-facing router often has no
+  PTR name. The merge default is --devices all again; --devices last-hop is
+  kept only to repeat the comparison. Do not select devices by hostname.
+  The rejected ruling (c), 2026-12-01, REVERSIBLE: only devices that were the last
   carrier hop of a traceroute form nodes. A trace counts when geo/main.go
   classified it 'reached' (named hop nearest the destination after skipping
   the destination, customer equipment and destination-domain hops), from
