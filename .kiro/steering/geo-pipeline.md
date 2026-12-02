@@ -168,6 +168,11 @@ section uses only columns already proven to exist by a successful run.
   'reached-unnamed' does not count. carrier_node_merge.py --devices all
   restores every device. Buildings are unaffected.
 
+- boris ruling (b), 2026-12-01: the ITDK links and nodes.as files are loaded
+  (itdk_topology_load.py, into itdk_link_member_tbl and itdk_node_as_tbl,
+  kept only around our nodes) and itdk_topology_measure.sql measures where
+  each device sits. It is a measurement; no topology rule has been ruled.
+
 ## ZIP model and steps 6 and 7 (boris rulings)
 
 - No shares or proportions. A ZIP is served by a carrier from its node, and

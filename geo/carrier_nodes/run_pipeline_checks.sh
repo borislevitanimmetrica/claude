@@ -120,7 +120,7 @@ step() {
     return 0
 }
 
-echo "SUITE 1 of 12: the OSM extract dedupe"
+echo "SUITE 1 of 13: the OSM extract dedupe"
 if fresh_db; then
     step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
     P -q -c "CREATE TABLE IF NOT EXISTS carrier_tract_ext_tbl AS SELECT provider_id, technology, tract_geoid, 'native'::text AS footprint_source FROM carrier_tract_tbl" >/dev/null 2>&1
@@ -131,7 +131,7 @@ else
 fi
 
 echo
-echo "SUITE 2 of 12: the also-serves ruling and the appended footprint"
+echo "SUITE 2 of 13: the also-serves ruling and the appended footprint"
 if fresh_db; then
     step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -177,7 +177,7 @@ else
 fi
 
 echo
-echo "SUITE 3 of 12: the step 5 coverage choice"
+echo "SUITE 3 of 13: the step 5 coverage choice"
 if fresh_db; then
     step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
     step "step 5 part 1, the rule and the candidates" geo/carrier_nodes/step5_coverage_choice.sql
@@ -192,7 +192,7 @@ else
 fi
 
 echo
-echo "SUITE 4 of 12: the Connecticut tract crosswalk"
+echo "SUITE 4 of 13: the Connecticut tract crosswalk"
 if fresh_db; then
     step "fixture, a planning region and county mismatch" geo/carrier_nodes/connecticut_fixture.sql
     step "diagnosis, connecticut_diagnosis.sql" geo/carrier_nodes/connecticut_diagnosis.sql
@@ -204,7 +204,7 @@ else
 fi
 
 echo
-echo "SUITE 5 of 12: the H3 coverage build"
+echo "SUITE 5 of 13: the H3 coverage build"
 if fresh_db; then
     step "fixture, native, extension, out of scope and wireless cases" geo/carrier_nodes/h3_coverage_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -217,7 +217,7 @@ else
 fi
 
 echo
-echo "SUITE 6 of 12: the step 5 hexagon walk"
+echo "SUITE 6 of 13: the step 5 hexagon walk"
 H3_PY=${H3_PY:-python3}
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
@@ -286,7 +286,7 @@ else
 fi
 
 echo
-echo "SUITE 7 of 12: the H3 coverage build by tract"
+echo "SUITE 7 of 13: the H3 coverage build by tract"
 if fresh_db; then
     step "fixture, the coverage build fixture" geo/carrier_nodes/h3_coverage_fixture.sql
     step "fixture, location ids, a shared location, a split hexagon" geo/carrier_nodes/h3_tract_coverage_fixture.sql
@@ -300,7 +300,7 @@ else
 fi
 
 echo
-echo "SUITE 8 of 12: step 5 option C, the tract area test"
+echo "SUITE 8 of 13: step 5 option C, the tract area test"
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
     status=1
@@ -477,7 +477,7 @@ else
 fi
 
 echo
-echo "SUITE 9 of 12: nodes closer than the minimum separation, read only"
+echo "SUITE 9 of 13: nodes closer than the minimum separation, read only"
 if fresh_db; then
     step "fixture, close and far sites, spread city groups" geo/carrier_nodes/node_proximity_fixture.sql
     for pass in first again; do
@@ -504,7 +504,7 @@ else
 fi
 
 echo
-echo "SUITE 10 of 12: OSM addresses from Nominatim, against a local stand in"
+echo "SUITE 10 of 13: OSM addresses from Nominatim, against a local stand in"
 if fresh_db; then
     step "fixture, seven attributed buildings and one not" geo/carrier_nodes/osm_exchange_addr_fill_fixture.sql
     fill=$(mktemp -d)
@@ -613,7 +613,7 @@ else
 fi
 
 echo
-echo "SUITE 11 of 12: merging devices and buildings into headend and CO nodes"
+echo "SUITE 11 of 13: merging devices and buildings into headend and CO nodes"
 if fresh_db; then
     step "fixture, Newton and Brookline COs, a building chain, two carriers" geo/carrier_nodes/carrier_node_merge_fixture.sql
     prev=""
@@ -745,7 +745,7 @@ else
 fi
 
 echo
-echo "SUITE 12 of 12: exchange buildings attributed by the BDC DSL filer"
+echo "SUITE 12 of 13: exchange buildings attributed by the BDC DSL filer"
 if fresh_db; then
     attrfix=$(mktemp)
     "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_bdc_attr_fixture.py > "$attrfix"
@@ -773,6 +773,106 @@ if fresh_db; then
         echo "  FAIL attributed buildings: got $got"
         status=1
     fi
+else
+    status=1
+fi
+
+echo
+echo "SUITE 13 of 13: the ITDK router topology around the devices"
+if fresh_db; then
+    step "fixture, the merge devices" geo/carrier_nodes/carrier_node_merge_fixture.sql
+    step "node inputs, with the last hop of each device" geo/carrier_nodes/carrier_node_inputs.sql
+    P -q -c "CREATE TABLE itdk_iface_tbl (address inet PRIMARY KEY, node_id text NOT NULL)" \
+         -c "INSERT INTO itdk_iface_tbl VALUES ('10.0.0.2', 'N1'), ('10.0.0.30', 'N2'), ('10.0.0.31', 'N3'), ('10.0.0.11', 'N4'), ('10.9.0.1', 'N5')" >/dev/null 2>&1
+    tdir=$(mktemp -d)
+    {
+        echo '# found 4 links, a fixture'
+        echo 'link L1:  N1:10.0.0.2 N2:10.0.0.30'
+        echo 'link L2:  N1:10.0.0.2 N50:192.0.2.1 N51'
+        echo 'link L3:  N3:10.0.0.31 N52:192.0.2.5'
+        echo 'link L4:  N60:1.1.1.1 N61:1.1.1.2'
+        echo 'link L5:  N3:10.0.0.31 N5:10.9.0.1'
+        echo 'link L6:  N2:10.0.0.30 N54'
+    } | bzip2 > "$tdir/midar-iff-snmp-tnt.links.bz2"
+    printf 'node.AS\tN1\t102\tlasthop\nnode.AS\tN2\t102\trefinement\nnode.AS\tN3\t102\torigins\nnode.AS\tN4\t101\tlasthop\nnode.AS\tN5\t201\tlasthop\nnode.AS\tN50\t7018\torigins\nnode.AS\tN51\t102\trefinement\nnode.AS\tN52\t102\trefinement\nnode.AS\tN54\t7018\torigins\nnode.AS\tN60\t1\torigins\n' \
+        | bzip2 > "$tdir/midar-iff-snmp-tnt.nodes.as.bz2"
+    out=$(python3 geo/carrier_nodes/itdk_topology_load.py selftest 2>&1)
+    if echo "$out" | grep -q "^ITDK TOPOLOGY SELFTEST DONE"; then
+        echo "  ok   topology selftest, the README and real first lines parse"
+    else
+        echo "  FAIL topology selftest"
+        echo "$out" | tail -6 | sed 's/^/        /'
+        status=1
+    fi
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+              python3 geo/carrier_nodes/itdk_topology_load.py load --dir "$tdir" 2>&1)
+        if echo "$out" | grep -q "^ITDK TOPOLOGY LOAD DONE: 11 member rows of 5 links, 9 nodes with an AS" \
+           && [ "$(P -At -c "SELECT string_agg(link_id || '=' || node_id || '=' || coalesce(host(address), '-'), ',' ORDER BY link_id, node_id) FROM itdk_link_member_tbl")" = "L1=N1=10.0.0.2,L1=N2=10.0.0.30,L2=N1=10.0.0.2,L2=N50=192.0.2.1,L2=N51=-,L3=N3=10.0.0.31,L3=N52=192.0.2.5,L5=N3=10.0.0.31,L5=N5=10.9.0.1,L6=N2=10.0.0.30,L6=N54=-" ] \
+           && [ "$(P -At -c "SELECT string_agg(node_id || '=' || asn || '=' || heuristic, ',' ORDER BY node_id) FROM itdk_node_as_tbl")" = "N1=102=lasthop,N2=102=refinement,N3=102=origins,N4=101=lasthop,N5=201=lasthop,N50=7018=origins,N51=102=refinement,N52=102=refinement,N54=7018=origins" ]; then
+            echo "  ok   topology load, $pass run: only links touching our nodes, an anonymous member kept without an address, the AS of our nodes and their neighbours"
+        else
+            echo "  FAIL topology load, $pass run"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/itdk_topology_measure.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
+           && grep -qE '^ a. last hop +[|] +[0-9]+ [|] +3 [|] +2 [|] +1 [|] +1 [|] +1 [|] +100.0 [|] +100.0 [|] +100.0 [|] +0.0$' "$log" \
+           && grep -qE '^ b. not last hop +[|] +[0-9]+ [|] +2 [|] +2 [|] +2 [|] +2 [|] +1 [|] +0.0 [|] +100.0 [|] +50.0 [|] +50.0$' "$log" \
+           && grep -qE '^ lasthop +[|] +3 [|] +0$' "$log" \
+           && grep -qE '^ refinement +[|] +0 [|] +1$' "$log" \
+           && grep -qE '^ origins +[|] +0 [|] +1$' "$log" \
+           && grep -qE '^ b. on no link +[|] +1 [|] +0$' "$log" \
+           && grep -qE '^ d. 1 +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ e. 2 to 3 +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ a. beside a last hop +[|] +1 [|] +0$' "$log" \
+           && grep -qE '^ b. not beside one +[|] +1 [|] +0$' "$log" \
+           && grep -q "ITDK TOPOLOGY MEASURE DONE" "$log"; then
+            echo "  ok   topology measure, $pass run: links, known neighbours, bdrmapIT heuristic, another AS, one link above a last hop"
+        else
+            echo "  FAIL topology measure, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            sed -n '/ITDK TOPOLOGY OF THE DEVICES/,$p' "$log" | head -45 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "COMMENT ON TABLE itdk_node_as_tbl IS 'x. Built by itdk_topology_load.py. INCOMPLETE: a load did not finish.'" >/dev/null 2>&1
+    P -f geo/carrier_nodes/itdk_topology_measure.sql >"$log" 2>&1
+    if grep -q "itdk_node_as_tbl did not come from a finished itdk_topology_load.py load" "$log"; then
+        echo "  ok   topology measure, an unfinished load: stops"
+    else
+        echo "  FAIL topology measure, an unfinished load"
+        tail -4 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE itdk_node_as_tbl" -c "CREATE TABLE itdk_node_as_tbl (x integer)" -c "INSERT INTO itdk_node_as_tbl VALUES (7)" >/dev/null 2>&1
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/itdk_topology_load.py load --dir "$tdir" 2>&1)
+    if echo "$out" | grep -q "^ITDK TOPOLOGY LOAD NOT DONE: these tables exist and were not built by this program: itdk_node_as_tbl. NOTHING WAS DROPPED" \
+       && [ "$(P -At -c "SELECT x FROM itdk_node_as_tbl")" = 7 ] \
+       && [ "$(P -At -c "SELECT count(*) FROM itdk_link_member_tbl")" = 11 ]; then
+        echo "  ok   topology load, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL topology load, a table of the same name it did not build"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE itdk_node_as_tbl" >/dev/null 2>&1
+    printf 'link L9:  N1:10.0.0.2 X2:10.0.0.30\n' | bzip2 > "$tdir/midar-iff-snmp-tnt.links.bz2"
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/itdk_topology_load.py load --dir "$tdir" 2>&1)
+    if echo "$out" | grep -q "^ITDK TOPOLOGY LOAD NOT DONE: 1 link lines naming our nodes could not be parsed" \
+       && [ "$(P -At -c "SELECT obj_description('itdk_link_member_tbl'::regclass, 'pg_class') LIKE '%INCOMPLETE%'")" = t ]; then
+        echo "  ok   topology load, a links file in another format: stops, and the tables are marked incomplete"
+    else
+        echo "  FAIL topology load, a links file in another format"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    rm -rf "$tdir"
 else
     status=1
 fi
