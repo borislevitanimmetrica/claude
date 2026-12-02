@@ -186,8 +186,16 @@ section uses only columns already proven to exist by a successful run.
   their nodes.geo location; they are candidates, not yet devices. boris:
   their lat/lon is never building-precise, so an address of a nearby
   headend, CO or wire closet must be attached.
-- boris 2026-12-01: a range whose registrant is not a carrier is out of
-  scope, even where a carrier AS routes it. No name sheets are needed.
+- boris 2026-12-01, said three times: for the ITDK-BDC integration ANY
+  non-carrier registrant removes the range from consideration at the start,
+  even if another registrant is a carrier. Do not list, count or ask about
+  non-carrier names. step6_ip_node.sql keeps a range only when its AS is an
+  approved carrier AS and its ip-api isp and org each share a distinctive
+  word with that carrier's names. No name sheets.
+- VERIFIED 2026-12-01: the 18 ITDK lasthop nodes of Verizon in Cambridge, MA
+  were customer addresses (myvzw.com, pool-*.bstnma.east.verizon.net), 17
+  with only the ifaces flag D. An ITDK lasthop node is a router only if an
+  address of it has flag T.
 
 ## ZIP model and steps 6 and 7 (boris rulings)
 

@@ -8,15 +8,16 @@ decisively localises IP addresses to A or B or both, we can live with
 --devices all ... But scatter of unrelated geographies in ip-api.com (such
 as long-distance links) for A would invalidate --devices all."
 
-THE SITES are every node of the carrier in the city from the merge,
-headend_node_tbl, and, when itdk_lasthop_load.py has run, every ITDK lasthop
-router of the carrier that nodes.geo puts in the city. A merge node is in
-the city when its building address names it, or one of its devices does.
+THE SITES are every node of the carrier in the merge, headend_node_tbl,
+within --radius-km of a point. Selection was by city name first, and on
+boris's data it matched Cambridge, Maryland, for Cambridge, MA. The default
+point, 42.3687, -71.0863, is where ITDK nodes.geo puts Cambridge, MA on his
+data. ITDK lasthop nodes are not sites: those 18 in Cambridge proved to be
+customer addresses, Verizon Wireless and FiOS pools, not routers.
 
 THE ADDRESSES of a site, up to --per-site of them:
-  merge node     its devices, then the other interfaces ITDK knows on the
-                 same routers (itdk_link_member_tbl), when loaded
-  ITDK router    its interfaces from itdk_lasthop_iface_tbl
+  its devices, then the other interfaces ITDK knows on the same routers
+  (itdk_link_member_tbl), when loaded
 Each goes to ip-api.com in batches of up to 100, which the free service
 allows 15 times a minute. Nothing is written to the database.
 
@@ -26,9 +27,10 @@ land within 2, 10 and 50 km of it, how many land nearest another listed
 site, and how many land more than 50 km from every listed site, which is
 the scatter boris's test looks for.
 
-Usage, defaults Verizon (provider 131425) in Cambridge, MA, 10 per site:
+Usage, defaults Verizon (provider 131425), 6 km around Cambridge, MA, 10
+addresses per node:
     python3 /home/boris/geo/src/claude/geo/carrier_nodes/ipapi_router_test.py
-    python3 /home/boris/geo/src/claude/geo/carrier_nodes/ipapi_router_test.py --provider 131425 --city Cambridge --state MA --per-site 10
+    python3 /home/boris/geo/src/claude/geo/carrier_nodes/ipapi_router_test.py --provider 131425 --lat 42.3687 --lon -71.0863 --radius-km 6 --per-site 10
 Ends in one line beginning IPAPI ROUTER TEST DONE or ... NOT DONE.
 """
 
@@ -128,33 +130,38 @@ def ipapi(addrs):
 def main():
     ap = argparse.ArgumentParser(description="ip-api.com test of a carrier's sites in one city")
     ap.add_argument("--provider", type=int, default=131425)
-    ap.add_argument("--city", default="Cambridge")
-    ap.add_argument("--state", default="MA")
+    ap.add_argument("--lat", type=float, default=42.3687)
+    ap.add_argument("--lon", type=float, default=-71.0863)
+    ap.add_argument("--radius-km", type=float, default=6.0)
     ap.add_argument("--per-site", type=int, default=10)
     a = ap.parse_args()
     if not 1 <= a.per_site <= 100:
         not_done("--per-site must be between 1 and 100")
+    if not 0 < a.radius_km <= 50:
+        not_done("--radius-km must be over 0 and at most 50")
     for rel, own in (("headend_node_tbl", "carrier_node_merge.py"),
-                     ("headend_node_member_tbl", "carrier_node_merge.py"),
-                     ("headend_node_device_tbl", "carrier_node_inputs.sql")):
+                     ("headend_node_member_tbl", "carrier_node_merge.py")):
         if not exists(rel, own):
             not_done(rel + " is missing or was not built by " + own,
                      "python3 /home/boris/geo/src/claude/geo/carrier_nodes/carrier_node_merge.py")
-    P, C, S = a.provider, lit(a.city), lit(a.state)
+    P = a.provider
     dev_ip = "CASE WHEN m.member_kind = 'device' THEN m.member_id::inet END"
+    dist = ("6371 * sqrt(pow(radians(n.lat - %r), 2) + pow(radians(((n.lon - %r + 540) - "
+            "floor((n.lon - %r + 540) / 360) * 360) - 180) * cos(radians((n.lat + %r) / 2)), 2))"
+            % (a.lat, a.lon, a.lon, a.lat))
 
     sites = {}
     for r in psql_rows(
             "SELECT n.node_id, n.merge_group, n.basis, n.lat, n.lon, "
-            "coalesce(nullif(n.street_line, ''), n.locality, '') FROM headend_node_tbl n "
-            "WHERE n.provider_id = %d AND (lower(coalesce(n.locality, '')) = lower(%s) "
-            "OR n.street_line ILIKE '%%, ' || %s || ', ' || %s || '%%' "
-            "OR EXISTS (SELECT 1 FROM headend_node_member_tbl m JOIN headend_node_device_tbl d "
-            "ON d.provider_id = m.provider_id AND d.node_ip = %s "
-            "WHERE m.node_id = n.node_id AND lower(d.city) = lower(%s) AND d.region_eff = %s)) "
-            "ORDER BY n.node_id" % (P, C, C, S, dev_ip, C, S), "finding the merge nodes"):
+            "coalesce(nullif(concat_ws(', ', nullif(n.street_line, ''), nullif(n.locality, ''), "
+            "nullif(n.state, '')), ''), 'no street address'), "
+            "n.devices, round((%s)::numeric, 2) FROM headend_node_tbl n "
+            "WHERE n.provider_id = %d AND n.lat BETWEEN %r AND %r AND %s <= %r "
+            "ORDER BY 8, n.node_id" % (dist, P, a.lat - 0.5, a.lat + 0.5, dist, a.radius_km),
+            "finding the merge nodes"):
         sites["node " + r[0]] = {"lat": float(r[3]), "lon": float(r[4]),
-                                 "label": "%s %s %s" % (r[1], r[2], r[5]), "addrs": []}
+                                 "label": "%s %s, %s devices, %s km from the point: %s"
+                                          % (r[1], r[2], r[6], r[7], r[5]), "addrs": []}
     if sites:
         ids = ",".join(k.split()[1] for k in sites)
         sib = ""
@@ -169,28 +176,9 @@ def main():
             s = sites["node " + r[0]]
             if r[1] not in s["addrs"] and len(s["addrs"]) < a.per_site:
                 s["addrs"].append(r[1])
-    itdk = exists("itdk_lasthop_node_tbl", "itdk_lasthop_load.py")
-    if itdk:
-        for r in psql_rows(
-                "SELECT n.node_id, n.method, n.lat, n.lon FROM itdk_lasthop_node_tbl n "
-                "WHERE n.country = 'US' AND lower(n.city) = lower(%s) AND n.region = %s AND n.lat IS NOT NULL "
-                "AND n.asn IN (SELECT asn FROM asn_bdc_brand_map_tbl WHERE decision = 'brand' "
-                "AND bdc_provider_id = %d) ORDER BY n.node_id" % (C, S, P), "finding the ITDK routers"):
-            sites["itdk " + r[0]] = {"lat": float(r[2]), "lon": float(r[3]),
-                                     "label": "ITDK lasthop router, located by " + r[1], "addrs": []}
-        for r in psql_rows(
-                "SELECT i.node_id, host(i.address) FROM itdk_lasthop_iface_tbl i "
-                "JOIN itdk_lasthop_node_tbl n USING (node_id) WHERE n.country = 'US' "
-                "AND lower(n.city) = lower(%s) AND n.region = %s AND n.lat IS NOT NULL "
-                "AND n.asn IN (SELECT asn FROM asn_bdc_brand_map_tbl WHERE decision = 'brand' "
-                "AND bdc_provider_id = %d) ORDER BY 1, 2" % (C, S, P), "reading the ITDK addresses"):
-            s = sites["itdk " + r[0]]
-            if len(s["addrs"]) < a.per_site:
-                s["addrs"].append(r[1])
     if not sites:
-        not_done("no node of provider %d is in %s, %s%s" % (P, a.city, a.state,
-                 "" if itdk else ", and the ITDK lasthop routers are not loaded"),
-                 "check the provider id, city and state")
+        not_done("no node of provider %d is within %.1f km of %.4f, %.4f"
+                 % (P, a.radius_km, a.lat, a.lon), "check the provider id, or widen --radius-km")
     names = {}
     if exists("carrier_node_tbl"):
         allips = sorted({x for s in sites.values() for x in s["addrs"]})
@@ -201,18 +189,18 @@ def main():
                 names[r[0]] = r[1]
 
     addrs = sorted({x for s in sites.values() for x in s["addrs"]})
-    print("%d sites of provider %d in %s, %s, %d addresses to ask ip-api.com about%s"
-          % (len(sites), P, a.city, a.state, len(addrs),
-             "" if itdk else "; ITDK lasthop routers not loaded, so merge nodes only"), flush=True)
+    print("%d nodes of provider %d within %.1f km of %.4f, %.4f, %d addresses to ask ip-api.com about"
+          % (len(sites), P, a.radius_km, a.lat, a.lon, len(addrs)), flush=True)
     for k in sites:
-        print("  %-12s %.5f %.5f  %-60s %d addresses" % (k, sites[k]["lat"], sites[k]["lon"],
-                                                         sites[k]["label"][:60], len(sites[k]["addrs"])))
-    print("  distance between sites, km:")
+        print("  %-10s %.5f %.5f  %2d addresses  %s" % (k, sites[k]["lat"], sites[k]["lon"],
+                                                         len(sites[k]["addrs"]), sites[k]["label"]))
     keys = list(sites)
-    for i, x in enumerate(keys):
-        for y in keys[i + 1:]:
-            print("    %-12s %-12s %7.2f" % (x, y, km(sites[x]["lat"], sites[x]["lon"],
-                                                   sites[y]["lat"], sites[y]["lon"])))
+    if len(keys) <= 12:
+        print("  distance between nodes, km:")
+        for i, x in enumerate(keys):
+            for y in keys[i + 1:]:
+                print("    %-10s %-10s %7.2f" % (x, y, km(sites[x]["lat"], sites[x]["lon"],
+                                                       sites[y]["lat"], sites[y]["lon"])))
     if not addrs:
         not_done("no site has an address to test")
     geo = ipapi(addrs)

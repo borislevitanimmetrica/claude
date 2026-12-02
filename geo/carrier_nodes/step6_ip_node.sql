@@ -9,17 +9,26 @@
 -- only on an ip-api success, and identifies a row by network, so one row is
 -- one range. The precheck stops if a network appears twice.
 --
--- WHICH CARRIER. Both of boris's approved maps are read:
---   ipapi_bdc_name_map_tbl  the ip-api isp name, decision 'brand'
---   asn_bdc_brand_map_tbl   the ASN in the ip-api "as" field, decision
---                           'brand'; it is the map the ITDK devices of the
---                           nodes were attributed by, and one ASN can map to
---                           several carriers
--- Where both name a carrier and the isp name's carrier is not among the
--- ASN's, the range is not placed and is counted. Where only the ASN names
--- carriers and it names several, each is tried, and the range is placed
--- only if exactly one of them has a node within the limit. Both are my
--- choices, not rulings, and the report counts each.
+-- SCOPE, boris 2026-12-01, said three times: for the ITDK-BDC integration,
+-- ANY non-carrier registrant takes the range out of consideration, even
+-- when another registrant of it is a carrier. ip-api gives three: the AS
+-- in "as", the isp and the org. A range is kept only when all three are
+-- carriers:
+--   the AS     is approved as a brand in asn_bdc_brand_map_tbl, which gives
+--              the carrier, or several carriers for one AS
+--   isp, org   each shares a distinctive word with a name of THAT carrier:
+--              its BDC brand names (bdc_carrier_tbl), its brands in the ASN
+--              map, and the AS names ip-api gives for its approved ASes.
+--              Generic words such as communications, inc, cable, fiber do
+--              not count. An empty isp or org is no registrant and passes.
+-- Where the AS names several carriers, only those the isp and org name are
+-- kept. Ranges out of scope are counted in one line and kept nowhere.
+-- The word test is my construction, not a ruling; its known weak point is
+-- a non-carrier sharing a carrier's word, such as Google Cloud and Google
+-- Fiber, and the report lists the in-scope names to check it.
+--
+-- Where several carriers remain, each is tried, and the range is placed
+-- only if exactly one of them has a node within the limit (my choice).
 --
 -- WHICH NODE. In each merge group, broadband and dsl, the nearest node of
 -- the carrier within building_max_km(), 2 km (boris: 2 km throughout). A
@@ -28,7 +37,7 @@
 -- the report only, so the cost of the limit can be seen.
 --
 -- WHAT IT WRITES, both derived, replaced in one transaction:
---   ip_node_range_tbl  one row per eligible range: the carrier found, the
+--   ip_node_range_tbl  one row per range in scope: the carriers, the
 --                      outcome, the nearest node distance
 --   ip_node_tbl        one row per placed range and merge group: its node
 -- Nothing else is changed. An index on headend_node_tbl, the one
@@ -48,7 +57,7 @@ DECLARE
     n_dup   bigint;
 BEGIN
     SELECT string_agg(n, ', ') INTO missing
-    FROM (VALUES ('ip2city_dbiplite_probe_tbl'), ('ipapi_bdc_name_map_tbl'),
+    FROM (VALUES ('ip2city_dbiplite_probe_tbl'), ('bdc_carrier_tbl'),
                  ('asn_bdc_brand_map_tbl'), ('headend_node_tbl')) AS v(n)
     WHERE to_regclass(v.n) IS NULL;
     IF missing IS NOT NULL THEN
@@ -59,10 +68,11 @@ BEGIN
                  ('ip2city_dbiplite_probe_tbl', 'lon'), ('ip2city_dbiplite_probe_tbl', 'isp'),
                  ('ip2city_dbiplite_probe_tbl', 'as'), ('ip2city_dbiplite_probe_tbl', 'mobile_transit'),
                  ('ip2city_dbiplite_probe_tbl', 'status'), ('ip2city_dbiplite_probe_tbl', 'zip'),
-                 ('ipapi_bdc_name_map_tbl', 'ipapi_name'), ('ipapi_bdc_name_map_tbl', 'decision'),
-                 ('ipapi_bdc_name_map_tbl', 'bdc_provider_id'),
+                 ('ip2city_dbiplite_probe_tbl', 'org'),
+                 ('bdc_carrier_tbl', 'provider_id'), ('bdc_carrier_tbl', 'brand_name'),
                  ('asn_bdc_brand_map_tbl', 'asn'), ('asn_bdc_brand_map_tbl', 'decision'),
-                 ('asn_bdc_brand_map_tbl', 'bdc_provider_id')) AS v(t, c)
+                 ('asn_bdc_brand_map_tbl', 'bdc_provider_id'),
+                 ('asn_bdc_brand_map_tbl', 'bdc_brand_name')) AS v(t, c)
     WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns i
                       WHERE i.table_schema = current_schema()
                         AND i.table_name = v.t AND i.column_name = v.c);
@@ -104,43 +114,89 @@ FROM ip2city_dbiplite_probe_tbl GROUP BY 1, 2 ORDER BY 1, 2;
 
 CREATE INDEX IF NOT EXISTS headend_node_pgl_ix ON headend_node_tbl (provider_id, merge_group, lat);
 
+CREATE OR REPLACE FUNCTION step6_name_tokens(raw text) RETURNS text[]
+LANGUAGE sql IMMUTABLE AS $f$
+SELECT ARRAY(SELECT DISTINCT x
+             FROM unnest(regexp_split_to_array(lower(coalesce(raw, '')), '[^a-z0-9]+')) AS x
+             WHERE x <> '' AND x <> ALL (ARRAY[
+                 'inc','llc','l','c','corp','corporation','company','co',
+                 'communications','communication','comm','telecom',
+                 'telecommunications','telephone','tel','networks',
+                 'network','broadband','fiber','fibre','cable','internet',
+                 'services','service','solutions','solution','holdings',
+                 'holding','group','the','of','and','a','an','lp','llp',
+                 'ltd','plc','technologies','technology','tech','systems',
+                 'system','digital','online','media','enterprises',
+                 'enterprise','partners','associates','cooperative',
+                 'coop','utilities','utility','wireless','telephony',
+                 'data','access','link','net','web','global','america',
+                 'american','national','usa','us','incorporated','d','b']))
+$f$;
+COMMENT ON FUNCTION step6_name_tokens(text) IS
+'The distinctive words of a name, for the step 6 test that a registrant is a carrier. Built by step6_ip_node.sql.';
+
 CREATE TEMP TABLE s6_range_tmp AS
 SELECT p.network, p.lat::double precision AS lat, p.lon::double precision AS lon,
-       p.isp, p.zip,
-       CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn
+       p.isp, p.org, p.zip,
+       CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn,
+       btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name
 FROM ip2city_dbiplite_probe_tbl p
 WHERE p.mobile_transit = 'f' AND p.lat IS NOT NULL AND p.lon IS NOT NULL;
 CREATE INDEX ON s6_range_tmp (network);
 ANALYZE s6_range_tmp;
 
-CREATE TEMP TABLE s6_id_tmp AS
-WITH ids AS (
-    SELECT r.network,
-           (SELECT m.bdc_provider_id FROM ipapi_bdc_name_map_tbl m
-            WHERE m.ipapi_name = r.isp AND m.decision = 'brand'
-              AND m.bdc_provider_id IS NOT NULL) AS name_pid,
-           (SELECT array_agg(DISTINCT m.bdc_provider_id ORDER BY m.bdc_provider_id)
-            FROM asn_bdc_brand_map_tbl m
-            WHERE m.asn = r.asn AND m.decision = 'brand'
-              AND m.bdc_provider_id IS NOT NULL) AS asn_pids
-    FROM s6_range_tmp r)
-SELECT network, name_pid, asn_pids,
-       CASE WHEN name_pid IS NULL AND asn_pids IS NULL THEN 'no carrier identified'
-            WHEN name_pid IS NOT NULL AND asn_pids IS NOT NULL
-                 AND NOT name_pid = ANY (asn_pids) THEN 'isp name and ASN name different carriers'
-            WHEN name_pid IS NOT NULL AND asn_pids IS NOT NULL THEN 'isp name and ASN'
-            WHEN name_pid IS NOT NULL THEN 'isp name'
-            WHEN cardinality(asn_pids) = 1 THEN 'ASN'
-            ELSE 'ASN, several carriers' END AS id_source
-FROM ids;
+CREATE TEMP TABLE s6_asn_tmp AS
+SELECT DISTINCT asn, bdc_provider_id AS provider_id FROM asn_bdc_brand_map_tbl
+WHERE decision = 'brand' AND bdc_provider_id IS NOT NULL;
+CREATE INDEX ON s6_asn_tmp (asn);
+ANALYZE s6_asn_tmp;
+
+CREATE TEMP TABLE s6_word_tmp AS
+SELECT DISTINCT provider_id, unnest(step6_name_tokens(name)) AS word FROM (
+    SELECT b.provider_id, b.brand_name AS name FROM bdc_carrier_tbl b
+    WHERE b.provider_id IN (SELECT provider_id FROM s6_asn_tmp)
+    UNION
+    SELECT bdc_provider_id, bdc_brand_name FROM asn_bdc_brand_map_tbl
+    WHERE decision = 'brand' AND bdc_provider_id IS NOT NULL
+    UNION
+    SELECT a.provider_id, r.as_name FROM (SELECT DISTINCT asn, as_name FROM s6_range_tmp) r
+    JOIN s6_asn_tmp a ON a.asn = r.asn) n;
+CREATE INDEX ON s6_word_tmp (provider_id, word);
+ANALYZE s6_word_tmp;
+
+CREATE TEMP TABLE s6_name_tmp AS
+SELECT name, step6_name_tokens(name) AS words
+FROM (SELECT isp AS name FROM s6_range_tmp UNION SELECT org FROM s6_range_tmp) n
+WHERE coalesce(btrim(name), '') <> '';
+CREATE INDEX ON s6_name_tmp (name);
+ANALYZE s6_name_tmp;
 
 CREATE TEMP TABLE s6_cand_tmp AS
-SELECT network, name_pid AS provider_id FROM s6_id_tmp
-WHERE id_source IN ('isp name and ASN', 'isp name')
-UNION
-SELECT network, unnest(asn_pids) FROM s6_id_tmp
-WHERE id_source IN ('ASN', 'ASN, several carriers');
+SELECT r.network, a.provider_id
+FROM s6_range_tmp r
+JOIN s6_asn_tmp a ON a.asn = r.asn
+WHERE (coalesce(btrim(r.isp), '') = '' OR EXISTS (
+          SELECT 1 FROM s6_name_tmp n, unnest(n.words) w
+          JOIN s6_word_tmp k ON k.word = w
+          WHERE n.name = r.isp AND k.provider_id = a.provider_id))
+  AND (coalesce(btrim(r.org), '') = '' OR EXISTS (
+          SELECT 1 FROM s6_name_tmp n, unnest(n.words) w
+          JOIN s6_word_tmp k ON k.word = w
+          WHERE n.name = r.org AND k.provider_id = a.provider_id));
+CREATE INDEX ON s6_cand_tmp (network);
 ANALYZE s6_cand_tmp;
+
+\echo
+\echo ===========================================================
+\echo SCOPE. A range is kept only when its AS, isp and org are all carriers.
+\echo ===========================================================
+\echo
+SELECT count(*) AS fixed_ranges_with_a_location,
+       count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM s6_asn_tmp a WHERE a.asn = r.asn)) AS out_as_not_a_carrier,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM s6_asn_tmp a WHERE a.asn = r.asn)
+                          AND NOT EXISTS (SELECT 1 FROM s6_cand_tmp c WHERE c.network = r.network)) AS out_isp_or_org_not_a_carrier,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM s6_cand_tmp c WHERE c.network = r.network)) AS in_scope
+FROM s6_range_tmp r;
 
 \echo
 \echo The nearest node of each carrier found, in each merge group, out to 25 km.
@@ -168,29 +224,30 @@ WITH nr AS (
            array_agg(DISTINCT provider_id ORDER BY provider_id)
                FILTER (WHERE km <= building_max_km()) AS placed_pids,
            min(km) AS nearest_km
-    FROM s6_near_tmp GROUP BY network)
-SELECT r.network, r.isp, r.asn, r.zip, r.lat, r.lon, i.id_source, nr.nearest_km,
-       CASE WHEN i.id_source IN ('no carrier identified', 'isp name and ASN name different carriers')
-                 THEN i.id_source
-            WHEN nr.network IS NULL THEN 'no node of the carrier within 25 km'
+    FROM s6_near_tmp GROUP BY network),
+cr AS (
+    SELECT network, array_agg(provider_id ORDER BY provider_id) AS carriers
+    FROM s6_cand_tmp GROUP BY network)
+SELECT r.network, r.isp, r.org, r.asn, r.zip, r.lat, r.lon, cr.carriers, nr.nearest_km,
+       CASE WHEN nr.network IS NULL THEN 'no node of the carrier within 25 km'
             WHEN nr.placed_pids IS NULL THEN 'no node of the carrier within building_max_km()'
             WHEN cardinality(nr.placed_pids) > 1 THEN 'nodes of several carriers within building_max_km()'
             ELSE 'placed' END AS outcome,
        CASE WHEN cardinality(nr.placed_pids) = 1 THEN nr.placed_pids[1] END AS provider_id
 FROM s6_range_tmp r
-JOIN s6_id_tmp i ON i.network = r.network
+JOIN cr ON cr.network = r.network
 LEFT JOIN nr ON nr.network = r.network;
 
 BEGIN;
 DROP TABLE IF EXISTS ip_node_tbl;
 DROP TABLE IF EXISTS ip_node_range_tbl;
 CREATE TABLE ip_node_range_tbl AS
-SELECT network, isp, asn, zip, lat, lon, id_source, outcome, provider_id, nearest_km
+SELECT network, isp, org, asn, zip, lat, lon, carriers, outcome, provider_id, nearest_km
 FROM s6_result_tmp;
 ALTER TABLE ip_node_range_tbl ADD PRIMARY KEY (network);
 ALTER TABLE ip_node_range_tbl ADD CHECK ((outcome = 'placed') = (provider_id IS NOT NULL));
 COMMENT ON TABLE ip_node_range_tbl IS
-'Step 6: every fixed ip-api range with a location, the carrier found for it by the approved isp name and ASN maps, the outcome, and the distance to the nearest node of that carrier out to 25 km. Built by step6_ip_node.sql.';
+'Step 6: every fixed ip-api range with a location whose AS, isp and org are all carriers, the carriers it may belong to, the outcome, and the distance to the nearest node of those carriers out to 25 km. Built by step6_ip_node.sql.';
 CREATE TABLE ip_node_tbl AS
 SELECT s.network, s.provider_id, n.merge_group, n.node_id, n.km
 FROM s6_result_tmp s
@@ -206,15 +263,15 @@ ANALYZE ip_node_tbl;
 
 \echo
 \echo ===========================================================
-\echo STEP 6 OUTCOMES, every fixed range with a location.
+\echo STEP 6 OUTCOMES, the ranges in scope.
 \echo ===========================================================
 \echo
-SELECT outcome, id_source, count(*) AS ranges
-FROM ip_node_range_tbl GROUP BY 1, 2 ORDER BY 1, 2;
+SELECT outcome, count(*) AS ranges
+FROM ip_node_range_tbl GROUP BY 1 ORDER BY 1;
 
 \echo
-\echo Distance to the nearest node of the carrier found, any group, for the
-\echo ranges whose carrier was found. The limit is building_max_km().
+\echo Distance to the nearest node of the carrier, any group. The limit is
+\echo building_max_km().
 \echo
 SELECT CASE WHEN nearest_km IS NULL THEN 'h. none within 25 km'
             WHEN nearest_km <= 0.5 THEN 'a. 0 to 0.5 km'
@@ -225,7 +282,6 @@ SELECT CASE WHEN nearest_km IS NULL THEN 'h. none within 25 km'
             ELSE 'f. 10 to 25 km' END AS nearest_node,
        count(*) AS ranges
 FROM ip_node_range_tbl
-WHERE id_source NOT IN ('no carrier identified', 'isp name and ASN name different carriers')
 GROUP BY 1 ORDER BY 1;
 
 \echo
@@ -237,16 +293,25 @@ FROM (SELECT network, string_agg(merge_group, ' and ' ORDER BY merge_group) AS g
 GROUP BY 1 ORDER BY 1;
 
 \echo
-\echo The 20 carriers with the most fixed ranges found.
+\echo The 20 carriers with the most ranges in scope.
 \echo
 SELECT r.provider_id_found,
        (SELECT min(b.brand_name) FROM bdc_carrier_tbl b WHERE b.provider_id = r.provider_id_found) AS a_brand,
        count(*) AS ranges, count(*) FILTER (WHERE r.outcome = 'placed') AS placed,
        round((percentile_cont(0.5) WITHIN GROUP (ORDER BY r.nearest_km))::numeric, 2) AS median_nearest_km
-FROM (SELECT x.*, coalesce(x.provider_id, i.name_pid, i.asn_pids[1]) AS provider_id_found
-      FROM ip_node_range_tbl x JOIN s6_id_tmp i ON i.network = x.network
-      WHERE x.id_source NOT IN ('no carrier identified', 'isp name and ASN name different carriers')) r
+FROM (SELECT x.*, coalesce(x.provider_id, x.carriers[1]) AS provider_id_found FROM ip_node_range_tbl x) r
 GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT 20;
+
+\echo
+\echo To check the word test: the 20 commonest isp and org pairs kept, with
+\echo their carrier. A non-carrier here means the test let it through.
+\echo
+SELECT k.isp, k.org, k.pid AS provider_id,
+       (SELECT min(b.brand_name) FROM bdc_carrier_tbl b WHERE b.provider_id = k.pid) AS a_brand,
+       k.ranges
+FROM (SELECT isp, org, coalesce(provider_id, carriers[1]) AS pid, count(*) AS ranges
+      FROM ip_node_range_tbl GROUP BY 1, 2, 3) k
+ORDER BY k.ranges DESC, k.isp, k.org LIMIT 20;
 
 SELECT to_regclass('node_zcta_tbl') IS NOT NULL AS has_zctas \gset
 \if :has_zctas

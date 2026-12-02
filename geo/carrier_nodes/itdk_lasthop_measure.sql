@@ -44,7 +44,11 @@ $precheck$;
 CREATE TEMP TABLE lh_tmp AS
 SELECT DISTINCT n.node_id, m.bdc_provider_id AS provider_id, n.asn, n.country, n.region, n.city,
        n.lat, n.lon, n.method,
-       (n.country = 'US' AND coalesce(n.city, '') <> '' AND n.lat IS NOT NULL) AS placed
+       (n.country = 'US' AND coalesce(n.city, '') <> '' AND n.lat IS NOT NULL) AS placed,
+       (SELECT CASE WHEN count(i.transit) = 0 THEN 'c. flags unknown'
+                    WHEN bool_or(i.transit) THEN 'a. router, an address seen mid-path'
+                    ELSE 'b. never mid-path, a destination or end host' END
+        FROM itdk_lasthop_iface_tbl i WHERE i.node_id = n.node_id) AS kind
 FROM itdk_lasthop_node_tbl n
 JOIN asn_bdc_brand_map_tbl m ON m.asn = n.asn AND m.decision = 'brand' AND m.bdc_provider_id IS NOT NULL;
 CREATE INDEX ON lh_tmp (node_id);
@@ -66,11 +70,11 @@ LEFT JOIN LATERAL (
         FROM lh_bld_tmp g
         WHERE g.provider_id = l.provider_id AND g.lat BETWEEN l.lat - 0.226 AND l.lat + 0.226) x
     WHERE x.km <= 25 ORDER BY x.km LIMIT 1) b ON true
-WHERE l.placed;
+WHERE l.placed AND l.kind LIKE 'a.%';
 
 CREATE TEMP TABLE lh_pile_tmp AS
 SELECT provider_id, round(lat::numeric, 4) AS la, round(lon::numeric, 4) AS lo, count(*) AS routers
-FROM lh_tmp WHERE placed GROUP BY 1, 2, 3;
+FROM lh_tmp WHERE placed AND kind LIKE 'a.%' GROUP BY 1, 2, 3;
 
 \echo
 \echo ===========================================================
@@ -86,10 +90,19 @@ SELECT count(DISTINCT node_id) AS routers, count(*) AS router_carriers,
 FROM lh_tmp;
 
 \echo
-\echo How the placed ones are located: hoiho reads the router name, ix is an
+\echo By the ifaces flags of their addresses. On the data of boris, the 18 Verizon
+\echo lasthop nodes in Cambridge, MA were customer addresses by PTR, and 17 had
+\echo only the flag D. Only a node with an address seen mid-path (T) is
+\echo taken as a router below: sections b to d count routers only.
+\echo
+SELECT kind, count(*) AS router_carriers, count(*) FILTER (WHERE placed) AS in_us_with_a_city
+FROM lh_tmp GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo How the placed routers are located: hoiho reads the router name, ix is an
 \echo exchange, maxmind geolocates the router address at city level.
 \echo
-SELECT method, count(*) AS router_carriers FROM lh_tmp WHERE placed GROUP BY 1 ORDER BY 2 DESC;
+SELECT method, count(*) AS router_carriers FROM lh_tmp WHERE placed AND kind LIKE 'a.%' GROUP BY 1 ORDER BY 2 DESC;
 
 \echo
 \echo ===========================================================
@@ -117,7 +130,7 @@ FROM lh_near_tmp GROUP BY 1 ORDER BY 1;
 
 \echo
 \echo ===========================================================
-\echo d. THE 20 CARRIERS with the most placed lasthop routers.
+\echo d. THE 20 CARRIERS with the most placed lasthop routers (flag T).
 \echo ===========================================================
 \echo
 SELECT l.provider_id,
@@ -128,7 +141,7 @@ SELECT l.provider_id,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM itdk_lasthop_iface_tbl i JOIN node_asn_wide_tbl w ON w.node_ip = i.address
                                       WHERE i.node_id = l.node_id)) AS already_our_devices
 FROM lh_tmp l LEFT JOIN lh_near_tmp nr ON nr.node_id = l.node_id AND nr.provider_id = l.provider_id
-WHERE l.placed
+WHERE l.placed AND l.kind LIKE 'a.%'
 GROUP BY l.provider_id ORDER BY 3 DESC, 1 LIMIT 20;
 
 \echo

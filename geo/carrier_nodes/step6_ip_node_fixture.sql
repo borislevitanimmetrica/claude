@@ -8,23 +8,28 @@
 -- Added here:
 --   node 5   carrier 900001, dsl, 0.8 km east of node 1
 --   node 6   carrier 900002, broadband, 0.5 km east of node 3
---   isp names  Testco Fiber to 900001, Otherco to 900002, Some Host not a
---              carrier
 --   ASNs       64501 to 900001, 64502 to 900002, 64503 to both
 --
--- RANGES, one per outcome:
+-- RANGES, one per outcome. Every isp is checked against the words of its
+-- AS's carriers: Testco and Otherco, from bdc_carrier_tbl, the ASN map and
+-- the AS names.
 --   10.1.0.0/24  Testco Fiber, AS64501, 0.5 km from node 2     placed, node 2
---   10.1.1.0/24  Testco Fiber, 0.3 km from node 1, 0.5 km from
---                dsl node 5                                     placed, BOTH
---   10.1.2.0/24  Testco Fiber, 3 km from node 2                 beyond the limit
+--   10.1.1.0/24  Testco Fiber, AS64501, 0.3 km from node 1 and
+--                0.5 km from dsl node 5                         placed, BOTH
+--   10.1.2.0/24  Testco Fiber, AS64501, 3 km from node 2        beyond the limit
 --   10.1.3.0/24  Testco Fiber, mobile                           not eligible
---   10.1.4.0/24  unmapped name, AS64501, 1 km from node 4       placed by ASN
---   10.1.5.0/24  Testco Fiber, AS64502                          disagree
---   10.1.6.0/24  unmapped name, AS64503, near nodes 3 and 6     several carriers
---   10.1.7.0/24  unmapped name, AS64503, at node 4              placed, 900001
+--   10.1.4.0/24  Unmapped ISP, AS64501                          OUT: isp not a carrier
+--   10.1.5.0/24  Testco Fiber, AS64502 (Otherco)                OUT: isp not that carrier
+--   10.1.6.0/24  Testco Otherco Joint, AS64503, near nodes 3
+--                and 6                                          several carriers
+--   10.1.7.0/24  Testco, AS64503 (both), at node 4              placed, Testco only
 --   10.1.8.0/24  an ip-api fail, no location                    not eligible
---   10.1.9.0/24  Some Host, at node 2                           no carrier
---   10.1.10.0/24 Testco Fiber, far west                         none in 25 km
+--   10.1.9.0/24  Some Host, no AS                               OUT: AS not a carrier
+--   10.1.10.0/24 Testco Fiber, AS64501, far west                none in 25 km
+--   10.1.11.0/24 Testco Fiber, org Some University, AS64501,
+--                at node 2                                      OUT: org not a carrier
+--   10.1.12.0/24 Acme Fiber Communications, AS64501, whose AS
+--                name is Testco Fiber Communications             OUT: only generic words shared
 -- ---------------------------------------------------------------------------
 
 DO $guard$
@@ -40,14 +45,6 @@ INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis
  (6, 900002, 'broadband', 39.0, -99.9942, 'devices');
 INSERT INTO bdc_carrier_tbl (frn, provider_id, brand_name) VALUES ('0002', 900002, 'Otherco');
 
-CREATE TABLE IF NOT EXISTS ipapi_bdc_name_map_tbl (
-    ipapi_name text PRIMARY KEY, ipapi_name_norm text NOT NULL, decision text NOT NULL,
-    bdc_brand_name text, bdc_provider_id integer, note text,
-    approved_at timestamptz NOT NULL DEFAULT now());
-INSERT INTO ipapi_bdc_name_map_tbl (ipapi_name, ipapi_name_norm, decision, bdc_brand_name, bdc_provider_id) VALUES
- ('Testco Fiber', 'testco fiber', 'brand', 'Testco', 900001),
- ('Otherco', 'otherco', 'brand', 'Otherco', 900002),
- ('Some Host', 'some host', 'not_a_carrier', NULL, NULL);
 INSERT INTO asn_bdc_brand_map_tbl (asn, decision, bdc_provider_id, bdc_brand_name) VALUES
  (64501, 'brand', 900001, 'Testco'), (64502, 'brand', 900002, 'Otherco'),
  (64503, 'brand', 900001, 'Testco'), (64503, 'brand', 900002, 'Otherco');
@@ -58,15 +55,18 @@ ALTER TABLE ip2city_dbiplite_probe_tbl
     ADD COLUMN IF NOT EXISTS mobile_transit varchar(1),
     ADD COLUMN IF NOT EXISTS status text,
     ADD COLUMN IF NOT EXISTS zip text;
-INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, "as", status, mobile_transit, lat, lon, zip) VALUES
- ('10.1.0.0/24',  'Testco Fiber', 'AS64501 Testco', 'success', 'f', 39.0, -103.7942, '80001'),
- ('10.1.1.0/24',  'Testco Fiber', NULL,             'success', 'f', 39.0, -104.0965, '80777'),
- ('10.1.2.0/24',  'Testco Fiber', NULL,             'success', 'f', 39.0, -103.7653, '80001'),
- ('10.1.3.0/24',  'Testco Fiber', NULL,             'success', 'm', 39.0, -103.8000, '80001'),
- ('10.1.4.0/24',  'Unmapped ISP', 'AS64501 Testco', 'success', 'f', 39.0, -103.4884, NULL),
- ('10.1.5.0/24',  'Testco Fiber', 'AS64502 Other',  'success', 'f', 39.0, -103.8000, NULL),
- ('10.1.6.0/24',  'Unmapped ISP', 'AS64503 Both',   'success', 'f', 39.0, -99.9977, NULL),
- ('10.1.7.0/24',  'Unmapped ISP', 'AS64503 Both',   'success', 'f', 39.0, -103.5000, NULL),
- ('10.1.8.0/24',  NULL,           NULL,             'fail',    NULL, NULL, NULL, NULL),
- ('10.1.9.0/24',  'Some Host',    NULL,             'success', 'f', 39.0, -103.8000, NULL),
- ('10.1.10.0/24', 'Testco Fiber', NULL,             'success', 'f', 39.0, -110.0000, NULL);
+ALTER TABLE ip2city_dbiplite_probe_tbl ADD COLUMN IF NOT EXISTS org text;
+INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_transit, lat, lon, zip) VALUES
+ ('10.1.0.0/24',  'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7942, '80001'),
+ ('10.1.1.0/24',  'Testco Fiber', 'Testco Holdings', 'AS64501 Testco', 'success', 'f', 39.0, -104.0965, '80777'),
+ ('10.1.2.0/24',  'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7653, '80001'),
+ ('10.1.3.0/24',  'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'm', 39.0, -103.8000, '80001'),
+ ('10.1.4.0/24',  'Unmapped ISP', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.4884, NULL),
+ ('10.1.5.0/24',  'Testco Fiber', NULL, 'AS64502 Other',  'success', 'f', 39.0, -103.8000, NULL),
+ ('10.1.6.0/24',  'Testco Otherco Joint', NULL, 'AS64503 Both', 'success', 'f', 39.0, -99.9977, NULL),
+ ('10.1.7.0/24',  'Testco', NULL, 'AS64503 Both',   'success', 'f', 39.0, -103.5000, NULL),
+ ('10.1.8.0/24',  NULL,           NULL, NULL,             'fail',    NULL, NULL, NULL, NULL),
+ ('10.1.9.0/24',  'Some Host',    NULL, NULL,             'success', 'f', 39.0, -103.8000, NULL),
+ ('10.1.10.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -110.0000, NULL),
+ ('10.1.11.0/24', 'Testco Fiber', 'Some University', 'AS64501 Testco', 'success', 'f', 39.0, -103.7942, '80001'),
+ ('10.1.12.0/24', 'Acme Fiber Communications', NULL, 'AS64501 Testco Fiber Communications', 'success', 'f', 39.0, -103.7942, NULL);

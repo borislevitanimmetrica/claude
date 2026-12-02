@@ -16,7 +16,12 @@ takes the AS from the destinations traced through them (the README, and the
 bdrmapIT slides, Phase 1: Last Hop Routers). That is ITDK's own mark of the
 last router before the destinations, and it does not depend on a name. It is
 NOT proof the router is customer facing: a trace also ends at an
-aggregation router when everything after it is silent. Only routers that
+aggregation router when everything after it is silent. And many lasthop
+nodes are not routers at all: on boris's data, the 18 Verizon lasthop nodes
+nodes.geo puts in Cambridge, MA were all customer addresses by their PTR
+(myvzw.com and pool-*.bstnma.east.verizon.net), and 17 had only the ifaces
+flag D, a traceroute destination. So the T, D and link flags of the ifaces
+file are kept: a node with a T address appeared mid-path, as a router does. Only routers that
 answered are in it, since a node that never answered has no address for
 MaxMind or Hoiho to locate.
 
@@ -128,7 +133,8 @@ DROP TABLE IF EXISTS itdk_lasthop_node_tbl;
 CREATE TABLE itdk_lasthop_node_tbl (
     node_id text PRIMARY KEY, asn bigint NOT NULL, continent text, country text,
     region text, city text, lat double precision, lon double precision, method text);
-CREATE TABLE itdk_lasthop_iface_tbl (address inet NOT NULL, node_id text NOT NULL);
+CREATE TABLE itdk_lasthop_iface_tbl (address inet NOT NULL, node_id text NOT NULL,
+    transit boolean, destination boolean, on_link boolean);
 COMMENT ON TABLE itdk_lasthop_node_tbl IS """ + marked + """;
 COMMENT ON TABLE itdk_lasthop_iface_tbl IS """ + marked + ";")
 
@@ -184,7 +190,14 @@ COMMENT ON TABLE itdk_lasthop_iface_tbl IS """ + marked + ";")
 
     def iface_rows():
         for line in stream(map_path, map_name, t2, 10000000):
-            pairs = geo.parse_nodes(line) if inverted else [geo.parse_iface(line)]
+            flags = "\\N\t\\N\t\\N"
+            if inverted:
+                pairs = geo.parse_nodes(line)
+            else:
+                pairs = [geo.parse_iface(line)]
+                f = line.split()[1:]
+                flags = "%s\t%s\t%s" % ("t" if "T" in f else "f", "t" if "D" in f else "f",
+                                         "t" if any(x[:1] == "L" for x in f) else "f")
             for p in pairs:
                 if p is None:
                     continue
@@ -195,9 +208,10 @@ COMMENT ON TABLE itdk_lasthop_iface_tbl IS """ + marked + ";")
                 if not first.isdigit() or int(first) >= 224:
                     continue
                 kept["n"] += 1
-                yield "%s\t%s\n" % (p[0], p[1])
+                yield "%s\t%s\t%s\n" % (p[0], p[1], flags)
 
-    geo.psql_copy("\\copy itdk_lasthop_iface_tbl (address, node_id) FROM STDIN", iface_rows())
+    geo.psql_copy("\\copy itdk_lasthop_iface_tbl (address, node_id, transit, destination, "
+                  "on_link) FROM STDIN", iface_rows())
     print("  %d addresses, %.1f min" % (kept["n"], (time.monotonic() - t2) / 60), flush=True)
 
     geo.psql("-qc", """
@@ -206,7 +220,7 @@ CREATE INDEX itdk_lasthop_iface_addr_ix ON itdk_lasthop_iface_tbl (address);
 ANALYZE itdk_lasthop_node_tbl;
 ANALYZE itdk_lasthop_iface_tbl;
 COMMENT ON TABLE itdk_lasthop_node_tbl IS 'ITDK 2025-08 nodes that bdrmapIT tagged lasthop, a router where traceroutes ended, whose AS is an approved carrier AS in asn_bdc_brand_map_tbl, with the nodes.geo location. Candidates for customer-facing routers, not proof of it. """ + OWN + """';
-COMMENT ON TABLE itdk_lasthop_iface_tbl IS 'The interface addresses of the nodes in itdk_lasthop_node_tbl, from the ITDK address-to-node file. """ + OWN + """';""")
+COMMENT ON TABLE itdk_lasthop_iface_tbl IS 'The interface addresses of the nodes in itdk_lasthop_node_tbl, from the ITDK address-to-node file. transit, destination and on_link are the T, D and link fields of the ifaces file; NULL when the nodes file was used, which has none. """ + OWN + """';""")
     print("ITDK LASTHOP LOAD DONE: %d lasthop nodes in carrier ASes, %d located, %d addresses. Next: "
           "psql -X -P pager=off -f %s" % (len(nodes), located, kept["n"],
                                           geo.script("itdk_lasthop_measure.sql")))

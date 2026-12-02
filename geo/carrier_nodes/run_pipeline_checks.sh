@@ -436,38 +436,23 @@ elif fresh_db; then
     step "fixture, one ip-api range per step 6 outcome" geo/carrier_nodes/step6_ip_node_fixture.sql
     step "step 6, ranges to nodes" geo/carrier_nodes/step6_ip_node.sql
     step "step 6, ranges to nodes AGAIN" geo/carrier_nodes/step6_ip_node.sql
-    if grep -qE '^ a. ip-api ZIP among them +[|] +1$' "$log" \
+    if grep -qE '^ +11 [|] +1 [|] +4 [|] +6$' "$log" \
+       && grep -qE '^ a. ip-api ZIP among them +[|] +1$' "$log" \
        && grep -qE '^ b. ip-api ZIP not among them +[|] +1$' "$log" \
-       && grep -qE '^ c. ip-api gave no ZIP +[|] +2$' "$log" \
-       && grep -qE '^ b. 1 +[|] +3$' "$log" \
+       && grep -qE '^ c. ip-api gave no ZIP +[|] +1$' "$log" \
+       && grep -qE '^ b. 1 +[|] +2$' "$log" \
        && grep -qE '^ c. 2 to 3 +[|] +1$' "$log" \
        && grep -qE '^ broadband and dsl +[|] +1$' "$log" \
-       && grep -qE '^ success +[|] f +[|] +9 [|] +9$' "$log"; then
-        echo "  ok   step 6 report: ZIP comparison, ZCTAs per range, a range in both groups, the probe table by tier"
+       && grep -qE '^ Testco Fiber +[|] Testco Holdings +[|] +900001 [|] Testco +[|] +1$' "$log" \
+       && ! grep -q "Some University\|Unmapped ISP\|Some Host\|Acme" "$log" \
+       && grep -qE '^ success +[|] f +[|] +11 [|] +11$' "$log"; then
+        echo "  ok   step 6 report: scope keeps only ranges whose AS, isp and org are carriers, ZIP comparison, ZCTAs per range, both groups"
     else
         echo "  FAIL step 6 report"
         tail -40 "$log" | sed 's/^/        /'
         status=1
     fi
     step "assertions, every step 6 outcome, both groups, the nearest distance" geo/carrier_nodes/step6_ip_node_assert.sql
-    P -q -c "UPDATE ip2city_dbiplite_probe_tbl SET org = 'Some University' WHERE network = '10.1.0.0/24'" -c "UPDATE ip2city_dbiplite_probe_tbl SET org = 'Testco Fiber' WHERE network = '10.1.1.0/24'" >/dev/null 2>&1
-    for pass in first again; do
-        P -P pager=off -f geo/carrier_nodes/step6_registrant_measure.sql >"$log" 2>&1
-        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
-           && grep -qE '^ a. org empty +[|] +7 [|] +2 [|] +1$' "$log" \
-           && grep -qE '^ b. org equals isp +[|] +1 [|] +1 [|] +0$' "$log" \
-           && grep -qE '^ c. org names someone else +[|] +1 [|] +1 [|] +0$' "$log" \
-           && grep -qE '^ Testco Fiber +[|] Some University +[|] AS64501 Testco +[|] +1$' "$log" \
-           && grep -qE '^ Some Host +[|] +[|] +[|] +1$' "$log" \
-           && grep -q "STEP 6 REGISTRANT MEASURE DONE" "$log"; then
-            echo "  ok   registrant measure, $pass run: org empty, equal to isp, or someone else, by outcome"
-        else
-            echo "  FAIL registrant measure, $pass run"
-            tail -40 "$log" | sed 's/^/        /'
-            status=1
-        fi
-    done
-    P -q -c "UPDATE ip2city_dbiplite_probe_tbl SET org = NULL WHERE network IN ('10.1.0.0/24', '10.1.1.0/24')" >/dev/null 2>&1
     P -q -c "INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis) VALUES (7, 900001, 'broadband', 39.0, -104.0884, 'devices'), (8, 900001, 'broadband', 39.0, -103.7653, 'devices'), (9, 900001, 'broadband', 39.0, -103.70, 'devices'), (10, 900002, 'broadband', 39.0, -99.9826, 'devices')" \
          -c "INSERT INTO node_zcta_tbl (node_id, provider_id, merge_group, zcta, technologies, tracts) VALUES (8, 900001, 'broadband', '80001', '{50}', 1), (9, 900001, 'broadband', '80001', '{50}', 1)" \
          -c "INSERT INTO ip_node_tbl (network, provider_id, merge_group, node_id, km) VALUES ('10.2.0.0/24', 900001, 'broadband', 7, 0.1), ('10.2.1.0/24', 900001, 'broadband', 7, 0.2)" >/dev/null 2>&1
@@ -493,60 +478,11 @@ elif fresh_db; then
         fi
     done
     P -q -c "DELETE FROM ip_node_tbl WHERE node_id = 7" -c "DELETE FROM node_zcta_tbl WHERE node_id IN (8, 9)" -c "DELETE FROM headend_node_tbl WHERE node_id IN (7, 8, 9, 10)" >/dev/null 2>&1
-    sdir=$(mktemp -d)
-    P -q -c "CREATE TABLE ipapi_name_candidate_tbl (ipapi_name text, ranges bigint, rank_for_name integer, tier integer, provider_id integer, brand_name text, shared_tokens integer, compact_equal boolean, brand_within_name boolean, name_within_brand boolean)" \
-         -c "INSERT INTO ipapi_name_candidate_tbl VALUES ('Mystery Net', 5, 1, 1, 900001, 'Testco', 1, false, false, false), ('Mystery Net', 5, 2, 2, 900002, 'Otherco', 0, false, false, false)" \
-         -c "INSERT INTO ip_node_range_tbl (network, isp, asn, zip, lat, lon, id_source, outcome, provider_id, nearest_km) VALUES ('10.3.0.0/24', 'Mystery Net', NULL, NULL, 39, -104, 'no carrier identified', 'no carrier identified', NULL, NULL), ('10.3.1.0/24', 'Mystery Net', NULL, NULL, 39, -104, 'no carrier identified', 'no carrier identified', NULL, NULL), ('10.3.2.0/24', 'Lonely ISP', NULL, NULL, 39, -104, 'no carrier identified', 'no carrier identified', NULL, NULL), ('10.3.3.0/24', NULL, NULL, NULL, 39, -104, 'no carrier identified', 'no carrier identified', NULL, NULL)" \
-         -c "INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, \"as\", status, mobile_transit, lat, lon) VALUES ('10.3.0.0/24', 'Mystery Net', 'Mystery Org', 'AS64999 Mystery', 'success', 'f', 39, -104), ('10.3.1.0/24', 'Mystery Net', 'Mystery Org', 'AS64999 Mystery', 'success', 'f', 39, -104), ('10.3.2.0/24', 'Lonely ISP', NULL, NULL, 'success', 'f', 39, -104), ('10.3.9.0/24', 'Lonely ISP', NULL, NULL, 'success', 'm', 39, -104)" >/dev/null 2>&1
-    printf 'ipapi_name\tapproved\nOld Name\t\n' > "$sdir/carrier_name_candidates.tsv"
-    for pass in first again; do
-        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
-              python3 geo/carrier_nodes/step6_name_sheets.py --dir "$sdir" 2>&1)
-        if echo "$out" | grep -q "^NAME SHEETS DONE" \
-           && echo "$out" | grep -q "^  2 names, 3 ranges; 1 names in the candidate sheet, 1 in the unmatched sheet" \
-           && echo "$out" | grep -q "^  1 more such ranges have no ip-api isp name" \
-           && [ "$(cut -f1,2,6,11,12,13,16 "$sdir/carrier_name_candidates.tsv" | tr '\t\n' ':;')" = "ipapi_name:unplaced_fixed_ranges:brand_name:ipapi_org:ipapi_as:zip_capable_ranges:approved;Mystery Net:2:Testco:Mystery Org:AS64999 Mystery:2:;Mystery Net:2:Otherco:Mystery Org:AS64999 Mystery:2:;" ] \
-           && [ "$(cut -f1,2,3,4,8 "$sdir/carrier_name_unmatched.tsv" | tr '\t\n' ':;')" = "ipapi_name:unplaced_fixed_ranges:zip_capable_ranges:dma_only_ranges:bdc_brand_name_you_give;Lonely ISP:1:1:1:;" ] \
-           && [ -f "$sdir/carrier_name_candidates.tsv.prev" ]; then
-            echo "  ok   name sheets, $pass run: only names step 6 could not place, ranked, one row per candidate, the earlier empty sheet kept as .prev"
-        else
-            echo "  FAIL name sheets, $pass run"
-            echo "$out" | tail -8 | sed 's/^/        /'
-            cat "$sdir/carrier_name_candidates.tsv" "$sdir/carrier_name_unmatched.tsv" 2>&1 | head -8 | sed 's/^/        /'
-            status=1
-        fi
-    done
-    python3 -c "import sys; p = sys.argv[1]; r = open(p).read().split(chr(10)); r[1] = r[1] + 'Testco'; open(p, 'w').write(chr(10).join(r))" "$sdir/carrier_name_candidates.tsv"
-    python3 -c "import sys; p = sys.argv[1]; r = open(p).read().split(chr(10)); r[1] = r[1] + 'NOT A CARRIER'; open(p, 'w').write(chr(10).join(r))" "$sdir/carrier_name_unmatched.tsv"
-    before=$(md5sum "$sdir/carrier_name_candidates.tsv" | cut -d' ' -f1)
-    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
-          python3 geo/carrier_nodes/step6_name_sheets.py --dir "$sdir" 2>&1)
-    if echo "$out" | grep -q "^NAME SHEETS NOT DONE: .*carrier_name_candidates.tsv already has 1 answers filled in. NOTHING WAS WRITTEN" \
-       && [ "$(md5sum "$sdir/carrier_name_candidates.tsv" | cut -d' ' -f1)" = "$before" ]; then
-        echo "  ok   name sheets, a sheet with an answer: stops, and overwrites nothing"
-    else
-        echo "  FAIL name sheets, a sheet with an answer"
-        echo "$out" | tail -4 | sed 's/^/        /'
-        status=1
-    fi
-    P -q -c "CREATE OR REPLACE FUNCTION carrier_name_compact(t text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT lower(regexp_replace(t, ''[^A-Za-z0-9]'', '''', ''g''))'" >/dev/null 2>&1
-    sed "s|/home/boris/geo/carrier_name_|$sdir/carrier_name_|g" geo/carrier_nodes/load_name_map.sql > "$sdir/load.sql"
-    P -f "$sdir/load.sql" >"$log" 2>&1
-    got=$(P -At -c "SELECT string_agg(ipapi_name || ':' || decision || ':' || coalesce(bdc_provider_id::text, '-'), ',' ORDER BY ipapi_name) FROM ipapi_bdc_name_map_tbl WHERE ipapi_name IN ('Mystery Net', 'Lonely ISP')")
-    if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && [ "$got" = "Lonely ISP:not_a_carrier:-,Mystery Net:brand:900001" ]; then
-        echo "  ok   name sheets, as filled: load_name_map.sql reads both, a brand and NOT A CARRIER"
-    else
-        echo "  FAIL name sheets, load_name_map.sql on the sheets: got $got"
-        grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
-        status=1
-    fi
-    rm -rf "$sdir"
-    P -q -c "DELETE FROM ipapi_bdc_name_map_tbl WHERE ipapi_name IN ('Mystery Net', 'Lonely ISP')" -c "DELETE FROM ip_node_range_tbl WHERE network <<= '10.3.0.0/16'" -c "DELETE FROM ip2city_dbiplite_probe_tbl WHERE network <<= '10.3.0.0/16'" >/dev/null 2>&1
     P -q -c "DROP TABLE ip_node_tbl" -c "CREATE TABLE ip_node_tbl (x integer)" -c "INSERT INTO ip_node_tbl VALUES (7)" >/dev/null 2>&1
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "these tables exist and were not built by step6_ip_node.sql: ip_node_tbl. NOTHING WAS DROPPED" "$log" \
        && [ "$(P -At -c "SELECT x FROM ip_node_tbl")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 9 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 6 ]; then
         echo "  ok   step 6, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL step 6, a table of the same name it did not build"
@@ -557,7 +493,7 @@ elif fresh_db; then
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "1 networks appear more than once among the fixed ranges with a location" "$log" \
        && [ "$(P -At -c "SELECT to_regclass('ip_node_tbl') IS NULL")" = t ] \
-       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 9 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 6 ]; then
         echo "  ok   step 6, a network twice in the probe table: stops, and builds nothing"
     else
         echo "  FAIL step 6, a network twice in the probe table"
@@ -991,7 +927,7 @@ if fresh_db; then
          -c "INSERT INTO itdk_link_member_tbl VALUES ('L1', 'N1', '10.0.0.1'), ('L1', 'N9', '192.0.2.99'), ('L2', 'N1', '192.0.2.10'), ('L2', 'N8', NULL)" >/dev/null 2>&1
     ldir=$(mktemp -d)
     printf 'node.AS\tN1\t101\tlasthop\nnode.AS\tN2\t101\trefinement\nnode.AS\tN3\t999\tlasthop\nnode.AS\tN4\t102\tlasthop\nnode.AS\tN5\t101\tlasthop\nnode.AS\tN6\t101\tlasthop\nnode.AS\tN7\t201\tlasthop\n' | bzip2 > "$ldir/midar-iff-snmp-tnt.nodes.as.bz2"
-    printf 'node.geo N1:\tNA\tUS\tMA\tNewton\t42.337000\t-71.209200\t\t\thoiho\nnode.geo N2:\tNA\tUS\tMA\tNewton\t42.330000\t-71.200000\t\t\tmaxmind\nnode.geo N3:\tNA\tUS\tMA\tNewton\t42.330000\t-71.200000\t\t\tmaxmind\nnode.geo N4:\tNA\tUS\tMA\tNewton\t42.339000\t-71.230000\t\t\tmaxmind\nnode.geo N6:\tNA\tUS\t\t\t37.751000\t-97.822000\t\t\tmaxmind\nnode.geo N7:\tNA\tUS\tMA\tBrookline\t42.331800\t-71.121200\t\t\tmaxmind\n' | bzip2 > "$ldir/midar-iff-snmp-tnt.nodes.geo.bz2"
+    printf 'node.geo N1:\tNA\tUS\tMA\tNewton\t42.337000\t-71.209200\t\t\thoiho\nnode.geo N2:\tNA\tUS\tMA\tNewton\t42.330000\t-71.200000\t\t\tmaxmind\nnode.geo N3:\tNA\tUS\tMA\tNewton\t42.330000\t-71.200000\t\t\tmaxmind\nnode.geo N4:\tNA\tUS\tMA\tNewton\t42.339000\t-71.230000\t\t\tmaxmind\nnode.geo N5:\tNA\tUS\tMA\tNewton\t42.338000\t-71.200000\t\t\tmaxmind\nnode.geo N6:\tNA\tUS\t\t\t37.751000\t-97.822000\t\t\tmaxmind\nnode.geo N7:\tNA\tUS\tMA\tBrookline\t42.331800\t-71.121200\t\t\tmaxmind\n' | bzip2 > "$ldir/midar-iff-snmp-tnt.nodes.geo.bz2"
     printf 'node N1:  10.0.0.1 192.0.2.10 224.0.0.5\nnode N2:  198.51.100.2\nnode N4:  198.51.100.4\nnode N5:  198.51.100.5\nnode N7:  198.51.100.7\n' | bzip2 > "$ldir/midar-iff-snmp-tnt.nodes.bz2"
     ldir2=$(mktemp -d)
     cp "$ldir/midar-iff-snmp-tnt.nodes.as.bz2" "$ldir/midar-iff-snmp-tnt.nodes.geo.bz2" "$ldir2/"
@@ -999,9 +935,9 @@ if fresh_db; then
     for pass in first again; do
         out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
               python3 geo/carrier_nodes/itdk_lasthop_load.py load --dir "$ldir" 2>&1)
-        if echo "$out" | grep -q "^ITDK LASTHOP LOAD DONE: 5 lasthop nodes in carrier ASes, 4 located, 5 addresses" \
+        if echo "$out" | grep -q "^ITDK LASTHOP LOAD DONE: 5 lasthop nodes in carrier ASes, 5 located, 5 addresses" \
            && echo "$out" | grep -q "heuristics in the file: lasthop 6, refinement 1" \
-           && [ "$(P -At -c "SELECT string_agg(node_id || '=' || asn || '=' || coalesce(city, '-') || '=' || coalesce(method, '-'), ',' ORDER BY node_id) FROM itdk_lasthop_node_tbl")" = "N1=101=Newton=hoiho,N4=102=Newton=maxmind,N5=101=-=-,N6=101==maxmind,N7=201=Brookline=maxmind" ] \
+           && [ "$(P -At -c "SELECT string_agg(node_id || '=' || asn || '=' || coalesce(city, '-') || '=' || coalesce(method, '-'), ',' ORDER BY node_id) FROM itdk_lasthop_node_tbl")" = "N1=101=Newton=hoiho,N4=102=Newton=maxmind,N5=101=Newton=maxmind,N6=101==maxmind,N7=201=Brookline=maxmind" ] \
            && [ "$(P -At -c "SELECT string_agg(node_id || '=' || host(address), ',' ORDER BY node_id, address) FROM itdk_lasthop_iface_tbl")" = "N1=10.0.0.1,N1=192.0.2.10,N4=198.51.100.4,N5=198.51.100.5,N7=198.51.100.7" ]; then
             echo "  ok   lasthop load, $pass run: only lasthop nodes in carrier ASes, their location, their addresses without placeholders"
         else
@@ -1012,9 +948,10 @@ if fresh_db; then
     done
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
           python3 geo/carrier_nodes/itdk_lasthop_load.py load --dir "$ldir2" 2>&1)
-    if echo "$out" | grep -q "^ITDK LASTHOP LOAD DONE: 5 lasthop nodes in carrier ASes, 4 located, 5 addresses" \
-       && [ "$(P -At -c "SELECT string_agg(node_id || '=' || host(address), ',' ORDER BY node_id, address) FROM itdk_lasthop_iface_tbl")" = "N1=10.0.0.1,N1=192.0.2.10,N4=198.51.100.4,N5=198.51.100.5,N7=198.51.100.7" ]; then
-        echo "  ok   lasthop load, from an ifaces file: the same addresses, the placeholder dropped"
+    if echo "$out" | grep -q "^ITDK LASTHOP LOAD DONE: 5 lasthop nodes in carrier ASes, 5 located, 5 addresses" \
+       && [ "$(P -At -c "SELECT string_agg(node_id || '=' || host(address) || '=' || transit::int || destination::int || on_link::int, ',' ORDER BY node_id, address) FROM itdk_lasthop_iface_tbl")" = "N1=10.0.0.1=101,N1=192.0.2.10=101,N4=198.51.100.4=100,N5=198.51.100.5=010,N7=198.51.100.7=100" ] \
+       && [ "$(P -At -c "SELECT count(*) FROM itdk_lasthop_iface_tbl WHERE transit IS NULL")" = 0 ]; then
+        echo "  ok   lasthop load, from an ifaces file, with the T, D and link flags: the same addresses, the placeholder dropped"
     else
         echo "  FAIL lasthop load, from an ifaces file"
         echo "$out" | tail -6 | sed 's/^/        /'
@@ -1024,8 +961,11 @@ if fresh_db; then
     for pass in first again; do
         P -P pager=off -f geo/carrier_nodes/itdk_lasthop_measure.sql >"$log" 2>&1
         if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
-           && grep -qE '^ +5 [|] +5 [|] +3 [|] +1 [|] +1 [|] +4$' "$log" \
+           && grep -qE '^ +5 [|] +5 [|] +4 [|] +0 [|] +1 [|] +4$' "$log" \
            && grep -qE '^ hoiho +[|] +1$' "$log" && grep -qE '^ maxmind +[|] +2$' "$log" \
+           && grep -qE '^ a. router, an address seen mid-path +[|] +3 [|] +3$' "$log" \
+           && grep -qE '^ b. never mid-path, a destination or end host +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ c. flags unknown +[|] +1 [|] +0$' "$log" \
            && grep -qE '^ a. alone +[|] +3 [|] +3$' "$log" \
            && grep -qE '^ a. under 0.5 km +[|] +1$' "$log" \
            && grep -qE '^ b. 0.5 km to the limit +[|] +1$' "$log" \
@@ -1045,29 +985,28 @@ if fresh_db; then
     imock=$!
     sleep 1
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" IPAPI_URL=http://127.0.0.1:18766 \
-          python3 geo/carrier_nodes/ipapi_router_test.py --provider 1 --city Newton --state MA 2>&1)
+          python3 geo/carrier_nodes/ipapi_router_test.py --provider 1 --lat 42.3370 --lon -71.2092 --radius-km 4 2>&1)
     kill "$imock" 2>/dev/null
-    if echo "$out" | grep -q "^IPAPI ROUTER TEST DONE: 5 sites, 4 addresses, 2 more than 50 km from every listed site" \
+    if echo "$out" | grep -q "^IPAPI ROUTER TEST DONE: 4 sites, 3 addresses, 1 more than 50 km from every listed site" \
        && echo "$out" | grep -q "ip-api: rate limited, waiting 2 s" \
-       && [ "$(echo "$out" | grep -c '^SITE ')" = 5 ] \
-       && [ "$(echo "$out" | grep -c '^SITE itdk ')" = 2 ] \
-       && echo "$out" | grep -q "^  3 located: .*within 2 km 2, 10 km 2, 50 km 2; .*over 50 km from every site 1; 2 distinct cities" \
-       && echo "$out" | grep -qE "^  198.51.100.4 +ip-api: reserved range" \
-       && echo "$out" | grep -q "^  2 located: median 1355.6 km from the site; within 2 km 1, 10 km 1, 50 km 1; nearest this site 1, nearest another listed site 0, over 50 km from every site 1" \
+       && [ "$(echo "$out" | grep -c '^SITE node ')" = 4 ] \
+       && echo "$out" | grep -q "^  4 nodes of provider 1 within 4.0 km\|^4 nodes of provider 1 within 4.0 km of 42.3370, -71.2092, 3 addresses" \
+       && echo "$out" | grep -q "^  3 located: median 0.1 km from the site; within 2 km 2, 10 km 2, 50 km 2; nearest this site 2, nearest another listed site 0, over 50 km from every site 1; 2 distinct cities" \
        && echo "$out" | grep -q "^  0 located: median - km" \
+       && ! echo "$out" | grep -q "Brookline" \
        && ! echo "$out" | grep -q "192.0.2.99"; then
-        echo "  ok   ip-api router test: merge nodes and ITDK routers of the city, a device and its sibling interface, a scattered address counted, a failure shown, the 429 retried"
+        echo "  ok   ip-api router test: the carrier nodes within the radius only, a device and its sibling interface, a scattered address counted, the 429 retried"
     else
         echo "  FAIL ip-api router test"
         echo "$out" | tail -40 | sed 's/^/        /'
         status=1
     fi
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" IPAPI_URL=http://127.0.0.1:18766 \
-          python3 geo/carrier_nodes/ipapi_router_test.py --provider 1 --city Nowhere --state MA 2>&1)
-    if echo "$out" | grep -q "^IPAPI ROUTER TEST NOT DONE: no node of provider 1 is in Nowhere, MA"; then
-        echo "  ok   ip-api router test, a city with no site: says so"
+          python3 geo/carrier_nodes/ipapi_router_test.py --provider 1 --lat 38.57 --lon -76.08 --radius-km 6 2>&1)
+    if echo "$out" | grep -q "^IPAPI ROUTER TEST NOT DONE: no node of provider 1 is within 6.0 km of 38.5700, -76.0800"; then
+        echo "  ok   ip-api router test, a point with no node: says so"
     else
-        echo "  FAIL ip-api router test, a city with no site"
+        echo "  FAIL ip-api router test, a point with no node"
         echo "$out" | tail -4 | sed 's/^/        /'
         status=1
     fi
