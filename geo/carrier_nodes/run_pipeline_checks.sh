@@ -622,10 +622,17 @@ if fresh_db; then
               python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
         sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
                     -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
-        if echo "$out" | grep -q "^NODE MERGE DONE: 16 nodes" \
+        if echo "$out" | grep -q "^NODE MERGE DONE: 17 nodes in headend_node_tbl, device rule last carrier hop only" \
+           && echo "$out" | grep -q "^device rule: last carrier hop only" \
+           && echo "$out" | grep -q "NOTICE:  last carrier hops taken from the landmark traces and the range traces" \
+           && echo "$out" | grep -qE '^ operator_named +[|] +10 [|] +4 [|] +3 [|] +1 [|] +1$' \
+           && echo "$out" | grep -qE '^ broadband +[|] not the last carrier hop of any traceroute +[|] +6$' \
+           && [ "$(P -At -c "SELECT string_agg(node_ip::text, ',' ORDER BY node_ip) FROM headend_node_excluded_tbl WHERE reason = 'not the last carrier hop of any traceroute'")" = "10.0.0.30,10.0.0.31,10.0.0.32,10.0.0.33,10.0.0.35,10.0.0.36" ] \
+           && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = '10.0.0.34'")" = 1 ] \
+           && [ "$(P -At -c "SELECT obj_description('headend_node_tbl'::regclass, 'pg_class') LIKE '%Device rule: last carrier hop only.%'")" = t ] \
            && echo "$out" | grep -q "NOTICE:  all 4 merge checks pass" \
            && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +7 [|] +3 [|]' \
-           && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +4 [|] +0 [|] +8 [|]' \
+           && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +5 [|] +0 [|] +9 [|]' \
            && echo "$out" | grep -qE '^ broadband +[|] city centroid +[|] +2 [|] +0 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ dsl +[|] building +[|] +5 [|] +5 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ +1 [|] +0.699 [|] +0.699 [|] +1.299$' \
@@ -634,7 +641,7 @@ if fresh_db; then
            && ! echo "$out" | grep -q "no building of this carrier in that city" \
            && echo "$out" | grep -q "location grade region carries no building information" \
            && echo "$out" | grep -q "city centroid, the sole building of this carrier in that city is over 2.0 km away" \
-           && echo "$out" | grep -q "^merged into 16 nodes, 4 devices left out" \
+           && echo "$out" | grep -q "^merged into 17 nodes, 10 devices left out" \
            && [ "$(P -At -c "SELECT n.basis || ':' || n.locality || ':' || n.lat || ':' || n.lon || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.8') GROUP BY n.node_id")" = "city centroid:Springfield:42.1015:-72.5898:10.0.0.18=city centroid node,10.0.0.8=city centroid node" ] \
            && [ "$(P -At -c "SELECT n.basis || ':' || n.locality || ':' || n.lat || ':' || string_agg(m.member_id || '=' || m.how, ',') FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.21') GROUP BY n.node_id")" = "city centroid:Lexington:42.4135:10.0.0.21=city centroid node" ] \
            && [ "$(P -At -c "SELECT n.basis || ':' || round(n.lon::numeric, 6) || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.19') GROUP BY n.node_id")" = "devices:-71.294727:10.0.0.19=city centroid within the minimum separation of a node,10.0.0.2=device cluster,10.0.0.3=device cluster,10.0.0.4=device cluster" ] \
@@ -645,7 +652,7 @@ if fresh_db; then
            && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w21')")" = "10.0.0.17:device to building,w21:primary building" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w22'")" = 0 ] \
            && { [ -z "$prev" ] || [ "$prev" = "$sig" ]; }; then
-            echo "  ok   node merge, $pass run: 15 nodes, a city centroid node where the carrier has no building, a centroid within the separation of a node joins it without moving it, one beyond it gets its own node, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
+            echo "  ok   node merge, $pass run: 17 nodes, only last carrier hops by a landmark or mtr range trace, a city centroid node where the carrier has no building, a centroid within the separation of a node joins it without moving it, one beyond it gets its own node, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
         else
             echo "  FAIL node merge, $pass run"
             echo "$out" | tail -40 | sed 's/^/        /'
@@ -653,6 +660,61 @@ if fresh_db; then
         fi
         prev="$sig"
     done
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/carrier_node_merge.py --devices all 2>&1)
+    if echo "$out" | grep -q "^NODE MERGE DONE: 23 nodes in headend_node_tbl, device rule all devices" \
+       && echo "$out" | grep -q "^merged into 23 nodes, 4 devices left out" \
+       && ! echo "$out" | grep -q "not the last carrier hop" \
+       && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id LIKE '10.0.0.3_'")" = 7 ]; then
+        echo "  ok   node merge, --devices all: every device again, 23 nodes, 4 left out"
+    else
+        echo "  FAIL node merge, --devices all"
+        echo "$out" | tail -20 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
+    sig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
+                -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
+    if echo "$out" | grep -q "^NODE MERGE DONE: 17 nodes" && [ "$prev" = "$sig" ]; then
+        echo "  ok   node merge, the default again after --devices all: identical to the first run"
+    else
+        echo "  FAIL node merge, the default again after --devices all"
+        echo "$out" | tail -6 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/carrier_node_merge.py --devices some 2>&1)
+    if echo "$out" | grep -q "^NODE MERGE NOT DONE: the only argument is --devices last-hop or --devices all" \
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 17 ]; then
+        echo "  ok   node merge, an unknown argument: stops, and replaces nothing"
+    else
+        echo "  FAIL node merge, an unknown argument"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "ALTER TABLE ip2city_dbiplite_traceroute_tbl DROP COLUMN status" >/dev/null 2>&1
+    P -f geo/carrier_nodes/carrier_node_inputs.sql >"$log" 2>&1
+    if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
+       && grep -q "last carrier hops taken from the landmark traces ONLY" "$log" \
+       && [ "$(P -At -c "SELECT string_agg(DISTINCT last_hop::text, ',') FROM headend_node_device_tbl WHERE node_ip = '10.0.0.34'")" = false ]; then
+        echo "  ok   node inputs, range traces without a status column: landmark traces only, said so"
+    else
+        echo "  FAIL node inputs, range traces without a status column"
+        tail -6 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "ALTER TABLE ovt_places_usa_ip_trace RENAME COLUMN status TO status_x" >/dev/null 2>&1
+    P -f geo/carrier_nodes/carrier_node_inputs.sql >"$log" 2>&1
+    if grep -q "these columns are missing: ovt_places_usa_ip_trace.status" "$log" \
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_device_tbl WHERE node_ip = '10.0.0.34'")" -ge 1 ]; then
+        echo "  ok   node inputs, the landmark traces without status: stops, and replaces nothing"
+    else
+        echo "  FAIL node inputs, the landmark traces without status"
+        tail -6 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "ALTER TABLE ovt_places_usa_ip_trace RENAME COLUMN status_x TO status" >/dev/null 2>&1
     P -q -c "DROP TABLE headend_node_close_pair_tbl" \
          -c "CREATE TABLE headend_node_close_pair_tbl (x integer)" \
          -c "INSERT INTO headend_node_close_pair_tbl VALUES (7)" \
@@ -661,7 +723,7 @@ if fresh_db; then
           python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
     if echo "$out" | grep -q "^NODE MERGE NOT DONE: these tables already exist and were not built by this program: headend_node_close_pair_tbl. NOTHING WAS DROPPED" \
        && [ "$(P -At -c "SELECT x FROM someone_elses_view")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 16 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 17 ]; then
         echo "  ok   node merge, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL node merge, a table of the same name it did not build"

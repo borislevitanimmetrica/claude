@@ -10,6 +10,12 @@
 
 
 \echo
+\echo The device rule this merge was built with.
+\echo
+SELECT substring(obj_description('headend_node_tbl'::regclass, 'pg_class')
+                 FROM 'Device rule: ([^.]+)[.]') AS device_rule;
+
+\echo
 \echo ===========================================================
 \echo THE NODES, by carrier group and basis. A building node holds at least
 \echo one OSM exchange building; a devices node holds devices only.

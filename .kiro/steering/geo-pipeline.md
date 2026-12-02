@@ -159,6 +159,15 @@ section uses only columns already proven to exist by a successful run.
   city, two or more buildings in the city, or a sole building over
   building_max_km() away is still left out.
 
+- boris ruling (c), 2026-12-01, REVERSIBLE: only devices that were the last
+  carrier hop of a traceroute form nodes. A trace counts when geo/main.go
+  classified it 'reached' (named hop nearest the destination after skipping
+  the destination, customer equipment and destination-domain hops), from
+  ovt_places_usa_ip_trace or, where its columns exist, mtr rows of
+  ip2city_dbiplite_traceroute_tbl not ending inside the traced range.
+  'reached-unnamed' does not count. carrier_node_merge.py --devices all
+  restores every device. Buildings are unaffected.
+
 ## ZIP model and steps 6 and 7 (boris rulings)
 
 - No shares or proportions. A ZIP is served by a carrier from its node, and

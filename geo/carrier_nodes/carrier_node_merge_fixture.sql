@@ -54,7 +54,20 @@
 --   d12, d13  cable, 0.756 km apart near 45.66 N, 78.69 W: the pair the
 --             first grid missed, which must become ONE node
 --
--- EXPECTED: broadband carrier 1, 10 nodes: {B1, B2, d1, d11}, {B5},
+-- THE DEVICE RULE, last carrier hop. Every device above is the last hop
+-- of one reached landmark trace. Seven more cable devices, 4 km or more
+-- from everything, test what counts:
+--   10.0.0.30  no trace at all                          not a last hop
+--   10.0.0.31  only an excluded-internal trace          not a last hop
+--   10.0.0.32  only a reached-unnamed trace             not, counted as unnamed
+--   10.0.0.33  only a trace of itself                   not a last hop
+--   10.0.0.34  only a reached mtr-icmp RANGE trace      a last hop
+--   10.0.0.35  only an ip-api range row                 not a last hop
+--   10.0.0.36  a range trace ending inside the range    not a last hop
+-- With --devices all, each forms its own devices node: 23 nodes, 4 left out.
+-- With the default rule, only 10.0.0.34 does: 17 nodes, 10 left out.
+--
+-- EXPECTED, every device: broadband carrier 1, 10 nodes: {B1, B2, d1, d11}, {B5},
 -- {d2, d3, d4, d19}, {d5}, {d10}, {d12, d13}, {C1, C2}, {C3}, {d8, d18},
 -- {d21}.
 -- dsl carrier 1, 5 nodes: {B1}, {B3, d6}, {B4}, {w20, d16}, {w21, d17}.
@@ -156,5 +169,29 @@ INSERT INTO node_asn_wide_tbl (node_ip, lat, lon, city, region_eff, grade, preci
  ('10.0.0.15', 42.5000, -70.93147, 'Andover', 'MA', 'city_fallback', NULL, 101),
  ('10.0.0.16', 42.6334, -71.30400, 'Lowell',  'MA', 'city_fallback', NULL, 103),
  ('10.0.0.17', 43.0000, -71.49400, 'Concord', 'NH', 'site_subcity', NULL, 103),
+ ('10.0.0.30', 42.4500, -71.40000, 'Bedford',     'MA', 'operator_named', NULL, 102),
+ ('10.0.0.31', 42.4700, -71.45000, 'Bedford',     'MA', 'operator_named', NULL, 102),
+ ('10.0.0.32', 42.4900, -71.50000, 'Bedford',     'MA', 'operator_named', NULL, 102),
+ ('10.0.0.33', 42.5100, -71.55000, 'Bedford',     'MA', 'operator_named', NULL, 102),
+ ('10.0.0.34', 42.5300, -71.60000, 'Bedford',     'MA', 'operator_named', NULL, 102),
+ ('10.0.0.35', 42.5500, -71.65000, 'Bedford',     'MA', 'operator_named', NULL, 102),
+ ('10.0.0.36', 42.5700, -71.70000, 'Bedford',     'MA', 'operator_named', NULL, 102),
  ('10.0.0.13', 45.6642126604798, -78.69054144650929, 'Huntsville', 'ON', 'site_subcity', NULL, 102),
  ('10.0.0.14', 45.668966221481966, -78.68357982435695, 'Huntsville', 'ON', 'site_subcity', NULL, 102);
+
+CREATE TABLE IF NOT EXISTS ovt_places_usa_ip_trace (
+    ip inet PRIMARY KEY, last_hop_ip inet, last_hop_hostname text, status text);
+INSERT INTO ovt_places_usa_ip_trace (ip, last_hop_ip, status)
+SELECT '198.18.0.0'::inet + row_number() OVER (ORDER BY node_ip), node_ip, 'reached'
+FROM node_asn_wide_tbl WHERE NOT node_ip <<= '10.0.0.30/31'::inet AND NOT node_ip <<= '10.0.0.32/30'::inet
+                         AND node_ip <> '10.0.0.36'::inet;
+INSERT INTO ovt_places_usa_ip_trace (ip, last_hop_ip, status) VALUES
+ ('198.19.0.1', '10.0.0.31', 'excluded-internal'),
+ ('198.19.0.2', '10.0.0.32', 'reached-unnamed'),
+ ('10.0.0.33', '10.0.0.33', 'reached'),
+ ('198.19.0.3', NULL, 'incomplete');
+ALTER TABLE ip2city_dbiplite_traceroute_tbl ADD COLUMN IF NOT EXISTS status text;
+INSERT INTO ip2city_dbiplite_traceroute_tbl (network, probe_method, last_hop_ip, status) VALUES
+ ('203.0.113.0/24', 'mtr-icmp', '10.0.0.34', 'reached'),
+ ('203.0.114.0/24', 'ip-api', '10.0.0.35', 'reached'),
+ ('10.0.0.36/32', 'mtr-udp', '10.0.0.36', 'reached');

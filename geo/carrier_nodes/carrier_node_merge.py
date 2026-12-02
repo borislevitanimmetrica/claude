@@ -26,6 +26,19 @@ office nodes. boris's rulings, recorded in .kiro/steering/geo-pipeline.md:
     they are closer than the minimum separation; each such pair is recorded
     in headend_node_close_pair_tbl and shown in the report for a ruling.
 
+THE DEVICE RULE, boris ruling c, 2026-12-01, reversible:
+  --devices last-hop   the default. Only devices that were the last carrier
+                       hop of a reached traceroute, headend_node_device_tbl
+                       .last_hop, take part; the others are left out with
+                       the reason "not the last carrier hop of any
+                       traceroute". ITDK and the traces also hold backbone
+                       and aggregation routers, which are not customer
+                       proximate.
+  --devices all        every device, as before the ruling. Rerunning with
+                       this flag restores the earlier merge exactly.
+  The rule in force is written into the headend_node_tbl comment and the
+  last line. Buildings are not affected: an OSM exchange is a CO.
+
 THE STEPS, in each merge group:
   1. Buildings. Each building is a node. Nodes closer than the minimum
      separation are joined, closest pair first. A joined node sits at its
@@ -74,6 +87,7 @@ Ends in one line beginning NODE MERGE DONE or NODE MERGE NOT DONE.
 
 Usage:
     python3 /home/boris/geo/src/claude/geo/carrier_nodes/carrier_node_merge.py
+    python3 /home/boris/geo/src/claude/geo/carrier_nodes/carrier_node_merge.py --devices all
 """
 
 import csv
@@ -162,7 +176,7 @@ CREATE TABLE headend_node_close_pair_tbl (
 """
 
 COMMENTS = """
-COMMENT ON TABLE headend_node_tbl IS 'Headend and central office nodes: carrier devices and OSM exchange buildings merged, per carrier and merge group, broadband (40, 50) or dsl (10). No two nodes of one group are within the minimum separation. Built by carrier_node_merge.py.';
+COMMENT ON TABLE headend_node_tbl IS 'Headend and central office nodes: carrier devices and OSM exchange buildings merged, per carrier and merge group, broadband (40, 50) or dsl (10). No two nodes of one group are within the minimum separation. Device rule: DEVICE_RULE. Built by carrier_node_merge.py.';
 COMMENT ON TABLE headend_node_member_tbl IS 'The buildings and devices in each node of headend_node_tbl, with how each joined. Built by carrier_node_merge.py.';
 COMMENT ON TABLE headend_node_excluded_tbl IS 'Devices left out of the merge, with the reason. Built by carrier_node_merge.py.';
 COMMENT ON TABLE headend_node_close_pair_tbl IS 'Pairs of nodes closer than the minimum separation, kept apart because joining them would put buildings more than the minimum separation apart in one node. building_span_km is that largest distance. For a ruling. Built by carrier_node_merge.py.';
@@ -380,12 +394,22 @@ def check_separation(nodes, sep):
     return kept, bad
 
 
+RULES = {"last-hop": "last carrier hop only", "all": "all devices"}
+
+
 def main():
-    if sys.argv[1:]:
-        not_done("this script takes no arguments")
+    args = sys.argv[1:]
+    mode = "last-hop"
+    if args:
+        if len(args) == 2 and args[0] == "--devices" and args[1] in RULES:
+            mode = args[1]
+        else:
+            not_done("the only argument is --devices last-hop or --devices all",
+                     "run it with no argument for the default, last-hop")
+    print("device rule: " + RULES[mode], flush=True)
     t0 = time.time()
     sys.stdout.write(psql(["-P", "pager=off", "-f", INPUTS],
-                          "building the inputs, carrier_node_inputs.sql"))
+                          "building the inputs, carrier_node_inputs.sql", notices=True))
     sep = float(psql(["-At", "-c", "SELECT min_separation_km FROM step5_config_tbl "
                       "ORDER BY config_id DESC LIMIT 1"], "reading the minimum separation").strip())
     max_km = float(psql(["-At", "-c", "SELECT building_max_km()"],
@@ -412,14 +436,17 @@ def main():
         b["brands"].add(r[5])
         b["techs"].add(int(r[1]))
     for r in rows_of("SELECT provider_id, technology, node_ip, lat, lon, brand_name, "
-                     "city, grade, region_eff FROM headend_node_device_tbl ORDER BY provider_id, node_ip",
+                     "city, grade, region_eff, last_hop FROM headend_node_device_tbl "
+                     "ORDER BY provider_id, node_ip",
                      "reading the devices"):
         g = groups.setdefault((int(r[0]), group_of(int(r[1]))), {"b": {}, "d": {}})
         d = g["d"].setdefault(r[2], {"ip": r[2], "lat": float(r[3]), "lon": float(r[4]),
                                       "brands": set(), "techs": set(), "city": r[6],
-                                      "grade": r[7], "region": r[8]})
+                                      "grade": r[7], "region": r[8], "last_hop": False})
         d["brands"].add(r[5])
         d["techs"].add(int(r[1]))
+        if r[9] == "t":
+            d["last_hop"] = True
     n_dev = sum(len(g["d"]) for g in groups.values())
     n_bld = sum(len(g["b"]) for g in groups.values())
     print("read %d buildings and %d devices in %d carrier merge groups; minimum "
@@ -449,6 +476,11 @@ def main():
         leftover = []
         centroid = []
         for d in sorted(g["d"].values(), key=lambda x: x["ip"]):
+            if mode == "last-hop" and not d["last_hop"]:
+                excluded_rows.append([pid, grp, d["ip"], d["lat"], d["lon"], d["city"] or "",
+                                      d["grade"] or "",
+                                      "not the last carrier hop of any traceroute", d["techs"]])
+                continue
             if d["grade"] in PRECISE:
                 best = None
                 for i in bgrid.near(d["lat"], d["lon"]):
@@ -642,7 +674,7 @@ def main():
               "-c", "\\copy headend_node_close_pair_tbl (provider_id, merge_group, node_a, "
                     "node_b, km, building_span_km) FROM '" + paths["close"]
                     + "' WITH (FORMAT csv, NULL '')",
-              "-c", COMMENTS,
+              "-c", COMMENTS.replace("DEVICE_RULE", RULES[mode]),
               "-f", CHECK], "saving and checking the merge", notices=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -655,8 +687,8 @@ def main():
           % (len(out_nodes), len(out_excl), (time.time() - t0) / 60.0), flush=True)
     sys.stdout.write(psql(["-P", "pager=off", "-f", REPORT],
                           "the report, carrier_node_merge_report.sql", remedy=saved))
-    print("NODE MERGE DONE: %d nodes in headend_node_tbl; step 4 and the sites it "
-          "uses are unchanged" % len(out_nodes))
+    print("NODE MERGE DONE: %d nodes in headend_node_tbl, device rule %s; step 4 "
+          "and the sites it uses are unchanged" % (len(out_nodes), RULES[mode]))
 
 
 if __name__ == "__main__":

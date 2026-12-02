@@ -16,6 +16,26 @@
 -- Only technologies 10, 40 and 50 are kept, the wireline technologies the
 -- footprint and step 4 use. Devices of other technologies are counted, not
 -- kept.
+--
+-- LAST CARRIER HOP. Each device row carries how many traceroutes ended at
+-- it, so the merge can keep only customer-proximate devices (boris ruling
+-- c, 2026-12-01, reversible: carrier_node_merge.py --devices all). A trace
+-- counts when geo/main.go classified it 'reached': last_hop_ip is then the
+-- responding hop nearest the destination after skipping the destination
+-- itself, customer equipment and hops in the destination's own domain, and
+-- it has a hostname. Two sources:
+--   ovt_places_usa_ip_trace         landmark traces, required; a row whose
+--                                   last hop is the traced address itself
+--                                   (written before that was fixed) is not
+--                                   counted
+--   ip2city_dbiplite_traceroute_tbl range traces, probe_method mtr-icmp or
+--                                   mtr-udp only (ip-api rows carry no
+--                                   router), and not a last hop inside the
+--                                   traced range; used only where its
+--                                   columns exist, else a NOTICE says so
+-- 'reached-unnamed' traces are counted separately and do not make a device
+-- a last hop: main.go notes an unnamed hop cannot be tested for customer
+-- ownership. The report counts what including them would add.
 -- ---------------------------------------------------------------------------
 
 \set ON_ERROR_STOP on
@@ -58,7 +78,9 @@ BEGIN
                  ('osm_exchange_addr_fill_tbl', 'status'),
                  ('osm_exchange_addr_fill_tbl', 'locality'),
                  ('osm_exchange_stage_tbl', 'osm_id'),
-                 ('osm_building_attr_tbl', 'attribution')) AS v(t, c)
+                 ('osm_building_attr_tbl', 'attribution'),
+                 ('ovt_places_usa_ip_trace', 'ip'), ('ovt_places_usa_ip_trace', 'last_hop_ip'),
+                 ('ovt_places_usa_ip_trace', 'status')) AS v(t, c)
     WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns i
                       WHERE i.table_schema = current_schema()
                         AND i.table_name = v.t AND i.column_name = v.c);
@@ -87,6 +109,51 @@ BEGIN
     END IF;
 END
 $own$;
+
+DROP TABLE IF EXISTS headend_last_hop_tmp;
+CREATE TEMP TABLE headend_last_hop_tmp (
+    ip inet NOT NULL, landmark_traces integer NOT NULL, range_traces integer NOT NULL,
+    unnamed_traces integer NOT NULL);
+DO $lasthop$
+DECLARE n_cols integer;
+BEGIN
+    SELECT count(*) INTO n_cols FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'ip2city_dbiplite_traceroute_tbl'
+      AND column_name IN ('network', 'last_hop_ip', 'status', 'probe_method');
+    IF n_cols = 4 THEN
+        EXECUTE $q$
+        INSERT INTO headend_last_hop_tmp
+        SELECT ip, sum(l)::integer, sum(r)::integer, sum(u)::integer FROM (
+            SELECT last_hop_ip AS ip, count(*) FILTER (WHERE status = 'reached') AS l, 0 AS r,
+                   count(*) FILTER (WHERE status = 'reached-unnamed') AS u
+            FROM ovt_places_usa_ip_trace
+            WHERE last_hop_ip IS NOT NULL AND last_hop_ip IS DISTINCT FROM ip
+              AND status IN ('reached', 'reached-unnamed')
+            GROUP BY last_hop_ip
+            UNION ALL
+            SELECT last_hop_ip, 0, count(*) FILTER (WHERE status = 'reached'),
+                   count(*) FILTER (WHERE status = 'reached-unnamed')
+            FROM ip2city_dbiplite_traceroute_tbl
+            WHERE last_hop_ip IS NOT NULL AND NOT (last_hop_ip <<= network)
+              AND probe_method IN ('mtr-icmp', 'mtr-udp')
+              AND status IN ('reached', 'reached-unnamed')
+            GROUP BY last_hop_ip) x
+        GROUP BY ip $q$;
+        RAISE NOTICE 'last carrier hops taken from the landmark traces and the range traces';
+    ELSE
+        INSERT INTO headend_last_hop_tmp
+        SELECT last_hop_ip, count(*) FILTER (WHERE status = 'reached'), 0,
+               count(*) FILTER (WHERE status = 'reached-unnamed')
+        FROM ovt_places_usa_ip_trace
+        WHERE last_hop_ip IS NOT NULL AND last_hop_ip IS DISTINCT FROM ip
+          AND status IN ('reached', 'reached-unnamed')
+        GROUP BY last_hop_ip;
+        RAISE NOTICE 'last carrier hops taken from the landmark traces ONLY: ip2city_dbiplite_traceroute_tbl lacks one of network, last_hop_ip, status, probe_method, so range traces were not used';
+    END IF;
+END
+$lasthop$;
+CREATE INDEX ON headend_last_hop_tmp (ip);
+ANALYZE headend_last_hop_tmp;
 
 BEGIN;
 DROP TABLE IF EXISTS headend_node_device_all_tmp;
@@ -130,13 +197,18 @@ WHERE (NOT d.apply_serving_rule
 
 DROP TABLE IF EXISTS headend_node_device_tbl;
 CREATE TABLE headend_node_device_tbl AS
-SELECT node_ip, provider_id, brand_name, technology::smallint AS technology,
-       lat, lon, city, region_eff, grade
-FROM headend_node_device_all_tmp
-WHERE technology IN (10, 40, 50);
+SELECT d.node_ip, d.provider_id, d.brand_name, d.technology::smallint AS technology,
+       d.lat, d.lon, d.city, d.region_eff, d.grade,
+       coalesce(h.landmark_traces, 0) AS landmark_last_hop_traces,
+       coalesce(h.range_traces, 0) AS range_last_hop_traces,
+       coalesce(h.unnamed_traces, 0) AS unnamed_last_hop_traces,
+       coalesce(h.landmark_traces + h.range_traces, 0) > 0 AS last_hop
+FROM headend_node_device_all_tmp d
+LEFT JOIN headend_last_hop_tmp h ON h.ip = d.node_ip
+WHERE d.technology IN (10, 40, 50);
 
 COMMENT ON TABLE headend_node_device_tbl IS
-'One row per ITDK device, carrier, brand and wireline technology, selected as tech_serves_gated.sql selects them, not averaged by city. Built by carrier_node_inputs.sql.';
+'One row per ITDK device, carrier, brand and wireline technology, selected as tech_serves_gated.sql selects them, not averaged by city. last_hop: the last carrier hop of at least one reached landmark or range traceroute. Built by carrier_node_inputs.sql.';
 
 DROP TABLE IF EXISTS headend_node_building_tbl;
 -- match_city is the city used to match city-centroid devices: the address
@@ -205,6 +277,19 @@ FROM headend_node_building_tbl GROUP BY 1 ORDER BY 1;
 \echo Devices by location grade, distinct carrier and device.
 \echo
 SELECT coalesce(grade, 'none') AS grade, count(DISTINCT (provider_id, node_ip)) AS devices
+FROM headend_node_device_tbl GROUP BY 1 ORDER BY 2 DESC;
+
+\echo
+\echo LAST CARRIER HOP, by location grade, distinct carrier and device. Under
+\echo the default device rule only last_hop devices form nodes. with_unnamed
+\echo counts the devices that reached-unnamed traces alone would add.
+\echo
+SELECT coalesce(grade, 'none') AS grade,
+       count(DISTINCT (provider_id, node_ip)) AS devices,
+       count(DISTINCT (provider_id, node_ip)) FILTER (WHERE last_hop) AS last_hop,
+       count(DISTINCT (provider_id, node_ip)) FILTER (WHERE landmark_last_hop_traces > 0) AS by_landmark_trace,
+       count(DISTINCT (provider_id, node_ip)) FILTER (WHERE range_last_hop_traces > 0) AS by_range_trace,
+       count(DISTINCT (provider_id, node_ip)) FILTER (WHERE NOT last_hop AND unnamed_last_hop_traces > 0) AS with_unnamed
 FROM headend_node_device_tbl GROUP BY 1 ORDER BY 2 DESC;
 
 \echo
