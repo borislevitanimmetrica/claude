@@ -177,6 +177,18 @@ section uses only columns already proven to exist by a successful run.
   kept only around our nodes) and itdk_topology_measure.sql measures where
   each device sits. It is a measurement; no topology rule has been ruled.
 
+- VERIFIED 2026-12-01 on the whole 2025-08 ifaces file: of 73,414,904
+  destination-only addresses (flag D, not T), 64,960 (0.09 pct) are on any
+  link; in 73.0.0.0/8, 2 of 2,156,849. ITDK links do not join customers to
+  the router before them. The ITDK-native mark of the last router before
+  destinations is nodes.as heuristic 'lasthop' (bdrmapIT: routers where
+  traceroutes ended). itdk_lasthop_load.py loads those in carrier ASes with
+  their nodes.geo location; they are candidates, not yet devices. boris:
+  their lat/lon is never building-precise, so an address of a nearby
+  headend, CO or wire closet must be attached.
+- boris 2026-12-01: a range whose registrant is not a carrier is out of
+  scope, even where a carrier AS routes it. No name sheets are needed.
+
 ## ZIP model and steps 6 and 7 (boris rulings)
 
 - No shares or proportions. A ZIP is served by a carrier from its node, and
