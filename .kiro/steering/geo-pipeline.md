@@ -209,3 +209,17 @@ section uses only columns already proven to exist by a successful run.
   carrier within building_max_km() in each merge group. boris ruling 3: a
   range within the limit of both a DSL and a broadband node of its carrier
   targets the ZIPs of BOTH.
+
+## Carrier site sources (boris 2026-12-02)
+
+- OSM must not be the sole source for headend, CO or wire closet locations.
+  Xfinity alone has hundreds of headends and thousands of unattended wire
+  cabinets; OSM holds at most a subset.
+- One building can house several carriers: 250 Bent Street, Cambridge, MA
+  02141 has AT&T (Long Lines heritage) and Verizon (the ILEC) in different
+  parts. OSM tags it AT&T only. Verizon also has COs at 150 and 210 Bent
+  Street, and the legacy XO facility at 89 Fulkerson Street, Cambridge, may
+  now route Verizon FiOS as well as the former XO business network.
+- Do not propose dropping a node without first counting the ZIP codes only
+  it serves. "A router in another network" is not a test: every router
+  routes between networks.

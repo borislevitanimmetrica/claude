@@ -1001,6 +1001,45 @@ if fresh_db; then
         echo "$out" | tail -40 | sed 's/^/        /'
         status=1
     fi
+    P -q -c "CREATE TABLE node_zcta_tbl (node_id integer, provider_id integer, merge_group text, zcta text, technologies smallint[], tracts integer)" \
+         -c "COMMENT ON TABLE node_zcta_tbl IS 'fixture. Built by step7_node_zcta.sql.'" \
+         -c "INSERT INTO node_zcta_tbl VALUES (3, 1, 'broadband', '02458', '{50}', 1), (4, 1, 'broadband', '02445', '{50}', 1)" \
+         -c "CREATE TABLE ip_node_range_tbl (network cidr, zip text)" \
+         -c "COMMENT ON TABLE ip_node_range_tbl IS 'fixture. Built by step6_ip_node.sql.'" \
+         -c "INSERT INTO ip_node_range_tbl VALUES ('198.18.7.0/24', '02458'), ('198.18.8.0/31', NULL), ('198.18.9.0/31', NULL)" \
+         -c "CREATE TABLE ip_node_tbl (network cidr, provider_id integer, merge_group text, node_id integer, km double precision)" \
+         -c "COMMENT ON TABLE ip_node_tbl IS 'fixture. Built by step6_ip_node.sql.'" \
+         -c "INSERT INTO ip_node_tbl VALUES ('198.18.7.0/24', 1, 'broadband', 3, 0.1), ('198.18.8.0/31', 1, 'broadband', 4, 0.2), ('198.18.9.0/31', 1, 'broadband', 4, 0.3)" >/dev/null 2>&1
+    python3 geo/carrier_nodes/ipapi_mock.py 18769 &
+    zmock=$!
+    sleep 1
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" IPAPI_URL=http://127.0.0.1:18769 \
+          python3 geo/carrier_nodes/ipapi_node_zip_test.py --nodes 4,3 --ranges-per-node 5 --per-range 2 2>&1)
+    kill "$zmock" 2>/dev/null
+    blk3c=$(echo "$out" | sed -n '/^NODE 3, CUSTOMER/,/^NODE 4/p')
+    if echo "$out" | grep -q "^NODE ZIP TEST DONE: 2 nodes, 9 addresses" \
+       && echo "$out" | grep -q "serves 1 ZCTAs: 02458" \
+       && echo "$out" | grep -q "^  3 located: own set 1, another tested node 0, neither 2, no ZIP 0; 3 distinct ZIPs" \
+       && echo "$blk3c" | grep -q "^  2 located: own set 1, another tested node 1, neither 0, no ZIP 0; 2 distinct ZIPs" \
+       && echo "$blk3c" | grep -q "equals the ZIP stored for the range on 1 of 2" \
+       && echo "$out" | grep -q "^  2 located: own set 1, another tested node 0, neither 1, no ZIP 0" \
+       && echo "$out" | grep -qE "^  198.18.9.1 .*ip-api: reserved range" \
+       && ! echo "$out" | grep -q "198.18.7.0 \|198.18.7.255\|192.0.2.99"; then
+        echo "  ok   node ZIP test: router and customer addresses per node, own set, another node, neither, spread inside each range"
+    else
+        echo "  FAIL node ZIP test"
+        echo "$out" | tail -40 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" IPAPI_URL=http://127.0.0.1:18769 \
+          python3 geo/carrier_nodes/ipapi_node_zip_test.py --nodes 3,99999 2>&1)
+    if echo "$out" | grep -q "^NODE ZIP TEST NOT DONE: these node ids are not in headend_node_tbl: 99999"; then
+        echo "  ok   node ZIP test, an unknown node id: says so"
+    else
+        echo "  FAIL node ZIP test, an unknown node id"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" IPAPI_URL=http://127.0.0.1:18766 \
           python3 geo/carrier_nodes/ipapi_router_test.py --provider 1 --lat 38.57 --lon -76.08 --radius-km 6 2>&1)
     if echo "$out" | grep -q "^IPAPI ROUTER TEST NOT DONE: no node of provider 1 is within 6.0 km of 38.5700, -76.0800"; then

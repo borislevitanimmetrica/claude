@@ -9,9 +9,13 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ANSWERS = {
-    "10.0.0.1": {"city": "Newton", "region": "MA", "lat": 42.3370, "lon": -71.2092, "as": "AS101 P1"},
-    "10.0.0.11": {"city": "Newton", "region": "MA", "lat": 42.3380, "lon": -71.2100, "as": "AS101 P1"},
-    "192.0.2.10": {"city": "Chicago", "region": "IL", "lat": 41.8800, "lon": -87.6300, "as": "AS101 P1"},
+    "10.0.0.1": {"city": "Newton", "region": "MA", "zip": "02458", "lat": 42.3370, "lon": -71.2092, "as": "AS101 P1"},
+    "10.0.0.11": {"city": "Newton", "region": "MA", "zip": "02459", "lat": 42.3380, "lon": -71.2100, "as": "AS101 P1"},
+    "192.0.2.10": {"city": "Chicago", "region": "IL", "zip": "60601", "lat": 41.8800, "lon": -87.6300, "as": "AS101 P1"},
+    "198.18.7.85": {"city": "Newton", "region": "MA", "zip": "02458", "lat": 42.3370, "lon": -71.2092, "as": "AS101 P1"},
+    "198.18.7.170": {"city": "Brookline", "region": "MA", "zip": "02445", "lat": 42.3318, "lon": -71.1212, "as": "AS101 P1"},
+    "198.18.8.0": {"city": "Nowhere", "region": "AK", "zip": "99999", "lat": 61.0, "lon": -150.0, "as": "AS101 P1"},
+    "198.18.8.1": {"city": "Brookline", "region": "MA", "zip": "02445", "lat": 42.3318, "lon": -71.1212, "as": "AS101 P1"},
 }
 STATE = {"calls": 0}
 
