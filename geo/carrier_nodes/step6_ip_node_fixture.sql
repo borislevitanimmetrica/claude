@@ -30,6 +30,12 @@
 --                at node 2                                      OUT: org not a carrier
 --   10.1.12.0/24 Acme Fiber Communications, AS64501, whose AS
 --                name is Testco Fiber Communications             OUT: only generic words shared
+--   10.1.13.0/24 Testco Fiber at node 4, ZIP 80777, no ZCTA     not placed; node 4,
+--                whose only other range has no ZIP, is infrastructure
+--   10.1.14.0/24 Testco Fiber near node 2, ZIP 80777            not placed; node 2
+--                keeps 10.1.0.0/24 at a ZCTA, so is customer proximate
+--   10.1.15.0/24 Testco Fiber at node 3, ZIP 80777              not placed; node 3
+--                is infrastructure, and its tract has no other node in range
 -- ---------------------------------------------------------------------------
 
 DO $guard$
@@ -58,7 +64,7 @@ ALTER TABLE ip2city_dbiplite_probe_tbl
 ALTER TABLE ip2city_dbiplite_probe_tbl ADD COLUMN IF NOT EXISTS org text;
 INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_transit, lat, lon, zip) VALUES
  ('10.1.0.0/24',  'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7942, '80001'),
- ('10.1.1.0/24',  'Testco Fiber', 'Testco Holdings', 'AS64501 Testco', 'success', 'f', 39.0, -104.0965, '80777'),
+ ('10.1.1.0/24',  'Testco Fiber', 'Testco Holdings', 'AS64501 Testco', 'success', 'f', 39.0, -104.0965, '80009-0001'),
  ('10.1.2.0/24',  'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7653, '80001'),
  ('10.1.3.0/24',  'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'm', 39.0, -103.8000, '80001'),
  ('10.1.4.0/24',  'Unmapped ISP', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.4884, NULL),
@@ -69,4 +75,7 @@ INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_
  ('10.1.9.0/24',  'Some Host',    NULL, NULL,             'success', 'f', 39.0, -103.8000, NULL),
  ('10.1.10.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -110.0000, NULL),
  ('10.1.11.0/24', 'Testco Fiber', 'Some University', 'AS64501 Testco', 'success', 'f', 39.0, -103.7942, '80001'),
- ('10.1.12.0/24', 'Acme Fiber Communications', NULL, 'AS64501 Testco Fiber Communications', 'success', 'f', 39.0, -103.7942, NULL);
+ ('10.1.12.0/24', 'Acme Fiber Communications', NULL, 'AS64501 Testco Fiber Communications', 'success', 'f', 39.0, -103.7942, NULL),
+ ('10.1.13.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.5000, '80777'),
+ ('10.1.14.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.8000, '80777-1234'),
+ ('10.1.15.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -100.0000, '80777');

@@ -235,3 +235,12 @@ section uses only columns already proven to exist by a successful run.
   far away is a routing node, not customer proximate (boris 2026-12-03);
   node_role_measure.sql measures this. What to do with such nodes awaits a
   ruling.
+- boris ruling 2, 2026-12-03: a range whose ip-api ZIP has no ZCTA (P.O.
+  box or unique ZIP) is not placed at any node in step 6. A range with no
+  ZIP at all is not covered by the ruling and is placed as before.
+- boris ruling 3, 2026-12-03: a node is infrastructure only when 100 pct of
+  the ranges near it (those with a ZIP) are at ZIPs with no ZCTA. Written to
+  node_role_tbl by step 6, from ranges alone. Ruling 1, whether device
+  addresses also count, is still open, and what happens to an
+  infrastructure node's tracts awaits a ruling after node_role_measure.sql
+  shows the effect.

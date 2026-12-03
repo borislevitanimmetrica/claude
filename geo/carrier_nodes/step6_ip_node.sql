@@ -30,6 +30,19 @@
 -- Where several carriers remain, each is tried, and the range is placed
 -- only if exactly one of them has a node within the limit (my choice).
 --
+-- P.O. BOX ZIPs, boris ruling 2, 2026-12-03: a range whose ip-api ZIP has
+-- no ZCTA is NOT placed. The Census builds ZCTAs from blocks with
+-- addresses, so a P.O. box or unique ZIP has none (verified for 02238 and
+-- 02112), and ip-api giving one means it located the range only to a city.
+-- A ZCTA list is tract_zcta_tbl. A range with no ZIP at all is not covered
+-- by the ruling and is placed as before.
+--
+-- NODE ROLE, boris ruling 3: a node is infrastructure when EVERY range of
+-- its carrier that ip-api puts within building_max_km() of it, and that it
+-- would hold were the ZIP ignored, is at a ZIP with no ZCTA. Ranges with no
+-- ZIP count neither way; a node with none at all has no evidence. Written
+-- to node_role_tbl; nothing is yet removed for it, that awaits a ruling.
+--
 -- WHICH NODE. In each merge group, broadband and dsl, the nearest node of
 -- the carrier within building_max_km(), 2 km (boris: 2 km throughout). A
 -- range within the limit of a node in BOTH groups goes to both (boris
@@ -40,6 +53,8 @@
 --   ip_node_range_tbl  one row per range in scope: the carriers, the
 --                      outcome, the nearest node distance
 --   ip_node_tbl        one row per placed range and merge group: its node
+--   node_role_tbl      one row per node: the ranges near it by kind of ZIP,
+--                      and its role
 -- Nothing else is changed. An index on headend_node_tbl, the one
 -- step4_node.sql creates, is created if absent.
 --
@@ -85,10 +100,14 @@ BEGIN
     END IF;
     SELECT string_agg(c.relname, ', ') INTO missing
     FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace AND s.nspname = current_schema()
-    WHERE c.relname IN ('ip_node_tbl', 'ip_node_range_tbl')
+    WHERE c.relname IN ('ip_node_tbl', 'ip_node_range_tbl', 'node_role_tbl')
       AND coalesce(obj_description(c.oid, 'pg_class'), '') NOT LIKE '%Built by step6_ip_node.sql.%';
     IF missing IS NOT NULL THEN
         RAISE EXCEPTION 'these tables exist and were not built by step6_ip_node.sql: %. NOTHING WAS DROPPED.', missing;
+    END IF;
+    IF coalesce(obj_description(to_regclass('tract_zcta_tbl'), 'pg_class'), '')
+       NOT LIKE '%Built by step7_tract_zcta.sql.%' THEN
+        RAISE EXCEPTION 'tract_zcta_tbl, the list of ZCTAs, is missing or was not built by step7_tract_zcta.sql. Nothing was built.';
     END IF;
     SELECT count(*) INTO n_dup FROM (
         SELECT network FROM ip2city_dbiplite_probe_tbl
@@ -139,7 +158,10 @@ CREATE TEMP TABLE s6_range_tmp AS
 SELECT p.network, p.lat::double precision AS lat, p.lon::double precision AS lon,
        p.isp, p.org, p.zip,
        CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn,
-       btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name
+       btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name,
+       CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN 'no ZIP'
+            WHEN EXISTS (SELECT 1 FROM tract_zcta_tbl z WHERE z.zcta = left(btrim(p.zip), 5)) THEN 'ZCTA'
+            ELSE 'no ZCTA' END AS zip_class
 FROM ip2city_dbiplite_probe_tbl p
 WHERE p.mobile_transit = 'f' AND p.lat IS NOT NULL AND p.lon IS NOT NULL;
 CREATE INDEX ON s6_range_tmp (network);
@@ -228,12 +250,14 @@ WITH nr AS (
 cr AS (
     SELECT network, array_agg(provider_id ORDER BY provider_id) AS carriers
     FROM s6_cand_tmp GROUP BY network)
-SELECT r.network, r.isp, r.org, r.asn, r.zip, r.lat, r.lon, cr.carriers, nr.nearest_km,
+SELECT r.network, r.isp, r.org, r.asn, r.zip, r.zip_class, r.lat, r.lon, cr.carriers, nr.nearest_km,
        CASE WHEN nr.network IS NULL THEN 'no node of the carrier within 25 km'
             WHEN nr.placed_pids IS NULL THEN 'no node of the carrier within building_max_km()'
             WHEN cardinality(nr.placed_pids) > 1 THEN 'nodes of several carriers within building_max_km()'
+            WHEN r.zip_class = 'no ZCTA' THEN 'not placed, its ip-api ZIP has no ZCTA'
             ELSE 'placed' END AS outcome,
-       CASE WHEN cardinality(nr.placed_pids) = 1 THEN nr.placed_pids[1] END AS provider_id
+       CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class <> 'no ZCTA' THEN nr.placed_pids[1] END AS provider_id,
+       CASE WHEN cardinality(nr.placed_pids) = 1 THEN nr.placed_pids[1] END AS near_provider_id
 FROM s6_range_tmp r
 JOIN cr ON cr.network = r.network
 LEFT JOIN nr ON nr.network = r.network;
@@ -241,8 +265,9 @@ LEFT JOIN nr ON nr.network = r.network;
 BEGIN;
 DROP TABLE IF EXISTS ip_node_tbl;
 DROP TABLE IF EXISTS ip_node_range_tbl;
+DROP TABLE IF EXISTS node_role_tbl;
 CREATE TABLE ip_node_range_tbl AS
-SELECT network, isp, org, asn, zip, lat, lon, carriers, outcome, provider_id, nearest_km
+SELECT network, isp, org, asn, zip, zip_class, lat, lon, carriers, outcome, provider_id, nearest_km
 FROM s6_result_tmp;
 ALTER TABLE ip_node_range_tbl ADD PRIMARY KEY (network);
 ALTER TABLE ip_node_range_tbl ADD CHECK ((outcome = 'placed') = (provider_id IS NOT NULL));
@@ -257,9 +282,29 @@ ALTER TABLE ip_node_tbl ADD PRIMARY KEY (network, merge_group);
 CREATE INDEX ip_node_node_ix ON ip_node_tbl (node_id);
 COMMENT ON TABLE ip_node_tbl IS
 'Step 6: each placed range and the nearest node of its carrier within building_max_km() in each merge group; a range near nodes of both groups has both rows (boris ruling 3). Built by step6_ip_node.sql.';
+CREATE TABLE node_role_tbl AS
+WITH near AS (
+    SELECT n.node_id, s.zip_class
+    FROM s6_result_tmp s
+    JOIN s6_near_tmp n ON n.network = s.network AND n.provider_id = s.near_provider_id
+    WHERE n.km <= building_max_km())
+SELECT h.node_id, h.provider_id, h.merge_group,
+       count(*) FILTER (WHERE x.zip_class = 'ZCTA')::integer AS ranges_zcta,
+       count(*) FILTER (WHERE x.zip_class = 'no ZCTA')::integer AS ranges_no_zcta,
+       count(*) FILTER (WHERE x.zip_class = 'no ZIP')::integer AS ranges_no_zip,
+       CASE WHEN count(*) FILTER (WHERE x.zip_class = 'ZCTA') > 0 THEN 'customer proximate'
+            WHEN count(*) FILTER (WHERE x.zip_class = 'no ZCTA') > 0 THEN 'infrastructure'
+            ELSE 'no evidence' END AS role
+FROM headend_node_tbl h
+LEFT JOIN near x ON x.node_id = h.node_id
+GROUP BY h.node_id, h.provider_id, h.merge_group;
+ALTER TABLE node_role_tbl ADD PRIMARY KEY (node_id);
+COMMENT ON TABLE node_role_tbl IS
+'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP has a ZCTA. infrastructure: every such range with a ZIP is at a ZIP with no ZCTA, a P.O. box or unique ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. Built by step6_ip_node.sql.';
 COMMIT;
 ANALYZE ip_node_range_tbl;
 ANALYZE ip_node_tbl;
+ANALYZE node_role_tbl;
 
 \echo
 \echo ===========================================================
@@ -268,6 +313,14 @@ ANALYZE ip_node_tbl;
 \echo
 SELECT outcome, count(*) AS ranges
 FROM ip_node_range_tbl GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo NODE ROLES, boris ruling 3: infrastructure when every range near it with
+\echo a ZIP is at a ZIP with no ZCTA.
+\echo
+SELECT merge_group, role, count(*) AS nodes, sum(ranges_zcta) AS ranges_zcta,
+       sum(ranges_no_zcta) AS ranges_no_zcta, sum(ranges_no_zip) AS ranges_no_zip
+FROM node_role_tbl GROUP BY 1, 2 ORDER BY 1, 2;
 
 \echo
 \echo Distance to the nearest node of the carrier, any group. The limit is
