@@ -1040,6 +1040,41 @@ if fresh_db; then
         echo "$out" | tail -4 | sed 's/^/        /'
         status=1
     fi
+    P -q -c "CREATE TABLE tract_zcta_tbl (tract_geoid text, zcta text, arealand_part bigint, share double precision)" \
+         -c "COMMENT ON TABLE tract_zcta_tbl IS 'fixture. Built by step7_tract_zcta.sql.'" \
+         -c "INSERT INTO tract_zcta_tbl VALUES ('25017000100', '02458', 10, 1), ('25021000100', '02445', 10, 1)" \
+         -c "CREATE TABLE step5_node_site_tbl (provider_id integer, technology smallint, tract_geoid text, node_id integer)" \
+         -c "COMMENT ON TABLE step5_node_site_tbl IS 'fixture. Built by step5_node_assign.py.'" \
+         -c "INSERT INTO step5_node_site_tbl VALUES (1, 50, '25017000100', 3), (1, 50, '25021000100', 4), (1, 50, '25021000200', NULL)" \
+         -c "INSERT INTO ip_node_range_tbl VALUES ('198.18.10.0/31', '02112')" \
+         -c "INSERT INTO ip_node_tbl VALUES ('198.18.10.0/31', 1, 'broadband', 4, 0.1)" \
+         -c "CREATE TABLE node_ipapi_tbl (node_ip inet PRIMARY KEY, hostname text, status text NOT NULL, zip text, lat double precision, lon double precision)" \
+         -c "INSERT INTO node_ipapi_tbl VALUES ('10.0.0.1', NULL, 'success', '02458', 42.337, -71.2092), ('10.0.0.11', NULL, 'success', '02238', 42.37, -71.11), ('10.0.0.2', NULL, 'success', '60601', 41.88, -87.63), ('10.0.0.3', NULL, 'success', '02112', 42.35, -71.06), ('10.0.0.4', NULL, 'fail', NULL, NULL, NULL)" >/dev/null 2>&1
+    wnode=$(P -At -c "SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.2'")
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/node_role_measure.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
+           && grep -qE '^ device +[|] P.O. box +[|] +2 [|] +2$' "$log" \
+           && grep -qE '^ device +[|] distant +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ device +[|] local +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ device +[|] no ZIP +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ range +[|] P.O. box +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ range +[|] local +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ range +[|] no ZIP +[|] +2 [|] +1$' "$log" \
+           && grep -qE '^ 02112 +[|] +1 [|] +1$' "$log" \
+           && grep -qE '^ c. under half +[|] broadband +[|] +1 [|] +1 [|] +1 [|] +1 [|] +1$' "$log" \
+           && grep -qE '^ f. all P.O. box or distant +[|] broadband +[|] +2 [|] +1 [|] +1 [|] +1 [|] +1$' "$log" \
+           && grep -qE "^ +$wnode [|] +1 [|] P1 Cable +[|] broadband +[|] devices +[|]" "$log" \
+           && ! grep -qE '^ +3 [|] +1 [|] P1' "$log" \
+           && grep -q "NODE ROLE MEASURE DONE" "$log"; then
+            echo "  ok   node role measure, $pass run: P.O. box ZIPs by the missing ZCTA, distant devices, a node all P.O. box, a node all distant or P.O. box, a mixed node apart"
+        else
+            echo "  FAIL node role measure, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            sed -n '/THE EVIDENCE/,$p' "$log" | head -60 | sed 's/^/        /'
+            status=1
+        fi
+    done
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" IPAPI_URL=http://127.0.0.1:18766 \
           python3 geo/carrier_nodes/ipapi_router_test.py --provider 1 --lat 38.57 --lon -76.08 --radius-km 6 2>&1)
     if echo "$out" | grep -q "^IPAPI ROUTER TEST NOT DONE: no node of provider 1 is within 6.0 km of 38.5700, -76.0800"; then
