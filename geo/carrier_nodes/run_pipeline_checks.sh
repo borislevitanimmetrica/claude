@@ -659,7 +659,7 @@ if fresh_db; then
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = '10.0.0.34'")" = 1 ] \
            && [ "$(P -At -c "SELECT obj_description('headend_node_tbl'::regclass, 'pg_class') LIKE '%Device rule: last carrier hop only.%'")" = t ] \
            && echo "$out" | grep -q "NOTICE:  all 4 merge checks pass" \
-           && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +7 [|] +3 [|]' \
+           && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +8 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +5 [|] +0 [|] +9 [|]' \
            && echo "$out" | grep -qE '^ broadband +[|] city centroid +[|] +2 [|] +0 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ dsl +[|] building +[|] +5 [|] +5 [|] +3 [|]' \
@@ -673,14 +673,14 @@ if fresh_db; then
            && [ "$(P -At -c "SELECT n.basis || ':' || n.locality || ':' || n.lat || ':' || n.lon || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.8') GROUP BY n.node_id")" = "city centroid:Springfield:42.1015:-72.5898:10.0.0.18=city centroid node,10.0.0.8=city centroid node" ] \
            && [ "$(P -At -c "SELECT n.basis || ':' || n.locality || ':' || n.lat || ':' || string_agg(m.member_id || '=' || m.how, ',') FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.21') GROUP BY n.node_id")" = "city centroid:Lexington:42.4135:10.0.0.21=city centroid node" ] \
            && [ "$(P -At -c "SELECT n.basis || ':' || round(n.lon::numeric, 6) || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.19') GROUP BY n.node_id")" = "devices:-71.294727:10.0.0.19=city centroid within the minimum separation of a node,10.0.0.2=device cluster,10.0.0.3=device cluster,10.0.0.4=device cluster" ] \
-           && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2" ] \
+           && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2,w23" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
            && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id IN ('10.0.0.13', '10.0.0.14')")" = 1 ] \
            && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w20')")" = "10.0.0.16:city centroid to the sole building in the city,w20:primary building" ] \
            && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w21')")" = "10.0.0.17:device to building,w21:primary building" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w22'")" = 0 ] \
            && { [ -z "$prev" ] || [ "$prev" = "$sig" ]; }; then
-            echo "  ok   node merge, $pass run, --devices last-hop: 17 nodes, only last carrier hops by a landmark or mtr range trace, a city centroid node where the carrier has no building, a centroid within the separation of a node joins it without moving it, one beyond it gets its own node, two Newton COs kept apart, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
+            echo "  ok   node merge, $pass run, --devices last-hop: 17 nodes, only last carrier hops by a landmark or mtr range trace, a city centroid node where the carrier has no building, a centroid within the separation of a node joins it without moving it, one beyond it gets its own node, two Newton COs kept apart, a building attributed by the LLM joined, the chain refused, DSL apart, the pair the first grid missed joined, a city from Nominatim, a BDC-attributed CO, same result each run"
         else
             echo "  FAIL node merge, $pass run"
             echo "$out" | tail -40 | sed 's/^/        /'
@@ -804,6 +804,66 @@ if fresh_db; then
         echo "  FAIL attributed buildings: got $got"
         status=1
     fi
+    opfix=$(mktemp)
+    "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_operator_fixture.py > "$opfix"
+    step "fixture, exchange buildings for Nominatim and the LLM" "$opfix"
+    rm -f "$opfix"
+    env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+        "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_bdc_attr.py >"$log" 2>&1
+    opd=$(mktemp -d)
+    python3 geo/carrier_nodes/osm_exchange_operator_mock.py 18771 "$opd/log" &
+    omock=$!
+    sleep 1
+    run_op() {
+        env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+            NOMINATIM_URL=http://127.0.0.1:18771 NOMINATIM_PAUSE=0.01 NOMINATIM_RETRY_SLEEP=0.01 \
+            OPERATOR_NOMINATIM_CSV="$opd/nom.csv" OPERATOR_LLM_CSV="$opd/llm.csv" \
+            LLM_RETRY_SLEEP=0.01 LLM_CHUNK_PAUSE=0 "$@" python3 geo/carrier_nodes/osm_exchange_operator.py --chunk 3 2>&1
+    }
+    opq="SELECT string_agg(osm_id || ':' || provider_id || ':' || array_to_string(technologies, '/') || ':' || source, ',' ORDER BY osm_id, provider_id) FROM osm_exchange_operator_tbl"
+    oc="SELECT string_agg(left(outcome, 1) || '=' || n, ',' ORDER BY outcome) FROM (SELECT outcome, count(*) AS n FROM osm_exchange_operator_outcome_tbl GROUP BY 1) t"
+    out=$(run_op LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
+    if echo "$out" | grep -q "^OSM OPERATOR DONE: 10 buildings, 2 attributed to 2 building and carrier pairs; the LLM was not asked" \
+       && echo "$out" | grep -q "^10 exchange buildings that neither OSM tags nor the BDC DSL filer rule attribute; 8 have a carrier" \
+       && echo "$out" | grep -q "were not asked" \
+       && [ "$(P -At -c "$opq")" = "a211:4:50:nominatim tags,w101:3:10:nominatim tags" ] \
+       && [ "$(P -At -c "$oc")" = "a=2,c=1,e=2,f=5" ] \
+       && [ "$(grep -c '^lookup 6 1 TruGeo' "$opd/log")" = 1 ]; then
+        echo "  ok   operator, Nominatim only: current tags accepted for a filing carrier, a tag for none rejected, one lookup for six ids, the BDC-attributed building not asked"
+    else
+        echo "  FAIL operator, Nominatim only"
+        echo "$out" | tail -30 | sed 's/^/        /'
+        P -At -c "$opq" -c "$oc" | sed 's/^/        /'
+        status=1
+    fi
+    for pass in with_llm again; do
+        out=$(run_op LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=fixture-model)
+        if echo "$out" | grep -q "^OSM OPERATOR DONE: 10 buildings, 3 attributed to 4 building and carrier pairs$" \
+           && [ "$(P -At -c "$opq")" = "a204:1:10/50:llm, bdc filer checked,a204:3:10:llm, bdc filer checked,a211:4:50:nominatim tags,w101:3:10:nominatim tags" ] \
+           && [ "$(P -At -c "$oc")" = "a=2,b=1,c=1,d=4,e=2" ] \
+           && [ "$(P -At -c "SELECT string_agg(osm_id || ':' || provider_id || ':' || technology || ':' || brand_name || ':' || attribution, ',' ORDER BY osm_id, provider_id, technology) FROM osm_building_attr_tbl WHERE attribution IN ('llm', 'nominatim tags')")" = "a204:1:10:P1 DSL:llm,a204:1:50:P1 Fiber:llm,a204:3:10:P3:llm,a211:4:50:P4:nominatim tags,w101:3:10:P3:nominatim tags" ] \
+           && [ "$(grep -c '^lookup' "$opd/log")" = 1 ] && [ "$(grep -c '^llm' "$opd/log")" = 4 ]; then
+            echo "  ok   operator, $pass: the LLM in requests of 3 after a 429, two carriers sharing one building, names of carriers filing nothing there rejected, a rerun asks nothing"
+        else
+            echo "  FAIL operator, $pass"
+            echo "$out" | tail -30 | sed 's/^/        /'
+            P -At -c "$opq" -c "$oc" | sed 's/^/        /'
+            cat "$opd/log" | sed 's/^/        /'
+            status=1
+        fi
+    done
+    kill "$omock" 2>/dev/null
+    P -q -c "DROP TABLE osm_exchange_operator_tbl" -c "CREATE TABLE osm_exchange_operator_tbl (x integer)" -c "INSERT INTO osm_exchange_operator_tbl VALUES (7)" >/dev/null 2>&1
+    out=$(run_op LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
+    if echo "$out" | grep -q "^OSM OPERATOR NOT DONE: these tables exist and were not built by this program: osm_exchange_operator_tbl. NOTHING WAS DROPPED" \
+       && [ "$(P -At -c "SELECT x FROM osm_exchange_operator_tbl")" = 7 ]; then
+        echo "  ok   operator, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL operator, a table of the same name it did not build"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    rm -rf "$opd"
 else
     status=1
 fi

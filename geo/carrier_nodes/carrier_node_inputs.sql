@@ -217,7 +217,9 @@ DROP TABLE IF EXISTS headend_node_building_tbl;
 -- address still has a city; before this, Omaha's three CenturyLink
 -- buildings had none, so the city looked empty.
 -- The second branch adds the buildings attributed by the single BDC DSL
--- filer around them, for technology 10 only (fix 2).
+-- filer around them, for technology 10 only (fix 2). The third adds those
+-- osm_exchange_operator.py attributed from Nominatim tags or an LLM, with
+-- the technologies the carrier files around them.
 CREATE TABLE headend_node_building_tbl AS
 WITH f AS (
     SELECT osm_id, min(nullif(btrim(locality), '')) AS locality
@@ -238,11 +240,21 @@ bdc AS (
     WHERE t.attribution = 'bdc dsl filer'
       AND NOT EXISTS (SELECT 1 FROM named n WHERE n.osm_id = t.osm_id
                                               AND n.provider_id = t.provider_id
-                                              AND n.technology = 10))
+                                              AND n.technology = 10)),
+op AS (
+    SELECT DISTINCT t.osm_id, t.provider_id, t.brand_name, t.technology,
+           st.lat, st.lon, t.attribution
+    FROM osm_building_attr_tbl t
+    JOIN (SELECT osm_id, min(lat) AS lat, min(lon) AS lon FROM osm_exchange_stage_tbl
+          WHERE lat IS NOT NULL AND lon IS NOT NULL GROUP BY osm_id) st ON st.osm_id = t.osm_id
+    WHERE t.attribution IN ('nominatim tags', 'llm') AND t.technology IN (10, 40, 50)
+      AND NOT EXISTS (SELECT 1 FROM named n WHERE n.osm_id = t.osm_id
+                                              AND n.provider_id = t.provider_id
+                                              AND n.technology = t.technology))
 SELECT u.osm_id, u.provider_id, u.brand_name, u.technology, u.lat, u.lon, u.attribution,
        a.source AS addr_source, a.street_line, a.locality, a.state, a.postcode,
        coalesce(nullif(btrim(a.locality), ''), f.locality) AS match_city
-FROM (SELECT * FROM named UNION ALL SELECT * FROM bdc) u
+FROM (SELECT * FROM named UNION ALL SELECT * FROM bdc UNION ALL SELECT * FROM op) u
 LEFT JOIN osm_building_addr_tbl a ON a.osm_id = u.osm_id
 LEFT JOIN f ON f.osm_id = u.osm_id;
 

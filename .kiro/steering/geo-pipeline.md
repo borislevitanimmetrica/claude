@@ -223,3 +223,15 @@ section uses only columns already proven to exist by a successful run.
 - Do not propose dropping a node without first counting the ZIP codes only
   it serves. "A router in another network" is not a test: every router
   routes between networks.
+- The carrier of an OSM exchange building comes from, in order (boris
+  2026-12-02): OSM tags; the BDC (the single carrier filing DSL in or
+  around its H3 cell; the BDC lists no COs); Nominatim's current tags; an
+  LLM. Each later source only for buildings the earlier ones left
+  unattributed, and a carrier named by Nominatim or the LLM is accepted only
+  if it files wireline service (10, 40, 50) around the building.
+  osm_exchange_operator.py does steps 3 and 4.
+- A ZIP with no ZCTA is a P.O. box or unique ZIP (verified for 02238 and
+  02112). A node whose ranges and devices ip-api puts only at such ZIPs or
+  far away is a routing node, not customer proximate (boris 2026-12-03);
+  node_role_measure.sql measures this. What to do with such nodes awaits a
+  ruling.
