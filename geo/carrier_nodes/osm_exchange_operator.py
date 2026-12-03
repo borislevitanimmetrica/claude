@@ -62,9 +62,10 @@ osm_building_attr.sql then lists them as attribution 'nominatim tags' or
 buildings of the merge. Rerun the address scripts, the merge and steps 4 to
 7 and 6 after it.
 
-The LLM is set as for llm_adjudicate.py: LLM_API_URL, LLM_API_KEY, LLM_MODEL
-and optionally LLM_WIRE. Without them only the Nominatim part runs, and it
-says so.
+The LLM is a chain of models, llm_chain.py: LLM_MODEL first, then
+LLM_MODELS, then every model the Gemini, Anthropic and OpenAI keys can use,
+at most 3 attempts each before the next. With no model configured only the
+Nominatim part runs, and it says so.
 
 Ends in one line beginning OSM OPERATOR DONE or OSM OPERATOR NOT DONE.
 
@@ -89,6 +90,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import llm_adjudicate as llm
+import llm_chain
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NOM_CSV = os.environ.get("OPERATOR_NOMINATIM_CSV", "/home/boris/geo/osm_exchange_operator_nominatim.csv")
@@ -96,7 +98,6 @@ LLM_CSV = os.environ.get("OPERATOR_LLM_CSV", "/home/boris/geo/osm_exchange_opera
 BASE = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
 PAUSE = float(os.environ.get("NOMINATIM_PAUSE", "1.1"))
 RETRY_SLEEP = float(os.environ.get("NOMINATIM_RETRY_SLEEP", "10"))
-LLM_RETRY_SLEEP = float(os.environ.get("LLM_RETRY_SLEEP", "60"))
 CHUNK_PAUSE = float(os.environ.get("LLM_CHUNK_PAUSE", "20"))
 AGENT = "TruGeo-carrier-nodes/1.0 (central office and headend operator lookup)"
 PSQL = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
@@ -283,29 +284,6 @@ def nominatim_lookup(ids):
     raise RuntimeError(last or "no usable answer")
 
 
-def ask(caller, url, key, model, prompt):
-    last = ""
-    for attempt in range(1, 5):
-        try:
-            return caller(url, key, model, prompt, 300), ""
-        except urllib.error.HTTPError as e:
-            last = "HTTP %d" % e.code
-            if e.code not in (429, 500, 502, 503, 504):
-                return None, last
-            wait = LLM_RETRY_SLEEP * attempt
-            try:
-                wait = max(wait, float(e.headers.get("Retry-After", "0")))
-            except (TypeError, ValueError):
-                pass
-        except Exception as e:
-            last = llm.one_line(type(e).__name__ + ": " + str(e))[:200]
-            wait = LLM_RETRY_SLEEP * attempt
-        if attempt < 4:
-            print("  the LLM request failed, %s; waiting %.0f s and asking again" % (last, wait), flush=True)
-            time.sleep(wait)
-    return None, last
-
-
 def parse(text, count):
     seen, dup = {}, set()
     for ln in (text or "").splitlines():
@@ -456,23 +434,20 @@ def main():
                 rejected.setdefault(b[0], set()).add(val)
 
     # 2. THE LLM
-    url = os.environ.get("LLM_API_URL", "").strip()
-    key = os.environ.get("LLM_API_KEY", "").strip()
-    model = os.environ.get("LLM_MODEL", "").strip()
     llm_rows = read_csv(LLM_CSV, LLM_COLS, ("carriers", "unknown"))
     ask_list = [b for b in buildings if b[0] not in accepted and b[0] not in llm_rows]
-    llm_ran = bool(url and key and model)
+    chain = llm_chain.build_chain(lambda m: print(m, flush=True)) if ask_list else []
+    llm_ran = bool(chain) or not ask_list
     llm_errors = 0
-    if not llm_ran:
-        print("LLM: LLM_API_URL, LLM_API_KEY or LLM_MODEL is not set, so the %d buildings Nominatim left "
-              "were not asked" % len(ask_list), flush=True)
+    if ask_list and not chain:
+        print("LLM: no model is configured, LLM_API_URL, LLM_API_KEY and LLM_MODEL, or a provider key, so "
+              "the %d buildings Nominatim left were not asked" % len(ask_list), flush=True)
     elif ask_list:
-        wire = os.environ.get("LLM_WIRE", "").strip().lower() or llm.infer_wire(url)
-        if wire not in llm.WIRES:
-            not_done("LLM_WIRE must be one of " + ", ".join(sorted(llm.WIRES)) + ", not " + repr(wire))
-        caller = llm.WIRES[wire]
-        print("LLM: wire %s, model %s; %d buildings settled in %s, %d to ask in %d requests of up to %d"
-              % (wire, model, len(llm_rows), LLM_CSV, len(ask_list), (len(ask_list) + chunk - 1) // chunk, chunk),
+        print("LLM: %d models to try in turn, at most %s attempts each: %s"
+              % (len(chain), os.environ.get("LLM_ATTEMPTS", "3"),
+                 ", ".join(w + ":" + m for w, _, _, m in chain)), flush=True)
+        print("LLM: %d buildings settled in %s, %d to ask in %d requests of up to %d"
+              % (len(llm_rows), LLM_CSV, len(ask_list), (len(ask_list) + chunk - 1) // chunk, chunk),
               flush=True)
         fh, w = appender(LLM_CSV, LLM_COLS)
         try:
@@ -486,7 +461,8 @@ def main():
                                  % (n, lat, lon, name or "none", addr or "none", shown))
                 if i:
                     time.sleep(CHUNK_PAUSE)
-                reply, failure = ask(caller, url, key, model, NL.join(lines))
+                reply, used, failure = llm_chain.ask(chain, NL.join(lines), 300,
+                                                     lambda m: print(m, flush=True))
                 answers = parse(reply, len(part)) if reply is not None else {}
                 stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                 for n, b in enumerate(part, 1):
@@ -495,14 +471,14 @@ def main():
                     else:
                         st, ans, why = "error", "", failure or "the reply did not answer this building"
                         llm_errors += 1
-                    row = [b[0], st, ans, why, model, stamp]
+                    row = [b[0], st, ans, why, used, stamp]
                     w.writerow(row)
                     if st in ("carriers", "unknown"):
                         llm_rows[b[0]] = row
                 fh.flush()
                 print("  LLM: %d of %d asked, %d answered in this request%s"
                       % (min(i + chunk, len(ask_list)), len(ask_list), len(answers),
-                         ", " + failure if failure else ""), flush=True)
+                         " by " + used if used else ", every model failed: " + failure), flush=True)
         finally:
             fh.close()
     for b in buildings:

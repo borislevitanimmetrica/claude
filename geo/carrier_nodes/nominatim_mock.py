@@ -98,6 +98,9 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.endswith("/models"):
+            self.send_json(200, {"data": []})
+            return
         q = urllib.parse.parse_qs(parsed.query)
         if parsed.path.endswith("/search"):
             with open(LOG, "a") as fh:

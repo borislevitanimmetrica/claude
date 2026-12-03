@@ -42,6 +42,11 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = urllib.parse.urlparse(self.path)
+        if p.path.endswith("/models"):
+            log("models")
+            self.send_json(200, {"data": [{"id": "fixture-model"}, {"id": "gpt-down"},
+                                          {"id": "gpt-backup"}, {"id": "gpt-audio-x"}]})
+            return
         q = urllib.parse.parse_qs(p.query)
         ids = q.get("osm_ids", [""])[0].split(",")
         log("lookup %d %s %s" % (len(ids), q.get("extratags", ["0"])[0], self.headers.get("User-Agent", "")))
@@ -49,9 +54,13 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length", "0"))
-        prompt = json.loads(self.rfile.read(n).decode("utf-8"))["messages"][0]["content"]
+        body = json.loads(self.rfile.read(n).decode("utf-8"))
+        prompt = body["messages"][0]["content"]
         POSTS[0] += 1
-        log("llm %d" % POSTS[0])
+        log("llm %d %s" % (POSTS[0], body.get("model")))
+        if body.get("model") == "gpt-down":
+            self.send_json(503, {"error": "overloaded"})
+            return
         if POSTS[0] == 1:
             self.send_json(429, {"error": "rate limited"})
             return

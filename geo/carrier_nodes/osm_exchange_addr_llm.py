@@ -33,7 +33,9 @@ HOW
      address per attributed building, from the best source that has one.
 
 The LLM is set by the same environment variables as llm_adjudicate.py:
-LLM_API_URL, LLM_API_KEY, LLM_MODEL, and optionally LLM_WIRE.
+LLM_API_URL, LLM_API_KEY, LLM_MODEL, and optionally LLM_WIRE. If that model
+fails 3 times, the next in the chain of llm_chain.py is asked: LLM_MODELS,
+then every model the Gemini, Anthropic and OpenAI keys can use.
 
 Ends in one line beginning OSM ADDRESS LLM DONE or NOT DONE.
 
@@ -56,6 +58,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import llm_adjudicate as llm
+import llm_chain
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FINAL = os.path.join(HERE, "osm_exchange_addr_final.sql")
@@ -64,7 +67,6 @@ OUT = os.environ.get("ADDR_LLM_CSV", "/home/boris/geo/osm_exchange_addr_llm.csv"
 BASE = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
 PAUSE = float(os.environ.get("NOMINATIM_PAUSE", "1.1"))
 RETRY_SLEEP = float(os.environ.get("NOMINATIM_RETRY_SLEEP", "10"))
-LLM_RETRY_SLEEP = float(os.environ.get("LLM_RETRY_SLEEP", "60"))
 AGENT = "TruGeo-carrier-nodes/1.0 (headend and central office address lookup)"
 PSQL = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
 NL = chr(10)
@@ -197,33 +199,6 @@ def parse(text, count):
     return seen
 
 
-def ask_all(caller, url, key, model, prompt):
-    """The one request, retried on a rate limit or an overloaded server,
-    waiting as the server asks when it says. Returns the reply text, or
-    None and the reason."""
-    last = ""
-    for attempt in range(1, 5):
-        try:
-            return caller(url, key, model, prompt, 300), ""
-        except urllib.error.HTTPError as e:
-            last = "HTTP %d" % e.code
-            if e.code not in (429, 500, 502, 503, 504):
-                return None, last
-            wait = LLM_RETRY_SLEEP * attempt
-            try:
-                wait = max(wait, float(e.headers.get("Retry-After", "0")))
-            except (TypeError, ValueError):
-                pass
-        except Exception as e:
-            last = llm.one_line(type(e).__name__ + ": " + str(e))[:200]
-            wait = LLM_RETRY_SLEEP * attempt
-        if attempt < 4:
-            print("  the LLM request failed, %s; waiting %.0f s and asking again"
-                  % (last, wait), flush=True)
-            time.sleep(wait)
-    return None, last
-
-
 def geocode(address):
     q = urllib.parse.urlencode({"format": "jsonv2", "q": address, "limit": "1",
                                 "countrycodes": "us"})
@@ -278,19 +253,11 @@ def upgrade_v1():
 def main():
     if sys.argv[1:]:
         not_done("this script takes no arguments")
-    url = os.environ.get("LLM_API_URL", "").strip()
-    key = os.environ.get("LLM_API_KEY", "").strip()
-    model = os.environ.get("LLM_MODEL", "").strip()
-    missing = [n for n, v in (("LLM_API_URL", url), ("LLM_API_KEY", key),
-                              ("LLM_MODEL", model)) if not v]
+    missing = [n for n in ("LLM_API_URL", "LLM_API_KEY", "LLM_MODEL")
+               if not os.environ.get(n, "").strip()]
     if missing:
         not_done("these environment variables are not set: " + ", ".join(missing),
                  "set them as for llm_adjudicate.py; nothing was called")
-    wire = os.environ.get("LLM_WIRE", "").strip().lower() or llm.infer_wire(url)
-    if wire not in llm.WIRES:
-        not_done("LLM_WIRE must be one of " + ", ".join(sorted(llm.WIRES))
-                 + ", not " + repr(wire))
-    caller = llm.WIRES[wire]
 
     psql(["-f", LIMITS], "defining the distance limits, carrier_node_limits.sql")
     limit_text = psql(["-At", "-c", "SELECT building_max_km()"],
@@ -352,9 +319,15 @@ def main():
         print("%d answers rejected under an earlier, lower limit are within %s km "
               "and are accepted without asking again" % (accepted_now, limit_text),
               flush=True)
-    print("wire %s, model %s. %d buildings need an address, %d already settled "
-          "in %s, %d to ask" % (wire, model, len(todo), len(todo) - len(left),
-                                OUT, len(left)), flush=True)
+    print("%d buildings need an address, %d already settled in %s, %d to ask"
+          % (len(todo), len(todo) - len(left), OUT, len(left)), flush=True)
+    chain = []
+    if left:
+        chain = llm_chain.build_chain(lambda m: print(m, flush=True))
+        print("LLM: %d models to try in turn, at most %s attempts each: %s"
+              % (len(chain), os.environ.get("LLM_ATTEMPTS", "3"),
+                 ", ".join(w + ":" + m for w, _, _, m in chain)), flush=True)
+    used = ""
 
     rows = {k: v for k, v in done.items() if k in {t[0] for t in todo}}
     errors = 0
@@ -372,8 +345,10 @@ def main():
                              "%.7f. On or near: %s." % (n, brands, name, lat, lon, near))
             print("asking about all %d buildings in one request" % len(left),
                   flush=True)
-            reply, failure = ask_all(caller, url, key, model, NL.join(lines))
+            reply, used, failure = llm_chain.ask(chain, NL.join(lines), 300,
+                                                 lambda m: print(m, flush=True))
             if reply is not None:
+                print("answered by " + used, flush=True)
                 answers = parse(reply, len(left))
                 print("the reply answered %d of %d buildings"
                       % (len(answers), len(left)), flush=True)
@@ -402,7 +377,7 @@ def main():
             if status == "error" or gstat == "error":
                 errors += 1
             row = [osm_id, status, address, reason, gstat, glat, glon, dist,
-                   ok, model, stamp, limit_text]
+                   ok, used, stamp, limit_text]
             w.writerow(row)
             fh.flush()
             rows[osm_id] = row

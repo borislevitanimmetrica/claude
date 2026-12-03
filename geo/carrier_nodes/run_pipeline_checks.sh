@@ -604,6 +604,7 @@ if fresh_db; then
             NOMINATIM_URL=http://127.0.0.1:18765 NOMINATIM_PAUSE=0.05 NOMINATIM_RETRY_SLEEP=0.01 \
             LLM_API_URL=http://127.0.0.1:18765/v1/chat/completions LLM_API_KEY=fixture-key \
             LLM_MODEL=fixture-model ADDR_LLM_CSV="$fill/llm.csv" LLM_RETRY_SLEEP=0.01 \
+            GEMINI_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= LLM_MODELS= \
             "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1
     }
     printf '%s\n' \
@@ -621,7 +622,7 @@ if fresh_db; then
        && echo "$out" | grep -qE '^ unknown +[|] +[|] +1 [|] +0 [|]' \
        && echo "$out" | grep -qE '^ error +[|] +[|] +1 [|] +0 [|]' \
        && echo "$out" | grep -q "^asking about all 3 buildings in one request" \
-       && echo "$out" | grep -q "^  the LLM request failed, HTTP 429; waiting" \
+       && echo "$out" | grep -q "^  the LLM request failed, openai:fixture-model HTTP 429; waiting" \
        && echo "$out" | grep -q "^the reply answered 2 of 3 buildings" \
        && echo "$out" | grep -qE '^ w6 +[|] 1 Far Street, Boston, MA 02110 [|]' \
        && echo "$out" | grep -qE '^ a. osm tags +[|] +1$' \
@@ -641,10 +642,11 @@ if fresh_db; then
     out=$(run_llm)
     if echo "$out" | grep -qE "4 buildings need an address, 3 already settled in .*, 1 to ask" \
        && echo "$out" | grep -q "^asking about all 1 buildings in one request" \
-       && [ "$(grep -c '^llm ' "$fill/log")" = 1 ] \
+       && [ "$(grep -c '^llm ' "$fill/log")" = 3 ] \
+       && echo "$out" | grep -q "openai:fixture-model failed: openai:fixture-model ValueError: an empty reply; switching model" \
        && ! grep -q '^search ' "$fill/log" \
        && echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: 1 of 1 buildings failed"; then
-        echo "  ok   LLM addresses, again run: one request, for the one building not yet answered; the far answer is not asked a third time"
+        echo "  ok   LLM addresses, again run: only the one building not yet answered is asked, an empty reply tried 3 times; the far answer is not asked a third time"
     else
         echo "  FAIL LLM addresses, again run"
         echo "$out" | tail -12 | sed 's/^/        /'
@@ -848,7 +850,8 @@ if fresh_db; then
         env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
             NOMINATIM_URL=http://127.0.0.1:18771 NOMINATIM_PAUSE=0.01 NOMINATIM_RETRY_SLEEP=0.01 \
             OPERATOR_NOMINATIM_CSV="$opd/nom.csv" OPERATOR_LLM_CSV="$opd/llm.csv" \
-            LLM_RETRY_SLEEP=0.01 LLM_CHUNK_PAUSE=0 "$@" python3 geo/carrier_nodes/osm_exchange_operator.py --chunk 3 2>&1
+            LLM_RETRY_SLEEP=0.01 LLM_CHUNK_PAUSE=0 GEMINI_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= LLM_MODELS= \
+            "$@" python3 geo/carrier_nodes/osm_exchange_operator.py --chunk 3 2>&1
     }
     opq="SELECT string_agg(osm_id || ':' || provider_id || ':' || array_to_string(technologies, '/') || ':' || source, ',' ORDER BY osm_id, provider_id) FROM osm_exchange_operator_tbl"
     oc="SELECT string_agg(left(outcome, 1) || '=' || n, ',' ORDER BY outcome) FROM (SELECT outcome, count(*) AS n FROM osm_exchange_operator_outcome_tbl GROUP BY 1) t"
@@ -872,7 +875,8 @@ if fresh_db; then
            && [ "$(P -At -c "$opq")" = "a204:1:10:llm, bdc filer checked,a204:3:10:llm, bdc filer checked,a211:4:10:nominatim tags,w101:3:10:nominatim tags" ] \
            && [ "$(P -At -c "$oc")" = "a=2,b=1,c=1,d=3,e=2" ] \
            && [ "$(P -At -c "SELECT string_agg(osm_id || ':' || provider_id || ':' || technology || ':' || brand_name || ':' || attribution, ',' ORDER BY osm_id, provider_id, technology) FROM osm_building_attr_tbl WHERE attribution IN ('llm', 'nominatim tags')")" = "a204:1:10:P1 DSL:llm,a204:3:10:P3:llm,a211:4:10:P4:nominatim tags,w101:3:10:P3:nominatim tags" ] \
-           && [ "$(grep -c '^lookup' "$opd/log")" = 1 ] && [ "$(grep -c '^llm' "$opd/log")" = 4 ]; then
+           && [ "$(grep -c '^lookup' "$opd/log")" = 1 ] && [ "$(grep -c '^llm' "$opd/log")" = 4 ] \
+           && { [ "$pass" = again ] || echo "$out" | grep -q "LLM: no gemini key, so no gemini models are tried"; }; then
             echo "  ok   operator, $pass: the LLM in requests of 3 after a 429, two carriers sharing one building, names of carriers filing nothing there rejected, a rerun asks nothing"
         else
             echo "  FAIL operator, $pass"
@@ -882,6 +886,20 @@ if fresh_db; then
             status=1
         fi
     done
+    mv "$opd/llm.csv" "$opd/llm_first.csv"
+    out=$(run_op LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=gpt-down)
+    if echo "$out" | grep -q "^OSM OPERATOR DONE: 9 buildings, 3 attributed to 4 building and carrier pairs$" \
+       && echo "$out" | grep -q "^LLM: 2 models to try in turn, at most 3 attempts each: openai:gpt-down, openai:gpt-backup$" \
+       && echo "$out" | grep -q "openai:gpt-down failed: openai:gpt-down HTTP 503; switching model" \
+       && echo "$out" | grep -q "answered in this request by openai:gpt-backup" \
+       && [ "$(grep -c '^llm [0-9]* gpt-down' "$opd/log")" = 3 ] \
+       && [ "$(cut -d, -f5 "$opd/llm.csv" | sort -u | tr '\n' ' ')" = "model openai:gpt-backup " ]; then
+        echo "  ok   operator, a model failing with 503: 3 attempts, then the next model the provider lists, which keeps answering"
+    else
+        echo "  FAIL operator, a model failing with 503"
+        echo "$out" | tail -30 | sed 's/^/        /'
+        status=1
+    fi
     kill "$omock" 2>/dev/null
     P -q -c "DROP TABLE osm_exchange_operator_tbl" -c "CREATE TABLE osm_exchange_operator_tbl (x integer)" -c "INSERT INTO osm_exchange_operator_tbl VALUES (7)" >/dev/null 2>&1
     out=$(run_op LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
