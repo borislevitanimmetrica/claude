@@ -21,6 +21,18 @@ THE CHAIN, in this order, each model once:
      at most LLM_MAX_PER_WIRE of each, default 6. A provider with no key is
      skipped, and the run says so.
 
+KEYS are read from the environment, and, for any not set there, from the
+file /home/boris/.config/trugeo/llm.env (LLM_ENV_FILE to use another), one
+NAME=value per line, so they survive a new terminal. Free keys, no card:
+  GEMINI_API_KEY      Google AI Studio, aistudio.google.com, Get API key;
+                      GOOGLE_API_KEY, GEMINI_KEY, GOOGLE_GENAI_API_KEY,
+                      GOOGLE_AI_API_KEY, GOOGLE_GEMINI_API_KEY and
+                      GENAI_API_KEY are accepted for it
+  GROQ_API_KEY        console.groq.com, API Keys
+  OPENROUTER_API_KEY  openrouter.ai, Keys; only models whose id ends :free
+                      are used, 50 requests a day without credit
+Anthropic and OpenAI keys work too but need paid credit.
+
 EACH MODEL gets at most LLM_ATTEMPTS tries, default 3. A rate limit, an
 overloaded server (HTTP 429, 500, 502, 503, 504), a network failure or an
 empty reply is tried again after LLM_RETRY_SLEEP times the attempt number
@@ -38,9 +50,50 @@ import urllib.request
 import llm_adjudicate as llm
 
 DEFAULT_URL = {"gemini": "https://generativelanguage.googleapis.com/v1beta",
+               "groq": "https://api.groq.com/openai/v1/chat/completions",
+               "openrouter": "https://openrouter.ai/api/v1/chat/completions",
                "anthropic": "https://api.anthropic.com/v1/messages",
                "openai": "https://api.openai.com/v1/chat/completions"}
-KEY_ENV = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+KEY_ENV = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY", "openrouter": "OPENROUTER_API_KEY",
+           "anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+WIRE_OF = {"gemini": "gemini", "groq": "openai", "openrouter": "openai",
+           "anthropic": "anthropic", "openai": "openai"}
+PROVIDERS = ("gemini", "groq", "openrouter", "anthropic", "openai")
+GEMINI_ALIASES = ("GOOGLE_API_KEY", "GEMINI_KEY", "GOOGLE_GENAI_API_KEY", "GOOGLE_AI_API_KEY",
+                  "GOOGLE_GEMINI_API_KEY", "GENAI_API_KEY")
+ENV_FILE = os.environ.get("LLM_ENV_FILE", "/home/boris/.config/trugeo/llm.env")
+FILE_KEYS = ("LLM_API_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_WIRE", "LLM_MODELS") + tuple(KEY_ENV.values())
+
+
+def load_env_file(log=print):
+    """Fill the variables above that the environment leaves unset from
+    ENV_FILE. Returns the names taken from it."""
+    taken = []
+    try:
+        with open(ENV_FILE, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
+        return taken
+    except OSError as e:
+        log("  LLM: cannot read %s: %s" % (ENV_FILE, e))
+        return taken
+    for ln in lines:
+        ln = ln.strip()
+        if not ln or ln.startswith("#") or "=" not in ln:
+            continue
+        name, _, value = ln.partition("=")
+        name = name.strip()
+        if name.startswith("export "):
+            name = name[7:].strip()
+        value = value.strip().strip('"').strip("'")
+        if name in GEMINI_ALIASES:
+            name = "GEMINI_API_KEY"
+        if name in FILE_KEYS and value and not os.environ.get(name, "").strip():
+            os.environ[name] = value
+            taken.append(name)
+    if taken:
+        log("  LLM: %s read from %s" % (", ".join(taken), ENV_FILE))
+    return taken
 RETRYABLE = (429, 500, 502, 503, 504)
 SKIP_WORDS = ("embed", "tts", "audio", "image", "live", "vision", "realtime", "transcribe",
               "search", "moderation", "whisper", "dall", "aqa", "learnlm", "robotics", "computer")
@@ -88,6 +141,20 @@ def _anthropic_models(url, key):
     return [m["id"] for m in d.get("data", []) if m.get("id")]
 
 
+def _groq_models(url, key):
+    base = url.split("/chat/completions")[0].rstrip("/") + "/models"
+    d = _get_json(base, {"Authorization": "Bearer " + key})
+    ids = [m["id"] for m in d.get("data", []) if m.get("id") and m.get("active", True) is not False
+           and not any(w in m["id"] for w in SKIP_WORDS + ("guard",))]
+    return sorted(set(ids), key=lambda n: (0 if "120b" in n or "70b" in n else 1, n))
+
+
+def _openrouter_models(url, key):
+    base = url.split("/chat/completions")[0].rstrip("/") + "/models"
+    d = _get_json(base, {"Authorization": "Bearer " + key})
+    return [m["id"] for m in d.get("data", []) if str(m.get("id", "")).endswith(":free")]
+
+
 def _openai_models(url, key):
     base = url.split("/chat/completions")[0].rstrip("/") + "/models"
     d = _get_json(base, {"Authorization": "Bearer " + key})
@@ -96,18 +163,33 @@ def _openai_models(url, key):
     return sorted(set(ids), reverse=True)
 
 
-LISTERS = {"gemini": _gemini_models, "anthropic": _anthropic_models, "openai": _openai_models}
+LISTERS = {"gemini": _gemini_models, "groq": _groq_models, "openrouter": _openrouter_models,
+           "anthropic": _anthropic_models, "openai": _openai_models}
+
+
+def provider_of(url):
+    u = url.lower()
+    if "groq.com" in u:
+        return "groq"
+    if "openrouter.ai" in u:
+        return "openrouter"
+    return llm.infer_wire(url)
 
 
 def build_chain(log=print):
     """[(wire, url, key, model)], first entry the primary. Empty when no
     model and key are configured at all."""
+    load_env_file(log)
+    for alias in GEMINI_ALIASES:
+        if not os.environ.get("GEMINI_API_KEY", "").strip() and os.environ.get(alias, "").strip():
+            os.environ["GEMINI_API_KEY"] = os.environ[alias].strip()
+            log("  LLM: the Gemini key is taken from " + alias)
     url = os.environ.get("LLM_API_URL", "").strip()
     key = os.environ.get("LLM_API_KEY", "").strip()
     model = os.environ.get("LLM_MODEL", "").strip()
-    primary_wire = os.environ.get("LLM_WIRE", "").strip().lower() or (llm.infer_wire(url) if url else "")
-    if primary_wire and primary_wire not in llm.WIRES:
-        raise SystemExit("LLM_WIRE must be one of " + ", ".join(sorted(llm.WIRES)) + ", not " + repr(primary_wire))
+    primary_wire = os.environ.get("LLM_WIRE", "").strip().lower() or (provider_of(url) if url else "")
+    if primary_wire and primary_wire not in WIRE_OF:
+        raise SystemExit("LLM_WIRE must be one of " + ", ".join(PROVIDERS) + ", not " + repr(primary_wire))
     chain, seen = [], set()
 
     def access(wire):
@@ -126,9 +208,9 @@ def build_chain(log=print):
         add(primary_wire, model)
     for item in [x.strip() for x in os.environ.get("LLM_MODELS", "").split(",") if x.strip()]:
         wire, _, m = item.partition(":")
-        if wire.lower() not in llm.WIRES or not m:
-            raise SystemExit("LLM_MODELS entries must be wire:model, wire one of "
-                             + ", ".join(sorted(llm.WIRES)) + "; not " + repr(item))
+        if wire.lower() not in WIRE_OF or not m:
+            raise SystemExit("LLM_MODELS entries must be provider:model, provider one of "
+                             + ", ".join(PROVIDERS) + "; not " + repr(item))
         if access(wire.lower())[0] is None:
             log("  LLM: no key for %s, so %s is skipped; set %s" % (wire, m, KEY_ENV[wire.lower()]))
         add(wire.lower(), m)
@@ -136,7 +218,7 @@ def build_chain(log=print):
         per = max(0, int(os.environ.get("LLM_MAX_PER_WIRE", "6")))
     except ValueError:
         raise SystemExit("LLM_MAX_PER_WIRE must be a whole number")
-    for wire in ("gemini", "anthropic", "openai"):
+    for wire in PROVIDERS:
         u, k = access(wire)
         if u is None:
             log("  LLM: no %s key, so no %s models are tried; set %s to add them"
@@ -153,7 +235,8 @@ def build_chain(log=print):
     return chain
 
 
-def _call(wire, url, key, model, prompt, timeout):
+def _call(provider, url, key, model, prompt, timeout):
+    wire = WIRE_OF[provider]
     if wire != "openai":
         return llm.WIRES[wire](url, key, model, prompt, timeout)
     try:

@@ -604,8 +604,8 @@ if fresh_db; then
             NOMINATIM_URL=http://127.0.0.1:18765 NOMINATIM_PAUSE=0.05 NOMINATIM_RETRY_SLEEP=0.01 \
             LLM_API_URL=http://127.0.0.1:18765/v1/chat/completions LLM_API_KEY=fixture-key \
             LLM_MODEL=fixture-model ADDR_LLM_CSV="$fill/llm.csv" LLM_RETRY_SLEEP=0.01 \
-            GEMINI_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= LLM_MODELS= \
-            "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1
+            GEMINI_API_KEY= GOOGLE_API_KEY= GEMINI_KEY= GOOGLE_GENAI_API_KEY= GOOGLE_AI_API_KEY= GOOGLE_GEMINI_API_KEY= GENAI_API_KEY= GROQ_API_KEY= OPENROUTER_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= LLM_MODELS= \
+            LLM_ENV_FILE="$fill/none.env" "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1
     }
     printf '%s\n' \
         'osm_id,llm_status,llm_address,llm_reason,geocode_status,geo_lat,geo_lon,km_from_building,accepted,model,fetched_at' \
@@ -653,7 +653,7 @@ if fresh_db; then
         status=1
     fi
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
-          LLM_API_URL= LLM_API_KEY= LLM_MODEL= "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1)
+          LLM_API_URL= LLM_API_KEY= LLM_MODEL= LLM_ENV_FILE="$fill/none.env" "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1)
     if echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: these environment variables are not set"; then
         echo "  ok   LLM addresses, no settings: stops and calls nothing"
     else
@@ -850,13 +850,13 @@ if fresh_db; then
         env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
             NOMINATIM_URL=http://127.0.0.1:18771 NOMINATIM_PAUSE=0.01 NOMINATIM_RETRY_SLEEP=0.01 \
             OPERATOR_NOMINATIM_CSV="$opd/nom.csv" OPERATOR_LLM_CSV="$opd/llm.csv" \
-            LLM_RETRY_SLEEP=0.01 LLM_CHUNK_PAUSE=0 GEMINI_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= LLM_MODELS= \
+            LLM_RETRY_SLEEP=0.01 LLM_CHUNK_PAUSE=0 GEMINI_API_KEY= GOOGLE_API_KEY= GEMINI_KEY= GOOGLE_GENAI_API_KEY= GOOGLE_AI_API_KEY= GOOGLE_GEMINI_API_KEY= GENAI_API_KEY= GROQ_API_KEY= OPENROUTER_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= LLM_MODELS= LLM_ENV_FILE="$opd/none.env" \
             "$@" python3 geo/carrier_nodes/osm_exchange_operator.py --chunk 3 2>&1
     }
     opq="SELECT string_agg(osm_id || ':' || provider_id || ':' || array_to_string(technologies, '/') || ':' || source, ',' ORDER BY osm_id, provider_id) FROM osm_exchange_operator_tbl"
     oc="SELECT string_agg(left(outcome, 1) || '=' || n, ',' ORDER BY outcome) FROM (SELECT outcome, count(*) AS n FROM osm_exchange_operator_outcome_tbl GROUP BY 1) t"
     out=$(run_op LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
-    if echo "$out" | grep -q "^OSM OPERATOR DONE: 9 buildings, 2 attributed to 2 building and carrier pairs; the LLM was not asked" \
+    if echo "$out" | grep -q "^OSM OPERATOR NOT DONE: no LLM key is set, in the shell or in $opd/none.env; the Nominatim part is saved" \
        && echo "$out" | grep -q "^9 exchange buildings that neither OSM tags nor the BDC rules attribute; 7 have a carrier" \
        && echo "$out" | grep -q "were not asked" \
        && [ "$(P -At -c "$opq")" = "a211:4:10:nominatim tags,w101:3:10:nominatim tags" ] \
@@ -876,7 +876,7 @@ if fresh_db; then
            && [ "$(P -At -c "$oc")" = "a=2,b=1,c=1,d=3,e=2" ] \
            && [ "$(P -At -c "SELECT string_agg(osm_id || ':' || provider_id || ':' || technology || ':' || brand_name || ':' || attribution, ',' ORDER BY osm_id, provider_id, technology) FROM osm_building_attr_tbl WHERE attribution IN ('llm', 'nominatim tags')")" = "a204:1:10:P1 DSL:llm,a204:3:10:P3:llm,a211:4:10:P4:nominatim tags,w101:3:10:P3:nominatim tags" ] \
            && [ "$(grep -c '^lookup' "$opd/log")" = 1 ] && [ "$(grep -c '^llm' "$opd/log")" = 4 ] \
-           && { [ "$pass" = again ] || echo "$out" | grep -q "LLM: no gemini key, so no gemini models are tried"; }; then
+           && { [ "$pass" = again ] || { echo "$out" | grep -q "LLM: no gemini key, so no gemini models are tried" && echo "$out" | grep -q "LLM: no openrouter key, so no openrouter models are tried"; }; }; then
             echo "  ok   operator, $pass: the LLM in requests of 3 after a 429, two carriers sharing one building, names of carriers filing nothing there rejected, a rerun asks nothing"
         else
             echo "  FAIL operator, $pass"
@@ -887,17 +887,38 @@ if fresh_db; then
         fi
     done
     mv "$opd/llm.csv" "$opd/llm_first.csv"
-    out=$(run_op LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=gpt-down)
+    printf 'export LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions\nLLM_API_KEY="fixture-key"\nLLM_MODEL=gpt-down\nUNRELATED=1\n' > "$opd/keys.env"
+    out=$(run_op LLM_API_URL= LLM_API_KEY= LLM_MODEL= LLM_ENV_FILE="$opd/keys.env")
     if echo "$out" | grep -q "^OSM OPERATOR DONE: 9 buildings, 3 attributed to 4 building and carrier pairs$" \
+       && echo "$out" | grep -q "^  LLM: LLM_API_URL, LLM_API_KEY, LLM_MODEL read from $opd/keys.env$" \
        && echo "$out" | grep -q "^LLM: 2 models to try in turn, at most 3 attempts each: openai:gpt-down, openai:gpt-backup$" \
        && echo "$out" | grep -q "openai:gpt-down failed: openai:gpt-down HTTP 503; switching model" \
        && echo "$out" | grep -q "answered in this request by openai:gpt-backup" \
        && [ "$(grep -c '^llm [0-9]* gpt-down' "$opd/log")" = 3 ] \
        && [ "$(cut -d, -f5 "$opd/llm.csv" | sort -u | tr '\n' ' ')" = "model openai:gpt-backup " ]; then
-        echo "  ok   operator, a model failing with 503: 3 attempts, then the next model the provider lists, which keeps answering"
+        echo "  ok   operator, settings from the key file; a model failing with 503: 3 attempts, then the next model the provider lists, which keeps answering"
     else
         echo "  FAIL operator, a model failing with 503"
         echo "$out" | tail -30 | sed 's/^/        /'
+        status=1
+    fi
+    printf 'GOOGLE_GENAI_API_KEY=from-file\n' > "$opd/alias.env"
+    alias_py='import sys; sys.path.insert(0, "geo/carrier_nodes"); import llm_chain as c
+c.LISTERS["gemini"] = lambda u, k: ["gemini-fixture-" + k]
+print("|".join(w + ":" + m for w, u, k, m in c.build_chain(log=lambda s: print("LOG" + s))))'
+    clear_keys="LLM_API_URL= LLM_API_KEY= LLM_MODEL= LLM_MODELS= GEMINI_API_KEY= GOOGLE_API_KEY= GEMINI_KEY= GOOGLE_GENAI_API_KEY= GOOGLE_AI_API_KEY= GOOGLE_GEMINI_API_KEY= GENAI_API_KEY= GROQ_API_KEY= OPENROUTER_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY="
+    out_shell=$(env $clear_keys GOOGLE_API_KEY=from-shell LLM_ENV_FILE="$opd/none.env" python3 -c "$alias_py" 2>&1)
+    out_file=$(env $clear_keys LLM_ENV_FILE="$opd/alias.env" python3 -c "$alias_py" 2>&1)
+    out_both=$(env $clear_keys GEMINI_API_KEY=real GOOGLE_API_KEY=other LLM_ENV_FILE="$opd/alias.env" python3 -c "$alias_py" 2>&1)
+    if [ "$(echo "$out_shell" | tail -1)" = "gemini:gemini-fixture-from-shell" ] \
+       && echo "$out_shell" | grep -q "^LOG  LLM: the Gemini key is taken from GOOGLE_API_KEY$" \
+       && [ "$(echo "$out_file" | tail -1)" = "gemini:gemini-fixture-from-file" ] \
+       && echo "$out_file" | grep -q "^LOG  LLM: GEMINI_API_KEY read from $opd/alias.env$" \
+       && [ "$(echo "$out_both" | tail -1)" = "gemini:gemini-fixture-real" ]; then
+        echo "  ok   LLM chain, a Gemini key under another name: GOOGLE_API_KEY in the shell and GOOGLE_GENAI_API_KEY in the key file are used, GEMINI_API_KEY wins when set"
+    else
+        echo "  FAIL LLM chain, a Gemini key under another name"
+        printf '%s\n---\n%s\n---\n%s\n' "$out_shell" "$out_file" "$out_both" | sed 's/^/        /'
         status=1
     fi
     kill "$omock" 2>/dev/null
@@ -1183,6 +1204,51 @@ else
 fi
 
 rm -f "$log"
+
+echo
+echo "rerun_from_operator.sh"
+rdir=$(mktemp -d)
+printf '#!/bin/sh\necho "ran $*" >> "%s/calls"\ncase "$*" in *"$FAIL_AT"*) echo "fake NOT DONE"; exit 1 ;; esac\necho "fake DONE"\n' "$rdir" > "$rdir/py"
+printf '#!/bin/sh\necho "psql $*" >> "%s/calls"\ncase "$*" in *"$FAIL_AT"*) exit 3 ;; esac\n' "$rdir" > "$rdir/psql"
+chmod +x "$rdir/py" "$rdir/psql"
+out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=osm_exchange_addr_llm.py sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
+rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 3, building addresses the LLM fills, after [0-9]*s, exit 1.$" \
+   && [ "$(wc -l < "$rdir/calls" | tr -d ' ')" = 3 ] && ! grep -q carrier_node_merge "$rdir/calls" \
+   && grep -q "fake NOT DONE" "$rdir/logs/rerun_3.log" && ! echo "$out" | grep -q "RERUN DONE"; then
+    echo "  ok   rerun, a step that fails: stops there with its exit code, later steps not run"
+else
+    echo "  FAIL rerun, a step that fails"
+    echo "$out" | tail -8 | sed 's/^/        /'
+    status=1
+fi
+rm -f "$rdir/calls"
+out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=step7_node_zcta.sql sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
+rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 7, step 7, ZCTAs to nodes, after [0-9]*s, exit 3.$" \
+   && ! grep -q step6_ip_node "$rdir/calls"; then
+    echo "  ok   rerun, a SQL step that fails: stops there, step 6 not run"
+else
+    echo "  FAIL rerun, a SQL step that fails"
+    echo "$out" | tail -8 | sed 's/^/        /'
+    status=1
+fi
+rm -f "$rdir/calls"
+out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=nothing-fails sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
+rc=$?
+order=$(grep 'carrier_nodes/' "$rdir/calls" | sed -e 's/.*carrier_nodes.//' -e 's/ .*//' | tr '\n' ',')
+if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 8 completed.$" \
+   && [ "$order" = "osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql," ] \
+   && grep -q "osm_exchange_operator.py --chunk 50" "$rdir/calls" && grep -q "carrier_node_merge.py --devices all" "$rdir/calls" \
+   && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ]; then
+    echo "  ok   rerun, every step succeeding: all 8 in order with --chunk 50 and --devices all, then the Bent Street query"
+else
+    echo "  FAIL rerun, every step succeeding"
+    echo "order: $order" | sed 's/^/        /'
+    echo "$out" | tail -8 | sed 's/^/        /'
+    status=1
+fi
+rm -rf "$rdir"
 
 echo
 if [ "$status" -eq 0 ]; then

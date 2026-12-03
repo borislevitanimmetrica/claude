@@ -63,9 +63,11 @@ buildings of the merge. Rerun the address scripts, the merge and steps 4 to
 7 and 6 after it.
 
 The LLM is a chain of models, llm_chain.py: LLM_MODEL first, then
-LLM_MODELS, then every model the Gemini, Anthropic and OpenAI keys can use,
-at most 3 attempts each before the next. With no model configured only the
-Nominatim part runs, and it says so.
+LLM_MODELS, then every model the Gemini, Groq, OpenRouter, Anthropic and
+OpenAI keys can use, at most 3 attempts each before the next. Keys come from
+the shell or from /home/boris/.config/trugeo/llm.env. With no model
+configured the Nominatim part runs and is saved, and the run ends NOT DONE
+if any building still needs the LLM.
 
 Ends in one line beginning OSM OPERATOR DONE or OSM OPERATOR NOT DONE.
 
@@ -439,9 +441,10 @@ def main():
     chain = llm_chain.build_chain(lambda m: print(m, flush=True)) if ask_list else []
     llm_ran = bool(chain) or not ask_list
     llm_errors = 0
-    if ask_list and not chain:
-        print("LLM: no model is configured, LLM_API_URL, LLM_API_KEY and LLM_MODEL, or a provider key, so "
-              "the %d buildings Nominatim left were not asked" % len(ask_list), flush=True)
+    no_model = bool(ask_list) and not chain
+    if no_model:
+        print("LLM: no model is configured, so the %d buildings Nominatim left were not asked" % len(ask_list),
+              flush=True)
     elif ask_list:
         print("LLM: %d models to try in turn, at most %s attempts each: %s"
               % (len(chain), os.environ.get("LLM_ATTEMPTS", "3"),
@@ -537,6 +540,10 @@ def main():
     psql(["-f", os.path.join(HERE, "osm_building_attr.sql")], "rebuilding osm_building_attr_tbl")
     sys.stdout.write(psql(["-P", "pager=off", "-f", os.path.join(HERE, "osm_exchange_operator_report.sql")],
                           "the report, osm_exchange_operator_report.sql"))
+    if no_model:
+        not_done("no LLM key is set, in the shell or in " + llm_chain.ENV_FILE + "; the Nominatim part is saved",
+                 "put a free key in that file, GEMINI_API_KEY=, GROQ_API_KEY= or OPENROUTER_API_KEY=, "
+                 "one per line, and rerun")
     if nom_errors or llm_errors:
         not_done("%d Nominatim lookups and %d LLM answers failed; everything else is saved and the "
                  "tables were rebuilt from it" % (nom_errors, llm_errors),
