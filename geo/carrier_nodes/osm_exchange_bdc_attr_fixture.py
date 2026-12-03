@@ -10,6 +10,10 @@ Buildings on latitude 41.26, each 10 km apart, and what each must give:
     x6  provider 1 in its cell, but attributed by name    absent
     x7  provider 1 in its cell, but a dropped duplicate   absent
     x8  provider 4 in its cell for fibre only, 50         e. not attributed
+                                                          for DSL; for
+                                                          broadband, to 4
+    x9  cable 5 and fibre 6 in its cell, fibre 7 around   broadband 5 and 6
+    x10 fibre 7 only around it                            broadband 7
 """
 
 import sys
@@ -20,14 +24,15 @@ except ImportError:
     sys.exit("osm_exchange_bdc_attr_fixture: the h3 library is not installed")
 
 LAT = 41.26
-pts = {"x%d" % i: (LAT, -96.0 + 0.12 * i) for i in range(1, 9)}
+pts = {"x%d" % i: (LAT, -96.0 + 0.12 * i) for i in range(1, 11)}
 cell = {k: h3.latlng_to_cell(la, lo, 8) for k, (la, lo) in pts.items()}
 ring = {k: sorted(h3.grid_ring(c, 1)) for k, c in cell.items()}
 
 hexes = [(1, 10, cell["x1"]), (2, 10, ring["x2"][0]),
          (1, 10, cell["x3"]), (3, 10, cell["x3"]),
          (1, 10, ring["x4"][0]), (2, 10, ring["x4"][3]),
-         (1, 10, cell["x6"]), (1, 10, cell["x7"]), (4, 50, cell["x8"])]
+         (1, 10, cell["x6"]), (1, 10, cell["x7"]), (4, 50, cell["x8"]),
+         (5, 40, cell["x9"]), (6, 50, cell["x9"]), (7, 50, ring["x9"][2]), (7, 50, ring["x10"][4])]
 
 out = ["DO $guard$ BEGIN IF current_database() <> 'osm_dedupe_test' THEN "
        "RAISE EXCEPTION 'REFUSING TO RUN outside osm_dedupe_test. Nothing was "
@@ -52,5 +57,6 @@ out.append("INSERT INTO osm_carrier_tbl VALUES ('x6', 1, 'P1 DSL');")
 out.append("INSERT INTO carrier_hex_tbl VALUES "
            + ", ".join("(%d, %d, '%s', 'native')" % h for h in hexes) + ";")
 out.append("INSERT INTO brand_tech_tbl (provider_id, brand_name, technology) VALUES "
-           "(1, 'P1 DSL', 10), (2, 'P2 Phone', 10), (2, 'P2 Rural', 10), (3, 'P3', 10), (4, 'P4', 50);")
+           "(1, 'P1 DSL', 10), (2, 'P2 Phone', 10), (2, 'P2 Rural', 10), (3, 'P3', 10), (4, 'P4', 50), "
+           "(5, 'P5', 40), (6, 'P6', 50), (7, 'P7', 50);")
 sys.stdout.write(chr(10).join(out) + chr(10))

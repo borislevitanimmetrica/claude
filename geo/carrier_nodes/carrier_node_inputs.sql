@@ -247,7 +247,7 @@ op AS (
     FROM osm_building_attr_tbl t
     JOIN (SELECT osm_id, min(lat) AS lat, min(lon) AS lon FROM osm_exchange_stage_tbl
           WHERE lat IS NOT NULL AND lon IS NOT NULL GROUP BY osm_id) st ON st.osm_id = t.osm_id
-    WHERE t.attribution IN ('nominatim tags', 'llm') AND t.technology IN (10, 40, 50)
+    WHERE t.attribution IN ('bdc broadband filer', 'nominatim tags', 'llm') AND t.technology IN (10, 40, 50)
       AND NOT EXISTS (SELECT 1 FROM named n WHERE n.osm_id = t.osm_id
                                               AND n.provider_id = t.provider_id
                                               AND n.technology = t.technology))

@@ -10,7 +10,7 @@ THE SOURCES, in this order:
   1. OSM tags of the extract, osm_carrier_tbl.
   2. The BDC: osm_exchange_bdc_attr.py attributes a building to the one
      carrier filing DSL, technology 10, in its H3 cell, else in the six
-     around it. The BDC lists no COs; it lists who files service where, and
+     around it, and to every carrier filing cable or fibre there. The BDC lists no COs; it lists who files service where, and
      a single DSL filer around an exchange is taken as its carrier.
   3. Nominatim, then 4. the LLM, both here, for every building neither 1
      nor 2 attributed: several DSL filers around it, none, or only other
@@ -160,7 +160,8 @@ BUILDINGS_SQL = """
 SELECT b.osm_id, s.lat, s.lon, s.name, coalesce(a.addr, '')
 FROM (SELECT DISTINCT c.osm_id FROM osm_exchange_cell_tbl c
       WHERE NOT EXISTS (SELECT 1 FROM osm_exchange_bdc_attr_tbl x
-                        WHERE x.osm_id = c.osm_id AND x.provider_id IS NOT NULL)) b
+                        WHERE x.osm_id = c.osm_id AND x.provider_id IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM osm_exchange_bdc_bb_tbl y WHERE y.osm_id = c.osm_id)) b
 JOIN (SELECT osm_id, min(lat) AS lat, min(lon) AS lon,
              coalesce(nullif(min(btrim(coalesce(name, ''))), ''), '') AS name
       FROM osm_exchange_stage_tbl GROUP BY osm_id) s ON s.osm_id = b.osm_id
@@ -364,7 +365,7 @@ def main():
             not_done("the only argument is --chunk followed by a number from 1 to 500")
     missing = psql(["-At", "-c",
         "SELECT string_agg(n, ', ') FROM (VALUES ('osm_exchange_cell_tbl'), ('osm_exchange_stage_tbl'), "
-        "('osm_exchange_addr_tbl'), ('osm_exchange_bdc_attr_tbl'), ('carrier_hex_tbl'), "
+        "('osm_exchange_addr_tbl'), ('osm_exchange_bdc_attr_tbl'), ('osm_exchange_bdc_bb_tbl'), ('carrier_hex_tbl'), "
         "('bdc_carrier_tbl'), ('brand_tech_tbl')) "
         "AS v(n) WHERE to_regclass(v.n) IS NULL"], "checking the tables").strip()
     if missing:
@@ -391,7 +392,7 @@ def main():
     names = {}
     for r in rows_of(NAMES_SQL, "reading the carrier names"):
         names.setdefault(int(r[0]), []).append(r[1])
-    print("%d exchange buildings that neither OSM tags nor the BDC DSL filer rule attribute; %d have a carrier filing wireline "
+    print("%d exchange buildings that neither OSM tags nor the BDC rules attribute; %d have a carrier filing wireline "
           "service in or around their cell" % (len(buildings), sum(1 for b in buildings if cand.get(b[0]))),
           flush=True)
 

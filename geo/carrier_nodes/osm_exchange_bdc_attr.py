@@ -19,9 +19,15 @@ not attribute:
   no broadband technology is inferred. Two or more, or none: not
   attributed, and the reason is recorded.
 
+CABLE AND FIBRE, boris 2026-12-03: copper is minor; a building is also
+attributed, for broadband, to EVERY carrier filing cable or fibre, 40 or
+50, in its cell, else in the six cells around it, since carriers share
+buildings to interconnect.
+
 WHAT IT WRITES, all derived: osm_exchange_cell_tbl, the cells of each
-building, and osm_exchange_bdc_attr_tbl, one row per building with the
-outcome. Nothing else changes. Then osm_exchange_bdc_attr.sql reports.
+building; osm_exchange_bdc_attr_tbl, one row per building with the DSL
+outcome; osm_exchange_bdc_bb_tbl, one row per building and cable or fibre
+carrier. Nothing else changes.
 
 Ends in one line beginning BDC ATTRIBUTION DONE or NOT DONE.
 
@@ -87,7 +93,7 @@ def main():
     clash = reach.psql(["-At", "-c",
         "SELECT string_agg(c.relname, ', ') FROM pg_class c JOIN pg_namespace n "
         "ON n.oid = c.relnamespace AND n.nspname = current_schema() "
-        "WHERE c.relname IN ('osm_exchange_cell_tbl', 'osm_exchange_bdc_attr_tbl') "
+        "WHERE c.relname IN ('osm_exchange_cell_tbl', 'osm_exchange_bdc_attr_tbl', 'osm_exchange_bdc_bb_tbl') "
         "AND coalesce(obj_description(c.oid, 'pg_class'), '') "
         "NOT LIKE '%Built by osm_exchange_bdc_attr.py.%'"],
         what="checking the output tables").strip()
@@ -133,7 +139,14 @@ def main():
         "-c", "SELECT a.provider_id, min(b.brand_name) AS a_brand, count(DISTINCT a.osm_id) AS buildings "
               "FROM osm_exchange_bdc_attr_tbl a LEFT JOIN brand_tech_tbl b "
               "ON b.provider_id = a.provider_id AND b.technology = 10 "
-              "WHERE a.provider_id IS NOT NULL GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT 25"],
+              "WHERE a.provider_id IS NOT NULL GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT 25",
+        "-c", "SELECT 'cable or fibre' AS attribution, count(DISTINCT osm_id) AS buildings, "
+              "count(*) AS building_carriers, count(DISTINCT osm_id) FILTER (WHERE ring = 0) AS by_own_cell, "
+              "count(DISTINCT osm_id) FILTER (WHERE ring = 1) AS by_cells_around FROM osm_exchange_bdc_bb_tbl",
+        "-c", "SELECT carriers, count(*) AS buildings FROM (SELECT osm_id, count(*) AS carriers "
+              "FROM osm_exchange_bdc_bb_tbl GROUP BY 1) t GROUP BY 1 ORDER BY 1",
+        "-c", "SELECT b.provider_id, (SELECT min(c.brand_name) FROM bdc_carrier_tbl c WHERE c.provider_id = b.provider_id) "
+              "AS a_brand, count(*) AS buildings FROM osm_exchange_bdc_bb_tbl b GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT 25"],
         what="reporting the attribution"))
     print("BDC ATTRIBUTION DONE: %d buildings in osm_exchange_bdc_attr_tbl; nothing "
           "else changed" % n)

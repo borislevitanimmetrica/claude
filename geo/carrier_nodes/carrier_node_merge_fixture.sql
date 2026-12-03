@@ -48,6 +48,8 @@
 --             left out, because it is over 2 km away
 --   w20 Lowell DSL building with NO address; only Nominatim gave its city.
 --       d16, a Lowell centroid DSL device 1 km away, must join it (fix 1)
+--   w24 0.1 km east of B5, no tag, attributed to carrier 1 for fibre by
+--       the BDC cable and fibre rule: joins the B5 node
 --   w23 0.2 km south of B1, no tag, attributed to carrier 1 for fibre by
 --       osm_exchange_operator.py: joins the B1 broadband node
 --   w21 a DSL building no name attributes, attributed to carrier 1 by the
@@ -111,7 +113,12 @@ CREATE TABLE IF NOT EXISTS osm_exchange_operator_tbl (osm_id text, provider_id i
 COMMENT ON TABLE osm_exchange_operator_tbl IS 'fixture. Built by osm_exchange_operator.py.';
 INSERT INTO osm_exchange_operator_tbl VALUES ('w23', 1, '{50}', 'llm, bdc filer checked', 'P1 Fiber'),
  ('w21', 1, '{50}', 'llm, bdc filer checked', 'stale: the BDC rule attributes w21, so this row must be ignored');
+CREATE TABLE IF NOT EXISTS osm_exchange_bdc_bb_tbl (osm_id text, provider_id integer,
+    technologies smallint[], ring smallint);
+COMMENT ON TABLE osm_exchange_bdc_bb_tbl IS 'fixture. Built by osm_exchange_bdc_attr.py.';
+INSERT INTO osm_exchange_bdc_bb_tbl VALUES ('w24', 1, '{50}', 0);
 INSERT INTO osm_exchange_stage_tbl (osm_id, lon, lat, operator, name, ref, telecom, building) VALUES
+ ('w24', -71.18975, 42.3370, '', '', '', 'exchange', 'yes'),
  ('w23', -71.2092, 42.3352, '', '', '', 'exchange', 'yes'),
  ('w21', -71.5000, 43.0000, '', '', '', 'exchange', 'yes'),
  ('w22', -72.0000, 43.5000, '', '', '', 'exchange', 'yes');

@@ -244,3 +244,10 @@ section uses only columns already proven to exist by a successful run.
   addresses also count, is still open, and what happens to an
   infrastructure node's tracts awaits a ruling after node_role_measure.sql
   shows the effect.
+- boris 2026-12-03: copper is minor; focus on cable, hybrid and fibre.
+  Carriers share CO buildings to interconnect (AT&T, Xfinity and Astound at
+  Verizon's Bent Street CO). So an untagged exchange building is attributed
+  for broadband to EVERY carrier filing 40 or 50 in its H3 cell, else in
+  the six cells around it (osm_exchange_bdc_bb_tbl, built by
+  osm_exchange_bdc_attr.py). Nominatim and the LLM are asked only about
+  buildings no OSM tag or BDC rule attributes.

@@ -685,7 +685,7 @@ if fresh_db; then
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = '10.0.0.34'")" = 1 ] \
            && [ "$(P -At -c "SELECT obj_description('headend_node_tbl'::regclass, 'pg_class') LIKE '%Device rule: last carrier hop only.%'")" = t ] \
            && echo "$out" | grep -q "NOTICE:  all 4 merge checks pass" \
-           && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +8 [|] +3 [|]' \
+           && echo "$out" | grep -qE '^ broadband +[|] building +[|] +5 [|] +9 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ broadband +[|] devices +[|] +5 [|] +0 [|] +9 [|]' \
            && echo "$out" | grep -qE '^ broadband +[|] city centroid +[|] +2 [|] +0 [|] +3 [|]' \
            && echo "$out" | grep -qE '^ dsl +[|] building +[|] +5 [|] +5 [|] +3 [|]' \
@@ -701,6 +701,7 @@ if fresh_db; then
            && [ "$(P -At -c "SELECT n.basis || ':' || round(n.lon::numeric, 6) || ':' || string_agg(m.member_id || '=' || m.how, ',' ORDER BY m.member_id) FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE n.node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.19') GROUP BY n.node_id")" = "devices:-71.294727:10.0.0.19=city centroid within the minimum separation of a node,10.0.0.2=device cluster,10.0.0.3=device cluster,10.0.0.4=device cluster" ] \
            && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = '10.0.0.11' AND merge_group = 'broadband')")" = "10.0.0.1,10.0.0.11,w1,w2,w23" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = 'w1'")" = 2 ] \
+           && [ "$(P -At -c "SELECT string_agg(member_id, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w24')")" = "w24,w5" ] \
            && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id IN ('10.0.0.13', '10.0.0.14')")" = 1 ] \
            && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w20')")" = "10.0.0.16:city centroid to the sole building in the city,w20:primary building" ] \
            && [ "$(P -At -c "SELECT string_agg(member_id || ':' || how, ',' ORDER BY member_id) FROM headend_node_member_tbl WHERE node_id = (SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'w21')")" = "10.0.0.17:device to building,w21:primary building" ] \
@@ -812,20 +813,23 @@ if fresh_db; then
         out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
               "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_bdc_attr.py 2>&1)
         got=$(P -At -c "SELECT string_agg(osm_id || ':' || coalesce(provider_id::text, '-') || ':' || left(outcome, 1), ',' ORDER BY osm_id) FROM osm_exchange_bdc_attr_tbl")
-        if echo "$out" | grep -q "^BDC ATTRIBUTION DONE: 6 buildings" \
-           && [ "$got" = "x1:1:a,x2:2:b,x3:-:c,x4:-:d,x5:-:e,x8:-:e" ] \
+        bb=$(P -At -c "SELECT string_agg(osm_id || ':' || provider_id || ':' || array_to_string(technologies, '/') || ':' || ring, ',' ORDER BY osm_id, provider_id) FROM osm_exchange_bdc_bb_tbl")
+        if echo "$out" | grep -q "^BDC ATTRIBUTION DONE: 8 buildings" \
+           && [ "$got" = "x1:1:a,x10:-:e,x2:2:b,x3:-:c,x4:-:d,x5:-:e,x8:-:e,x9:-:e" ] \
+           && [ "$bb" = "x10:7:50:1,x8:4:50:0,x9:5:40:0,x9:6:50:0" ] \
+           && echo "$out" | grep -qE '^ cable or fibre +[|] +3 [|] +4 [|] +2 [|] +1$' \
            && echo "$out" | grep -qE '^ +2 [|] P2 Phone +[|] +1$'; then
-            echo "  ok   BDC attribution, $pass run: one filer in the cell or around it attributes, several or none do not, fibre filers ignored"
+            echo "  ok   BDC attribution, $pass run: DSL by the one filer in the cell or around it; cable and fibre by every filer in the cell, else around it"
         else
-            echo "  FAIL BDC attribution, $pass run: got $got"
+            echo "  FAIL BDC attribution, $pass run: got $got and $bb"
             echo "$out" | tail -12 | sed 's/^/        /'
             status=1
         fi
     done
     P -f geo/carrier_nodes/osm_building_attr.sql >"$log" 2>&1
     got=$(P -At -c "SELECT string_agg(osm_id || ':' || brand_name || ':' || attribution, ',' ORDER BY osm_id, brand_name) FROM osm_building_attr_tbl")
-    if [ "$got" = "x1:P1 DSL:bdc dsl filer,x2:P2 Phone:bdc dsl filer,x2:P2 Rural:bdc dsl filer,x6:P1 DSL:osm name" ]; then
-        echo "  ok   attributed buildings, by name and by BDC, each DSL brand"
+    if [ "$got" = "x1:P1 DSL:bdc dsl filer,x10:P7:bdc broadband filer,x2:P2 Phone:bdc dsl filer,x2:P2 Rural:bdc dsl filer,x6:P1 DSL:osm name,x8:P4:bdc broadband filer,x9:P5:bdc broadband filer,x9:P6:bdc broadband filer" ]; then
+        echo "  ok   attributed buildings, by name and by BDC, each DSL brand, each cable and fibre filer"
     else
         echo "  FAIL attributed buildings: got $got"
         status=1
@@ -849,11 +853,11 @@ if fresh_db; then
     opq="SELECT string_agg(osm_id || ':' || provider_id || ':' || array_to_string(technologies, '/') || ':' || source, ',' ORDER BY osm_id, provider_id) FROM osm_exchange_operator_tbl"
     oc="SELECT string_agg(left(outcome, 1) || '=' || n, ',' ORDER BY outcome) FROM (SELECT outcome, count(*) AS n FROM osm_exchange_operator_outcome_tbl GROUP BY 1) t"
     out=$(run_op LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
-    if echo "$out" | grep -q "^OSM OPERATOR DONE: 10 buildings, 2 attributed to 2 building and carrier pairs; the LLM was not asked" \
-       && echo "$out" | grep -q "^10 exchange buildings that neither OSM tags nor the BDC DSL filer rule attribute; 8 have a carrier" \
+    if echo "$out" | grep -q "^OSM OPERATOR DONE: 9 buildings, 2 attributed to 2 building and carrier pairs; the LLM was not asked" \
+       && echo "$out" | grep -q "^9 exchange buildings that neither OSM tags nor the BDC rules attribute; 7 have a carrier" \
        && echo "$out" | grep -q "were not asked" \
-       && [ "$(P -At -c "$opq")" = "a211:4:50:nominatim tags,w101:3:10:nominatim tags" ] \
-       && [ "$(P -At -c "$oc")" = "a=2,c=1,e=2,f=5" ] \
+       && [ "$(P -At -c "$opq")" = "a211:4:10:nominatim tags,w101:3:10:nominatim tags" ] \
+       && [ "$(P -At -c "$oc")" = "a=2,c=1,e=2,f=4" ] \
        && [ "$(grep -c '^lookup 6 1 TruGeo' "$opd/log")" = 1 ]; then
         echo "  ok   operator, Nominatim only: current tags accepted for a filing carrier, a tag for none rejected, one lookup for six ids, the BDC-attributed building not asked"
     else
@@ -864,10 +868,10 @@ if fresh_db; then
     fi
     for pass in with_llm again; do
         out=$(run_op LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=fixture-model)
-        if echo "$out" | grep -q "^OSM OPERATOR DONE: 10 buildings, 3 attributed to 4 building and carrier pairs$" \
-           && [ "$(P -At -c "$opq")" = "a204:1:10/50:llm, bdc filer checked,a204:3:10:llm, bdc filer checked,a211:4:50:nominatim tags,w101:3:10:nominatim tags" ] \
-           && [ "$(P -At -c "$oc")" = "a=2,b=1,c=1,d=4,e=2" ] \
-           && [ "$(P -At -c "SELECT string_agg(osm_id || ':' || provider_id || ':' || technology || ':' || brand_name || ':' || attribution, ',' ORDER BY osm_id, provider_id, technology) FROM osm_building_attr_tbl WHERE attribution IN ('llm', 'nominatim tags')")" = "a204:1:10:P1 DSL:llm,a204:1:50:P1 Fiber:llm,a204:3:10:P3:llm,a211:4:50:P4:nominatim tags,w101:3:10:P3:nominatim tags" ] \
+        if echo "$out" | grep -q "^OSM OPERATOR DONE: 9 buildings, 3 attributed to 4 building and carrier pairs$" \
+           && [ "$(P -At -c "$opq")" = "a204:1:10:llm, bdc filer checked,a204:3:10:llm, bdc filer checked,a211:4:10:nominatim tags,w101:3:10:nominatim tags" ] \
+           && [ "$(P -At -c "$oc")" = "a=2,b=1,c=1,d=3,e=2" ] \
+           && [ "$(P -At -c "SELECT string_agg(osm_id || ':' || provider_id || ':' || technology || ':' || brand_name || ':' || attribution, ',' ORDER BY osm_id, provider_id, technology) FROM osm_building_attr_tbl WHERE attribution IN ('llm', 'nominatim tags')")" = "a204:1:10:P1 DSL:llm,a204:3:10:P3:llm,a211:4:10:P4:nominatim tags,w101:3:10:P3:nominatim tags" ] \
            && [ "$(grep -c '^lookup' "$opd/log")" = 1 ] && [ "$(grep -c '^llm' "$opd/log")" = 4 ]; then
             echo "  ok   operator, $pass: the LLM in requests of 3 after a 429, two carriers sharing one building, names of carriers filing nothing there rejected, a rerun asks nothing"
         else

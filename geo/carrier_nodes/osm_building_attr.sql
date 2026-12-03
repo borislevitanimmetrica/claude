@@ -8,6 +8,9 @@
 --   bdc dsl filer   osm_exchange_bdc_attr_tbl, when it exists: the one
 --                   carrier filing DSL around a building no name attributes,
 --                   with each of that carrier's DSL brands, technology 10
+--   bdc broadband   osm_exchange_bdc_bb_tbl, when it exists: every carrier
+--   filer           filing cable or fibre in the building's cell, else around
+--                   it, one row per technology
 --   nominatim tags  osm_exchange_operator_tbl, when it exists, for a
 --   llm             building neither of the above attributes: one row per
 --                   technology the carrier files around it
@@ -47,6 +50,18 @@ BEGIN
         WHERE a.provider_id IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM osm_carrier_tbl c WHERE c.osm_id = a.osm_id)$q$;
     END IF;
+    IF to_regclass('osm_exchange_bdc_bb_tbl') IS NOT NULL
+       AND coalesce(obj_description(to_regclass('osm_exchange_bdc_bb_tbl'), 'pg_class'), '')
+           LIKE '%Built by osm_exchange_bdc_attr.py.%' THEN
+        q := q || $q$
+        UNION
+        SELECT b.osm_id, b.provider_id, coalesce(bt.brand_name, 'provider ' || b.provider_id),
+               'bdc broadband filer', t.technology::smallint
+        FROM osm_exchange_bdc_bb_tbl b
+        CROSS JOIN LATERAL unnest(b.technologies) AS t(technology)
+        LEFT JOIN brand_tech_tbl bt ON bt.provider_id = b.provider_id AND bt.technology = t.technology
+        WHERE NOT EXISTS (SELECT 1 FROM osm_carrier_tbl c WHERE c.osm_id = b.osm_id)$q$;
+    END IF;
     IF to_regclass('osm_exchange_operator_tbl') IS NOT NULL
        AND coalesce(obj_description(to_regclass('osm_exchange_operator_tbl'), 'pg_class'), '')
            LIKE '%Built by osm_exchange_operator.py.%' THEN
@@ -63,6 +78,10 @@ BEGIN
             q := q || $q$
           AND NOT EXISTS (SELECT 1 FROM osm_exchange_bdc_attr_tbl a
                           WHERE a.osm_id = o.osm_id AND a.provider_id IS NOT NULL)$q$;
+        END IF;
+        IF to_regclass('osm_exchange_bdc_bb_tbl') IS NOT NULL THEN
+            q := q || $q$
+          AND NOT EXISTS (SELECT 1 FROM osm_exchange_bdc_bb_tbl b WHERE b.osm_id = o.osm_id)$q$;
         END IF;
     END IF;
     DROP TABLE IF EXISTS osm_building_attr_tbl;

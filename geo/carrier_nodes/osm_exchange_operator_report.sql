@@ -6,8 +6,8 @@
 
 \echo
 \echo ===========================================================
-\echo EXCHANGE BUILDINGS NEITHER OSM TAGS NOR THE BDC DSL FILER RULE
-\echo ATTRIBUTE, by outcome.
+\echo EXCHANGE BUILDINGS NEITHER OSM TAGS NOR THE BDC RULES ATTRIBUTE,
+\echo by outcome.
 \echo ===========================================================
 \echo
 SELECT outcome, count(*) AS buildings,
