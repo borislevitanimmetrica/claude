@@ -10,6 +10,8 @@
 #
 # THE STEPS, in order. Each must succeed before the next starts.
 #
+#   0. asn_measured_rulings.sql, the per-ASN rulings settled by measurement,
+#      AS396982 Google Cloud out of scope. Safe to repeat.
 #   1. osm_exchange_operator.py --chunk 50
 #      OSM tags, BDC, Nominatim, then the LLM chain for what is left.
 #      It ends NOT DONE, and so does this, when buildings need the LLM and
@@ -21,7 +23,8 @@
 #   6. step5_node_assign.py
 #   7. step7_node_zcta.sql
 #   8. step6_ip_node.sql
-#   then the Bent Street nodes and their roles.
+#   then the Bent Street nodes and their roles, and the ZIPs with no ZCTA
+#   holding the most ranges, which step 6 does not place (ruling 2).
 #
 # LLM KEYS are read from the shell or from
 # /home/boris/.config/trugeo/llm.env (see llm_chain.py). Only the names of
@@ -29,7 +32,10 @@
 #
 # WHAT IT CAN LOSE
 #
-# Nothing hand-entered. Every table these steps write is derived and is
+# asn_measured_rulings.sql deletes the brand rows of the ASNs it rules on,
+# after copying them to asn_measured_ruling_removed_tbl, which it never
+# drops. Apart from that, nothing hand-entered. Every table these steps
+# write is derived and is
 # rebuilt by them: the operator tables, osm_building_attr_tbl, the address
 # tables, the headend_node tables, step4_node_tbl, the step 5 assignment,
 # node_zcta_tbl, ip_node_range_tbl, ip_node_tbl and node_role_tbl. Each
@@ -60,7 +66,7 @@ run() {
     log="$LOGDIR/rerun_${step}.log"
     rcfile="$LOGDIR/rerun_${step}.rc"
     echo
-    echo "=== STEP $step of 8: $label"
+    echo "=== STEP $step of 9: $label"
     echo "    log: $log"
     t0=$(date +%s)
     { "$@" 2>&1; echo $? > "$rcfile"; } | tee "$log"
@@ -84,6 +90,7 @@ psql_file() {
 
 echo "Rerun from the exchange operator to step 6. Logs under $LOGDIR"
 
+run "per-ASN rulings settled by measurement" psql_file "$HERE/asn_measured_rulings.sql"
 run "exchange building carriers: OSM, BDC, Nominatim, LLM" "$PY" -u "$HERE/osm_exchange_operator.py" --chunk 50
 run "building addresses from OSM and Nominatim" "$PY" -u "$HERE/osm_exchange_addr_fill.py"
 run "building addresses the LLM fills" "$PY" -u "$HERE/osm_exchange_addr_llm.py"
@@ -111,4 +118,18 @@ GROUP BY n.node_id, n.provider_id, n.brands, n.merge_group, n.basis, n.street_li
 ORDER BY n.provider_id, n.merge_group"
 
 echo
-echo "RERUN DONE: steps 1 to 8 completed."
+echo "=== ZIPS WITH NO ZCTA, by ranges. Step 6 does not place these (ruling 2)."
+echo "    One point for many ranges suggests an ip-api default location."
+psql -X -P pager=off -c "
+SELECT zip, count(*) AS ranges,
+       count(DISTINCT (round(lat::numeric, 3), round(lon::numeric, 3))) AS distinct_points,
+       round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon
+FROM ip_node_range_tbl
+WHERE zip_class = 'no ZCTA'
+GROUP BY zip
+ORDER BY count(*) DESC, zip
+LIMIT 30" -c "
+SELECT zip_class, count(*) AS ranges FROM ip_node_range_tbl GROUP BY zip_class ORDER BY zip_class"
+
+echo
+echo "RERUN DONE: steps 1 to 9 completed."

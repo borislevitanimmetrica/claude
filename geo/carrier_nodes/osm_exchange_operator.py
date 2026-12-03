@@ -69,11 +69,22 @@ the shell or from /home/boris/.config/trugeo/llm.env. With no model
 configured the Nominatim part runs and is saved, and the run ends NOT DONE
 if any building still needs the LLM.
 
+When no model answers, the buildings still unanswered are written as one
+prompt, with their OSM ids, to
+/home/boris/geo/osm_exchange_operator_pending_prompt.txt, and --prompt-only
+writes and prints it without asking any model or changing any table.
+Answers to it, from Kiro or anyone, go in
+geo/carrier_nodes/osm_exchange_operator_answers.csv, one line per building:
+osm_id,carriers,name; another name,reason,answered_by or
+osm_id,unknown,,reason,answered_by. They are checked against the BDC filers
+exactly like the LLM's.
+
 Ends in one line beginning OSM OPERATOR DONE or OSM OPERATOR NOT DONE.
 
 Usage:
     python3 -u /home/boris/geo/src/claude/geo/carrier_nodes/osm_exchange_operator.py
     python3 -u /home/boris/geo/src/claude/geo/carrier_nodes/osm_exchange_operator.py --chunk 200
+    python3 -u /home/boris/geo/src/claude/geo/carrier_nodes/osm_exchange_operator.py --prompt-only
 """
 
 import csv
@@ -106,6 +117,9 @@ PSQL = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
 NL = chr(10)
 NOM_COLS = ["osm_id", "lookup_id", "status", "hints", "fetched_at"]
 LLM_COLS = ["osm_id", "llm_status", "llm_answer", "llm_reason", "model", "fetched_at"]
+ANSWERS_CSV = os.environ.get("OPERATOR_ANSWERS_CSV", os.path.join(HERE, "osm_exchange_operator_answers.csv"))
+ANS_COLS = ["osm_id", "status", "answer", "reason", "answered_by"]
+PENDING = os.environ.get("OPERATOR_PENDING_PROMPT", "/home/boris/geo/osm_exchange_operator_pending_prompt.txt")
 OWN = "Built by osm_exchange_operator.py."
 HINT_KEYS = ("operator", "owner", "brand", "network", "operator:short", "operator:en")
 NAME_KEYS = ("name", "official_name", "alt_name", "short_name", "old_name", "name:en")
@@ -325,6 +339,50 @@ def read_csv(path, cols, settled):
     return done
 
 
+def read_answers(path):
+    """Answers given outside the API chain, for example by Kiro in the
+    conversation from the pending prompt. Same shape of answer as the LLM's,
+    and checked against the BDC filers the same way."""
+    done = {}
+    if not os.path.exists(path):
+        return done
+    with open(path, newline="", encoding="utf-8") as fh:
+        rd = csv.reader(fh)
+        if next(rd, None) != ANS_COLS:
+            not_done(path + " does not start with the header " + ",".join(ANS_COLS),
+                     "fix its first line; nothing was changed")
+        for k, row in enumerate(rd, 2):
+            if not row or not "".join(row).strip():
+                continue
+            if len(row) != len(ANS_COLS) or row[1] not in ("carriers", "unknown") \
+                    or not row[0].strip() or (row[1] == "carriers") != bool(row[2].strip()):
+                not_done("%s line %d is not osm_id,carriers or unknown,answer,reason,answered_by with an answer "
+                         "exactly when the status is carriers: %s" % (path, k, ",".join(row)),
+                         "fix that line; nothing was changed")
+            done[row[0].strip()] = [row[0].strip(), row[1], row[2].strip(), row[3].strip(),
+                                    "answers file, " + (row[4].strip() or "unnamed"), ""]
+    return done
+
+
+def prompt_text(part, cand, names, with_ids=False):
+    lines = [PROMPT]
+    for n, (osm_id, lat, lon, name, addr) in enumerate(part, 1):
+        c = cand.get(osm_id, {})
+        shown = "; ".join("/".join(names.get(pid, ["provider %d" % pid])[:3]) for pid in sorted(c)) or "none"
+        lines.append("%d. %sLatitude %.7f, longitude %.7f. Name: %s. Address: %s. Carriers filing around it: %s."
+                     % (n, ("OSM id %s. " % osm_id) if with_ids else "", lat, lon, name or "none",
+                        addr or "none", shown))
+    return NL.join(lines)
+
+
+def write_pending(part, cand, names):
+    """The buildings still unanswered, as one prompt with OSM ids, for a
+    person or another model to answer into ANSWERS_CSV."""
+    with open(PENDING, "w", encoding="utf-8") as fh:
+        fh.write(prompt_text(part, cand, names, with_ids=True) + NL)
+    return PENDING
+
+
 def appender(path, cols):
     new = not os.path.exists(path)
     fh = open(path, "a", newline="", encoding="utf-8")
@@ -338,11 +396,16 @@ def appender(path, cols):
 def main():
     args = sys.argv[1:]
     chunk = 200
-    if args:
-        if len(args) == 2 and args[0] == "--chunk" and args[1].isdigit() and 1 <= int(args[1]) <= 500:
+    prompt_only = False
+    while args:
+        if args[0] == "--prompt-only":
+            prompt_only = True
+            args = args[1:]
+        elif len(args) >= 2 and args[0] == "--chunk" and args[1].isdigit() and 1 <= int(args[1]) <= 500:
             chunk = int(args[1])
+            args = args[2:]
         else:
-            not_done("the only argument is --chunk followed by a number from 1 to 500")
+            not_done("the arguments are --chunk followed by a number from 1 to 500, and --prompt-only")
     missing = psql(["-At", "-c",
         "SELECT string_agg(n, ', ') FROM (VALUES ('osm_exchange_cell_tbl'), ('osm_exchange_stage_tbl'), "
         "('osm_exchange_addr_tbl'), ('osm_exchange_bdc_attr_tbl'), ('osm_exchange_bdc_bb_tbl'), ('carrier_hex_tbl'), "
@@ -437,7 +500,24 @@ def main():
 
     # 2. THE LLM
     llm_rows = read_csv(LLM_CSV, LLM_COLS, ("carriers", "unknown"))
+    answers_file = read_answers(ANSWERS_CSV)
+    from_file = 0
+    for b in buildings:
+        if b[0] not in accepted and b[0] not in llm_rows and b[0] in answers_file:
+            llm_rows[b[0]] = answers_file[b[0]]
+            from_file += 1
+    if answers_file:
+        print("Answers file: %d answers in %s, %d of them used for buildings no model has answered"
+              % (len(answers_file), ANSWERS_CSV, from_file), flush=True)
     ask_list = [b for b in buildings if b[0] not in accepted and b[0] not in llm_rows]
+    if prompt_only:
+        if ask_list:
+            write_pending(ask_list, cand, names)
+            with open(PENDING, encoding="utf-8") as fh:
+                sys.stdout.write(fh.read())
+        print("OSM OPERATOR PROMPT WRITTEN: %d buildings to answer, in %s; nothing was asked and no table changed"
+              % (len(ask_list), PENDING if ask_list else "no file"), flush=True)
+        return
     chain = llm_chain.build_chain(lambda m: print(m, flush=True)) if ask_list else []
     llm_ran = bool(chain) or not ask_list
     llm_errors = 0
@@ -456,15 +536,9 @@ def main():
         try:
             for i in range(0, len(ask_list), chunk):
                 part = ask_list[i:i + chunk]
-                lines = [PROMPT]
-                for n, (osm_id, lat, lon, name, addr) in enumerate(part, 1):
-                    c = cand.get(osm_id, {})
-                    shown = "; ".join("/".join(names.get(pid, ["provider %d" % pid])[:3]) for pid in sorted(c)) or "none"
-                    lines.append("%d. Latitude %.7f, longitude %.7f. Name: %s. Address: %s. Carriers filing around it: %s."
-                                 % (n, lat, lon, name or "none", addr or "none", shown))
                 if i:
                     time.sleep(CHUNK_PAUSE)
-                reply, used, failure = llm_chain.ask(chain, NL.join(lines), 300,
+                reply, used, failure = llm_chain.ask(chain, prompt_text(part, cand, names), 300,
                                                      lambda m: print(m, flush=True))
                 answers = parse(reply, len(part)) if reply is not None else {}
                 stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -540,14 +614,20 @@ def main():
     psql(["-f", os.path.join(HERE, "osm_building_attr.sql")], "rebuilding osm_building_attr_tbl")
     sys.stdout.write(psql(["-P", "pager=off", "-f", os.path.join(HERE, "osm_exchange_operator_report.sql")],
                           "the report, osm_exchange_operator_report.sql"))
+    pending = [b for b in buildings if b[0] not in accepted and b[0] not in llm_rows]
+    other_way = ""
+    if pending and (no_model or llm_errors):
+        write_pending(pending, cand, names)
+        other_way = ("; or send the %d buildings in %s to Kiro, whose answers go in %s"
+                     % (len(pending), PENDING, ANSWERS_CSV))
     if no_model:
         not_done("no LLM key is set, in the shell or in " + llm_chain.ENV_FILE + "; the Nominatim part is saved",
                  "put a free key in that file, GEMINI_API_KEY=, GROQ_API_KEY= or OPENROUTER_API_KEY=, "
-                 "one per line, and rerun")
+                 "one per line, and rerun" + other_way)
     if nom_errors or llm_errors:
         not_done("%d Nominatim lookups and %d LLM answers failed; everything else is saved and the "
                  "tables were rebuilt from it" % (nom_errors, llm_errors),
-                 "rerun the same command, which asks only for those")
+                 "rerun the same command, which asks only for those" + other_way)
     print("OSM OPERATOR DONE: %d buildings, %d attributed to %d building and carrier pairs%s"
           % (len(buildings), len(accepted), len(op_rows),
              "" if llm_ran else "; the LLM was not asked, set LLM_API_URL, LLM_API_KEY and LLM_MODEL"))

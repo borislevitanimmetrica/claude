@@ -120,7 +120,7 @@ step() {
     return 0
 }
 
-echo "SUITE 1 of 14: the OSM extract dedupe"
+echo "SUITE 1 of 15: the OSM extract dedupe"
 if fresh_db; then
     step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
     P -q -c "CREATE TABLE IF NOT EXISTS carrier_tract_ext_tbl AS SELECT provider_id, technology, tract_geoid, 'native'::text AS footprint_source FROM carrier_tract_tbl" >/dev/null 2>&1
@@ -131,7 +131,7 @@ else
 fi
 
 echo
-echo "SUITE 2 of 14: the also-serves ruling and the appended footprint"
+echo "SUITE 2 of 15: the also-serves ruling and the appended footprint"
 if fresh_db; then
     step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -177,7 +177,7 @@ else
 fi
 
 echo
-echo "SUITE 3 of 14: the step 5 coverage choice"
+echo "SUITE 3 of 15: the step 5 coverage choice"
 if fresh_db; then
     step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
     step "step 5 part 1, the rule and the candidates" geo/carrier_nodes/step5_coverage_choice.sql
@@ -192,7 +192,7 @@ else
 fi
 
 echo
-echo "SUITE 4 of 14: the Connecticut tract crosswalk"
+echo "SUITE 4 of 15: the Connecticut tract crosswalk"
 if fresh_db; then
     step "fixture, a planning region and county mismatch" geo/carrier_nodes/connecticut_fixture.sql
     step "diagnosis, connecticut_diagnosis.sql" geo/carrier_nodes/connecticut_diagnosis.sql
@@ -204,7 +204,7 @@ else
 fi
 
 echo
-echo "SUITE 5 of 14: the H3 coverage build"
+echo "SUITE 5 of 15: the H3 coverage build"
 if fresh_db; then
     step "fixture, native, extension, out of scope and wireless cases" geo/carrier_nodes/h3_coverage_fixture.sql
     step "extension, carrier_footprint_extension.sql" geo/carrier_nodes/carrier_footprint_extension.sql
@@ -217,7 +217,7 @@ else
 fi
 
 echo
-echo "SUITE 6 of 14: the step 5 hexagon walk"
+echo "SUITE 6 of 15: the step 5 hexagon walk"
 H3_PY=${H3_PY:-python3}
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
@@ -286,7 +286,7 @@ else
 fi
 
 echo
-echo "SUITE 7 of 14: the H3 coverage build by tract"
+echo "SUITE 7 of 15: the H3 coverage build by tract"
 if fresh_db; then
     step "fixture, the coverage build fixture" geo/carrier_nodes/h3_coverage_fixture.sql
     step "fixture, location ids, a shared location, a split hexagon" geo/carrier_nodes/h3_tract_coverage_fixture.sql
@@ -300,7 +300,7 @@ else
 fi
 
 echo
-echo "SUITE 8 of 14: step 5 option C, the tract area test"
+echo "SUITE 8 of 15: step 5 option C, the tract area test"
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
     status=1
@@ -531,7 +531,7 @@ else
 fi
 
 echo
-echo "SUITE 9 of 14: nodes closer than the minimum separation, read only"
+echo "SUITE 9 of 15: nodes closer than the minimum separation, read only"
 if fresh_db; then
     step "fixture, close and far sites, spread city groups" geo/carrier_nodes/node_proximity_fixture.sql
     for pass in first again; do
@@ -558,7 +558,7 @@ else
 fi
 
 echo
-echo "SUITE 10 of 14: OSM addresses from Nominatim, against a local stand in"
+echo "SUITE 10 of 15: OSM addresses from Nominatim, against a local stand in"
 if fresh_db; then
     step "fixture, seven attributed buildings and one not" geo/carrier_nodes/osm_exchange_addr_fill_fixture.sql
     fill=$(mktemp -d)
@@ -669,7 +669,7 @@ else
 fi
 
 echo
-echo "SUITE 11 of 14: merging devices and buildings into headend and CO nodes"
+echo "SUITE 11 of 15: merging devices and buildings into headend and CO nodes"
 if fresh_db; then
     step "fixture, Newton and Brookline COs, a building chain, two carriers" geo/carrier_nodes/carrier_node_merge_fixture.sql
     prev=""
@@ -805,7 +805,7 @@ else
 fi
 
 echo
-echo "SUITE 12 of 14: exchange buildings attributed by the BDC DSL filer"
+echo "SUITE 12 of 15: exchange buildings attributed by the BDC DSL filer"
 if fresh_db; then
     attrfix=$(mktemp)
     "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_bdc_attr_fixture.py > "$attrfix"
@@ -850,9 +850,11 @@ if fresh_db; then
         env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
             NOMINATIM_URL=http://127.0.0.1:18771 NOMINATIM_PAUSE=0.01 NOMINATIM_RETRY_SLEEP=0.01 \
             OPERATOR_NOMINATIM_CSV="$opd/nom.csv" OPERATOR_LLM_CSV="$opd/llm.csv" \
+            OPERATOR_ANSWERS_CSV="$opd/answers.csv" OPERATOR_PENDING_PROMPT="$opd/pending.txt" \
             LLM_RETRY_SLEEP=0.01 LLM_CHUNK_PAUSE=0 GEMINI_API_KEY= GOOGLE_API_KEY= GEMINI_KEY= GOOGLE_GENAI_API_KEY= GOOGLE_AI_API_KEY= GOOGLE_GEMINI_API_KEY= GENAI_API_KEY= GROQ_API_KEY= OPENROUTER_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= LLM_MODELS= LLM_ENV_FILE="$opd/none.env" \
-            "$@" python3 geo/carrier_nodes/osm_exchange_operator.py --chunk 3 2>&1
+            "$@" python3 geo/carrier_nodes/osm_exchange_operator.py --chunk 3 $OPX 2>&1
     }
+    OPX=
     opq="SELECT string_agg(osm_id || ':' || provider_id || ':' || array_to_string(technologies, '/') || ':' || source, ',' ORDER BY osm_id, provider_id) FROM osm_exchange_operator_tbl"
     oc="SELECT string_agg(left(outcome, 1) || '=' || n, ',' ORDER BY outcome) FROM (SELECT outcome, count(*) AS n FROM osm_exchange_operator_outcome_tbl GROUP BY 1) t"
     out=$(run_op LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
@@ -867,6 +869,34 @@ if fresh_db; then
         echo "  FAIL operator, Nominatim only"
         echo "$out" | tail -30 | sed 's/^/        /'
         P -At -c "$opq" -c "$oc" | sed 's/^/        /'
+        status=1
+    fi
+    if echo "$out" | grep -q "or send the 7 buildings in $opd/pending.txt to Kiro, whose answers go in $opd/answers.csv$" \
+       && [ "$(grep -c '^[0-9]*\. OSM id [a-z][0-9]*\. Latitude' "$opd/pending.txt")" = 7 ] \
+       && grep -q '^1\. OSM id a204\. Latitude 41.4000000, longitude -95.8200000\. Name: none\. Address: 7 Main Street, Town NE 68000\. Carriers filing around it: P1 DSL/P1 Fiber; P3/P3 Telephone\.$' "$opd/pending.txt" \
+       && grep -q "^NUMBER|UNKNOWN|short reason$" "$opd/pending.txt"; then
+        echo "  ok   operator, no model: the 7 unanswered buildings written as one prompt with their OSM ids, and the remedy names it"
+    else
+        echo "  FAIL operator, no model: the pending prompt"
+        echo "$out" | tail -3 | sed 's/^/        /'
+        sed 's/^/        /' "$opd/pending.txt" 2>/dev/null | tail -9
+        status=1
+    fi
+    before=$(P -At -c "$opq" -c "$oc")
+    rm -f "$opd/pending.txt"
+    llm_before=$(grep -c '^llm' "$opd/log")
+    OPX=--prompt-only
+    out=$(run_op LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=fixture-model)
+    OPX=
+    if echo "$out" | grep -q "^OSM OPERATOR PROMPT WRITTEN: 7 buildings to answer, in $opd/pending.txt; nothing was asked and no table changed$" \
+       && echo "$out" | grep -q '^1\. OSM id a204\. Latitude' \
+       && [ "$(grep -c '^[0-9]*\. OSM id' "$opd/pending.txt")" = 7 ] \
+       && [ "$(grep -c '^llm' "$opd/log")" = "$llm_before" ] \
+       && [ "$(P -At -c "$opq" -c "$oc")" = "$before" ]; then
+        echo "  ok   operator, --prompt-only: prints and saves the prompt, asks no model even with one configured, changes no table"
+    else
+        echo "  FAIL operator, --prompt-only"
+        echo "$out" | tail -12 | sed 's/^/        /'
         status=1
     fi
     for pass in with_llm again; do
@@ -902,6 +932,41 @@ if fresh_db; then
         echo "$out" | tail -30 | sed 's/^/        /'
         status=1
     fi
+    printf 'osm_id,status,answer,reason,answered_by\n' > "$opd/answers.csv"
+    sed -n 's/^[0-9]*\. OSM id \([a-z0-9]*\)\. Latitude [0-9.]*, longitude \(-[0-9.]*\)\..*/\1 \2/p' "$opd/pending.txt" | while read -r oid lon; do
+        case "$lon" in
+            -95.8200000) echo "$oid,carriers,P1 DSL; P3,both listed,fixture" ;;
+            -95.4600000) echo "$oid,carriers,P1 DSL,a guess,fixture" ;;
+            -95.2200000) echo "$oid,carriers,Unrelated Telco,a guess,fixture" ;;
+            *) echo "$oid,unknown,,not known,fixture" ;;
+        esac
+    done >> "$opd/answers.csv"
+    llm_before=$(grep -c '^llm' "$opd/log")
+    out=$(run_op OPERATOR_LLM_CSV="$opd/llm_none.csv" LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
+    if echo "$out" | grep -q "^OSM OPERATOR DONE: 9 buildings, 3 attributed to 4 building and carrier pairs$" \
+       && echo "$out" | grep -q "^Answers file: 7 answers in $opd/answers.csv, 7 of them used for buildings no model has answered$" \
+       && [ "$(P -At -c "$opq")" = "a204:1:10:llm, bdc filer checked,a204:3:10:llm, bdc filer checked,a211:4:10:nominatim tags,w101:3:10:nominatim tags" ] \
+       && [ "$(P -At -c "$oc")" = "a=2,b=1,c=1,d=3,e=2" ] \
+       && [ "$(grep -c '^llm' "$opd/log")" = "$llm_before" ] && [ ! -s "$opd/llm_none.csv" ]; then
+        echo "  ok   operator, the answers file with no model: same attributions as the LLM run, names of non-filers still rejected, no model asked"
+    else
+        echo "  FAIL operator, the answers file"
+        echo "$out" | tail -20 | sed 's/^/        /'
+        P -At -c "$opq" -c "$oc" | sed 's/^/        /'
+        status=1
+    fi
+    before=$(P -At -c "$opq" -c "$oc")
+    echo "w103,carriers,,no answer given,fixture" >> "$opd/answers.csv"
+    out=$(run_op OPERATOR_LLM_CSV="$opd/llm_none.csv" LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
+    if echo "$out" | grep -q "^OSM OPERATOR NOT DONE: $opd/answers.csv line 9 is not osm_id,carriers or unknown,answer,reason,answered_by" \
+       && [ "$(P -At -c "$opq" -c "$oc")" = "$before" ]; then
+        echo "  ok   operator, a malformed answers line: stops, names the line, changes no table"
+    else
+        echo "  FAIL operator, a malformed answers line"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    rm -f "$opd/answers.csv"
     printf 'GOOGLE_GENAI_API_KEY=from-file\n' > "$opd/alias.env"
     alias_py='import sys; sys.path.insert(0, "geo/carrier_nodes"); import llm_chain as c
 c.LISTERS["gemini"] = lambda u, k: ["gemini-fixture-" + k]
@@ -938,7 +1003,7 @@ else
 fi
 
 echo
-echo "SUITE 13 of 14: the ITDK router topology around the devices"
+echo "SUITE 13 of 15: the ITDK router topology around the devices"
 if fresh_db; then
     step "fixture, the merge devices" geo/carrier_nodes/carrier_node_merge_fixture.sql
     step "node inputs, with the last hop of each device" geo/carrier_nodes/carrier_node_inputs.sql
@@ -1038,7 +1103,7 @@ else
 fi
 
 echo
-echo "SUITE 14 of 14: ITDK lasthop routers, and the ip-api.com test of a carrier's sites in a city"
+echo "SUITE 14 of 15: ITDK lasthop routers, and the ip-api.com test of a carrier's sites in a city"
 if fresh_db; then
     step "fixture, the merge devices" geo/carrier_nodes/carrier_node_merge_fixture.sql
     env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
@@ -1203,6 +1268,52 @@ else
     status=1
 fi
 
+echo
+echo "SUITE 15 of 15: measured per-ASN rulings"
+if fresh_db; then
+    mapq="SELECT string_agg(asn || ':' || decision || ':' || coalesce(bdc_brand_name, ''), ',' ORDER BY asn, decision, bdc_brand_name) FROM asn_bdc_brand_map_tbl"
+    out=$(P -f geo/carrier_nodes/asn_measured_rulings.sql 2>&1)
+    if echo "$out" | grep -q "asn_bdc_brand_map_tbl is missing or lacks the columns note. Nothing was changed." \
+       && [ "$(P -At -c "SELECT to_regclass('asn_measured_ruling_removed_tbl') IS NULL")" = t ]; then
+        echo "  ok   measured rulings, a map without the note column: stops before creating anything"
+    else
+        echo "  FAIL measured rulings, a map without the note column"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE asn_bdc_brand_map_tbl" \
+         -c "CREATE TABLE asn_bdc_brand_map_tbl (asn bigint NOT NULL, decision text NOT NULL, bdc_brand_name text, bdc_provider_id integer, note text, approved_at timestamptz NOT NULL DEFAULT now())" \
+         -c "INSERT INTO asn_bdc_brand_map_tbl (asn, decision, bdc_brand_name, bdc_provider_id, note) VALUES (396982, 'brand', 'Google Fiber', 7, 'name pairing'), (396982, 'brand', 'Webpass', 8, 'name pairing'), (16591, 'brand', 'Google Fiber', 7, 'real'), (20190, 'not_a_carrier', NULL, NULL, 'flowers')" >/dev/null
+    for pass in first again; do
+        out=$(P -f geo/carrier_nodes/asn_measured_rulings.sql 2>&1)
+        if echo "$out" | grep -q "^ASN MEASURED RULINGS DONE$" \
+           && [ "$(P -At -c "$mapq")" = "16591:brand:Google Fiber,20190:not_a_carrier:,396982:not_a_carrier:" ] \
+           && [ "$(P -At -c "SELECT string_agg(asn || ':' || bdc_brand_name || ':' || note, ',' ORDER BY bdc_brand_name) FROM asn_measured_ruling_removed_tbl")" = "396982:Google Fiber:name pairing,396982:Webpass:name pairing" ] \
+           && echo "$out" | grep -qE "^ +16591 \| Google Fiber +\| +7$"; then
+            echo "  ok   measured rulings, $pass run: AS396982 brand rows backed up then replaced by not_a_carrier, Google Fiber AS16591 and other rulings untouched, the rest of the brand listed"
+        else
+            echo "  FAIL measured rulings, $pass run"
+            echo "$out" | tail -25 | sed 's/^/        /'
+            P -At -c "$mapq" | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "ALTER TABLE asn_measured_ruling_removed_tbl RENAME TO asn_measured_keep_tbl" \
+         -c "CREATE TABLE asn_measured_ruling_removed_tbl (x integer)" \
+         -c "INSERT INTO asn_bdc_brand_map_tbl (asn, decision, bdc_brand_name, bdc_provider_id) VALUES (396982, 'brand', 'Google Fiber', 7)" >/dev/null
+    out=$(P -f geo/carrier_nodes/asn_measured_rulings.sql 2>&1)
+    if echo "$out" | grep -q "asn_measured_ruling_removed_tbl exists and was not built by asn_measured_rulings.sql. NOTHING WAS CHANGED." \
+       && [ "$(P -At -c "$mapq")" = "16591:brand:Google Fiber,20190:not_a_carrier:,396982:brand:Google Fiber,396982:not_a_carrier:" ]; then
+        echo "  ok   measured rulings, a backup table of the same name it did not build: stops, changes nothing"
+    else
+        echo "  FAIL measured rulings, a backup table it did not build"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+else
+    status=1
+fi
+
 rm -f "$log"
 
 echo
@@ -1213,9 +1324,9 @@ printf '#!/bin/sh\necho "psql $*" >> "%s/calls"\ncase "$*" in *"$FAIL_AT"*) exit
 chmod +x "$rdir/py" "$rdir/psql"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=osm_exchange_addr_llm.py sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
 rc=$?
-if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 3, building addresses the LLM fills, after [0-9]*s, exit 1.$" \
-   && [ "$(wc -l < "$rdir/calls" | tr -d ' ')" = 3 ] && ! grep -q carrier_node_merge "$rdir/calls" \
-   && grep -q "fake NOT DONE" "$rdir/logs/rerun_3.log" && ! echo "$out" | grep -q "RERUN DONE"; then
+if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 4, building addresses the LLM fills, after [0-9]*s, exit 1.$" \
+   && [ "$(grep -c "carrier_nodes/" "$rdir/calls")" = 4 ] && ! grep -q carrier_node_merge "$rdir/calls" \
+   && grep -q "fake NOT DONE" "$rdir/logs/rerun_4.log" && ! echo "$out" | grep -q "RERUN DONE"; then
     echo "  ok   rerun, a step that fails: stops there with its exit code, later steps not run"
 else
     echo "  FAIL rerun, a step that fails"
@@ -1225,7 +1336,7 @@ fi
 rm -f "$rdir/calls"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=step7_node_zcta.sql sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
 rc=$?
-if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 7, step 7, ZCTAs to nodes, after [0-9]*s, exit 3.$" \
+if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 8, step 7, ZCTAs to nodes, after [0-9]*s, exit 3.$" \
    && ! grep -q step6_ip_node "$rdir/calls"; then
     echo "  ok   rerun, a SQL step that fails: stops there, step 6 not run"
 else
@@ -1237,11 +1348,11 @@ rm -f "$rdir/calls"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=nothing-fails sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
 rc=$?
 order=$(grep 'carrier_nodes/' "$rdir/calls" | sed -e 's/.*carrier_nodes.//' -e 's/ .*//' | tr '\n' ',')
-if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 8 completed.$" \
-   && [ "$order" = "osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql," ] \
+if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 9 completed.$" \
+   && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql," ] \
    && grep -q "osm_exchange_operator.py --chunk 50" "$rdir/calls" && grep -q "carrier_node_merge.py --devices all" "$rdir/calls" \
-   && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ]; then
-    echo "  ok   rerun, every step succeeding: all 8 in order with --chunk 50 and --devices all, then the Bent Street query"
+   && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ] && [ "$(grep -c "WHERE zip_class = 'no ZCTA'" "$rdir/calls")" = 1 ]; then
+    echo "  ok   rerun, every step succeeding: all 9 in order with --chunk 50 and --devices all, then the Bent Street query"
 else
     echo "  FAIL rerun, every step succeeding"
     echo "order: $order" | sed 's/^/        /'

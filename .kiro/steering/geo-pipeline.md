@@ -240,10 +240,28 @@ section uses only columns already proven to exist by a successful run.
   ZIP at all is not covered by the ruling and is placed as before.
 - boris ruling 3, 2026-12-03: a node is infrastructure only when 100 pct of
   the ranges near it (those with a ZIP) are at ZIPs with no ZCTA. Written to
-  node_role_tbl by step 6, from ranges alone. Ruling 1, whether device
-  addresses also count, is still open, and what happens to an
+  node_role_tbl by step 6, from ranges alone. Ruling 1, boris: device
+  addresses do NOT count toward a node's role. What happens to an
   infrastructure node's tracts awaits a ruling after node_role_measure.sql
   shows the effect.
+- Single-building ZIPs do not all have a ZCTA. Census 2020 gazetteer,
+  checked: 10169, 10174 and 10177 have ZCTAs of about 1 ha or less; 10118,
+  10123, 10166, 10120 to 10122, 10175, 10176, 10178, 10179, 10270, 10281,
+  10285 and 10286 have none. So the ZCTA test cannot tell a P.O. box ZIP
+  from a single-building ZIP.
+- When every LLM fails (Gemini 503 on all models, no free Anthropic or
+  OpenAI tier), osm_exchange_operator.py writes the unanswered buildings to
+  /home/boris/geo/osm_exchange_operator_pending_prompt.txt (--prompt-only
+  does only that). Kiro answers them from its own knowledge into
+  geo/carrier_nodes/osm_exchange_operator_answers.csv, which goes through
+  the same BDC filer check. Google Custom Search JSON API is closed to new
+  customers and ends 2027-01-01, so it is not a fallback.
+- AS396982 is Google Cloud, not Google Fiber (AS16591): 100 sampled
+  addresses, 99 ip-api hosting, at Council Bluffs, The Dalles and North
+  Charleston. boris: out of scope. asn_measured_rulings.sql applies it,
+  backing the removed brand rows up to asn_measured_ruling_removed_tbl.
+  The pairing Google LLC to Google Fiber is by name, so other Google LLC
+  ASNs may carry the same wrong brand; the file lists them.
 - boris 2026-12-03: copper is minor; focus on cable, hybrid and fibre.
   Carriers share CO buildings to interconnect (AT&T, Xfinity and Astound at
   Verizon's Bent Street CO). So an untagged exchange building is attributed
