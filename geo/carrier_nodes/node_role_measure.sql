@@ -52,12 +52,20 @@ $precheck$;
 \echo NODE ROLES and what each serves now.
 \echo ===========================================================
 \echo
+-- Counted once per node and joined: a count in the select list runs once
+-- per node, and step5_node_site_tbl is not keyed on node_id.
+CREATE TEMP TABLE nm_pairs_tmp AS
+SELECT node_id, count(*) AS pairs FROM step5_node_site_tbl WHERE node_id IS NOT NULL GROUP BY 1;
+CREATE TEMP TABLE nm_zctas_tmp AS
+SELECT node_id, count(*) AS zctas FROM node_zcta_tbl GROUP BY 1;
 SELECT r.merge_group, r.role, count(*) AS nodes,
        count(*) FILTER (WHERE n.basis = 'building') AS building_nodes,
        sum(r.ranges_building_zip) AS ranges_building_zip, sum(r.ranges_not_building_zip) AS ranges_not_building_zip,
-       sum((SELECT count(*) FROM step5_node_site_tbl s WHERE s.node_id = r.node_id)) AS tract_pairs,
-       sum((SELECT count(*) FROM node_zcta_tbl z WHERE z.node_id = r.node_id)) AS node_zctas
+       coalesce(sum(p.pairs), 0) AS tract_pairs,
+       coalesce(sum(z.zctas), 0) AS node_zctas
 FROM node_role_tbl r JOIN headend_node_tbl n ON n.node_id = r.node_id
+LEFT JOIN nm_pairs_tmp p ON p.node_id = r.node_id
+LEFT JOIN nm_zctas_tmp z ON z.node_id = r.node_id
 GROUP BY 1, 2 ORDER BY 1, 2;
 
 \echo
@@ -106,15 +114,19 @@ FROM nm_move_tmp GROUP BY 1 ORDER BY 1;
 \echo Carrier ZCTAs that no node of the carrier would serve, because every
 \echo tract of the carrier in them would be unplaced.
 \echo
-WITH u AS (SELECT provider_id, technology, tract_geoid FROM nm_move_tmp WHERE new_node_id IS NULL),
-cz AS (
+CREATE TEMP TABLE nm_unplaced_tmp AS
+SELECT DISTINCT provider_id, technology, tract_geoid FROM nm_move_tmp WHERE new_node_id IS NULL;
+ALTER TABLE nm_unplaced_tmp ADD PRIMARY KEY (provider_id, technology, tract_geoid);
+ANALYZE nm_unplaced_tmp;
+WITH cz AS (
     SELECT s.provider_id, s.merge_group, z.zcta,
-           bool_and(EXISTS (SELECT 1 FROM u WHERE u.provider_id = s.provider_id
-                            AND u.technology = s.technology AND u.tract_geoid = s.tract_geoid)) AS all_unplaced
+           bool_and(u.provider_id IS NOT NULL) AS all_unplaced
     FROM step5_node_site_tbl s
     JOIN tract_zcta_tbl z ON z.tract_geoid = s.tract_geoid AND z.arealand_part > 0
+    LEFT JOIN nm_unplaced_tmp u ON u.provider_id = s.provider_id AND u.technology = s.technology
+                               AND u.tract_geoid = s.tract_geoid
     WHERE s.node_id IS NOT NULL
-      AND EXISTS (SELECT 1 FROM u WHERE u.provider_id = s.provider_id)
+      AND s.provider_id IN (SELECT provider_id FROM nm_unplaced_tmp)
     GROUP BY 1, 2, 3)
 SELECT merge_group, count(*) FILTER (WHERE all_unplaced) AS carrier_zctas_lost
 FROM cz GROUP BY 1 ORDER BY 1;

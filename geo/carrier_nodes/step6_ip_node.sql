@@ -63,12 +63,14 @@
 -- Written to node_role_tbl; nothing is yet removed for it, that awaits a
 -- ruling.
 --
--- INTERCONNECT, boris option c, 2026-12-04: "Not mostly but all. Discard
--- P.O. Box ZIPs. Mark with that proviso." interconnect is true when the
--- node has devices whose ITDK neighbours are known and EVERY known
--- neighbour of EVERY such device is in an AS not of the node's carrier
--- (headend_node_device_tbl.other_as_only); NULL when no device of it has
--- a known neighbour. The proviso is ruling 2 above: its ranges at a ZIP
+-- INTERCONNECT, boris option c, revised 2026-12-04: a carrier node that
+-- links to other carriers also links to its own nodes elsewhere, as
+-- Verizon at 250 Bent Street links to Boston, the Boston DMA and other
+-- DMAs, so "every neighbour in another AS" is wrong. interconnect is true
+-- when a device of the node has a known ITDK neighbour in an AS mapped to
+-- another carrier and not to its own (headend_node_device_tbl
+-- .other_carrier_neighbour); false when its devices have known neighbours
+-- and none is; NULL when none has a known neighbour. The proviso is ruling 2 above: its ranges at a ZIP
 -- that is not a building ZIP, a P.O. box ZIP above all, are not placed.
 -- A mark only; nothing is removed for it.
 --
@@ -120,7 +122,7 @@ BEGIN
                  ('asn_bdc_brand_map_tbl', 'bdc_provider_id'),
                  ('asn_bdc_brand_map_tbl', 'bdc_brand_name'),
                  ('headend_node_member_tbl', 'member_id'), ('headend_node_member_tbl', 'member_kind'),
-                 ('headend_node_device_tbl', 'node_ip'), ('headend_node_device_tbl', 'other_as_only')) AS v(t, c)
+                 ('headend_node_device_tbl', 'node_ip'), ('headend_node_device_tbl', 'other_carrier_neighbour')) AS v(t, c)
     WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns i
                       WHERE i.table_schema = current_schema()
                         AND i.table_name = v.t AND i.column_name = v.c);
@@ -187,23 +189,33 @@ $f$;
 COMMENT ON FUNCTION step6_name_tokens(text) IS
 'The distinctive words of a name, for the step 6 test that a registrant is a carrier. Built by step6_ip_node.sql.';
 
+-- THE KIND OF EACH ZIP, once, as a keyed table. The first version tested
+-- each range with three EXISTS in its select list, which run once per range;
+-- tract_zcta_tbl is keyed on (tract_geoid, zcta), so a search by zcta alone
+-- read the whole table for every range.
+CREATE TEMP TABLE s6_zipkind_tmp AS
+SELECT zip, min(basis) AS basis_rank FROM (
+    SELECT DISTINCT zcta AS zip, 1 AS basis FROM tract_zcta_tbl WHERE zcta IS NOT NULL
+    UNION ALL SELECT zip, 2 FROM zip_tiger_addr_tmp
+    UNION ALL SELECT zip, 3 FROM zip_building_knowledge_tmp) u
+GROUP BY zip;
+ALTER TABLE s6_zipkind_tmp ADD PRIMARY KEY (zip);
+ANALYZE s6_zipkind_tmp;
+
 CREATE TEMP TABLE s6_range_tmp AS
 SELECT p.network, p.lat::double precision AS lat, p.lon::double precision AS lon,
        p.isp, p.org, p.zip,
        CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn,
        btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN 'no ZIP'
-            WHEN EXISTS (SELECT 1 FROM tract_zcta_tbl z WHERE z.zcta = left(btrim(p.zip), 5))
-              OR EXISTS (SELECT 1 FROM zip_tiger_addr_tmp t WHERE t.zip = left(btrim(p.zip), 5))
-              OR EXISTS (SELECT 1 FROM zip_building_knowledge_tmp k WHERE k.zip = left(btrim(p.zip), 5))
-                 THEN 'building ZIP'
+            WHEN k.zip IS NOT NULL THEN 'building ZIP'
             ELSE 'not a building ZIP' END AS zip_class,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN NULL
-            WHEN EXISTS (SELECT 1 FROM tract_zcta_tbl z WHERE z.zcta = left(btrim(p.zip), 5)) THEN 'ZCTA'
-            WHEN EXISTS (SELECT 1 FROM zip_tiger_addr_tmp t WHERE t.zip = left(btrim(p.zip), 5)) THEN 'TIGER address ranges'
-            WHEN EXISTS (SELECT 1 FROM zip_building_knowledge_tmp k WHERE k.zip = left(btrim(p.zip), 5)) THEN 'Kiro knowledge'
-            END AS zip_basis
+            WHEN k.basis_rank = 1 THEN 'ZCTA'
+            WHEN k.basis_rank = 2 THEN 'TIGER address ranges'
+            WHEN k.basis_rank = 3 THEN 'Kiro knowledge' END AS zip_basis
 FROM ip2city_dbiplite_probe_tbl p
+LEFT JOIN s6_zipkind_tmp k ON k.zip = left(btrim(p.zip), 5)
 WHERE p.mobile_transit = 'f' AND p.lat IS NOT NULL AND p.lon IS NOT NULL;
 CREATE INDEX ON s6_range_tmp (network);
 ANALYZE s6_range_tmp;
@@ -323,6 +335,18 @@ ALTER TABLE ip_node_tbl ADD PRIMARY KEY (network, merge_group);
 CREATE INDEX ip_node_node_ix ON ip_node_tbl (node_id);
 COMMENT ON TABLE ip_node_tbl IS
 'Step 6: each placed range and the nearest node of its carrier within building_max_km() in each merge group; a range near nodes of both groups has both rows (boris ruling 3). Built by step6_ip_node.sql.';
+-- The interconnect mark per node, in one grouped pass; the first version
+-- searched the member table once per node, and that table is not keyed on
+-- node_id.
+CREATE TEMP TABLE s6_icx_tmp AS
+SELECT m.node_id, bool_or(d.other_carrier_neighbour) AS interconnect
+FROM headend_node_member_tbl m
+JOIN headend_node_tbl h ON h.node_id = m.node_id
+JOIN headend_node_device_tbl d ON host(d.node_ip) = m.member_id AND d.provider_id = h.provider_id
+WHERE m.member_kind = 'device' AND d.other_carrier_neighbour IS NOT NULL
+GROUP BY m.node_id;
+ALTER TABLE s6_icx_tmp ADD PRIMARY KEY (node_id);
+ANALYZE s6_icx_tmp;
 CREATE TABLE node_role_tbl AS
 WITH near AS (
     SELECT n.node_id, s.zip_class
@@ -336,16 +360,14 @@ SELECT h.node_id, h.provider_id, h.merge_group,
        CASE WHEN count(*) FILTER (WHERE x.zip_class = 'building ZIP') > 0 THEN 'customer proximate'
             WHEN count(*) FILTER (WHERE x.zip_class = 'not a building ZIP') > 0 THEN 'infrastructure'
             ELSE 'no evidence' END AS role,
-       (SELECT bool_and(d.other_as_only)
-        FROM headend_node_member_tbl m
-        JOIN headend_node_device_tbl d ON host(d.node_ip) = m.member_id AND d.provider_id = h.provider_id
-        WHERE m.node_id = h.node_id AND m.member_kind = 'device' AND d.other_as_only IS NOT NULL) AS interconnect
+       c.interconnect
 FROM headend_node_tbl h
 LEFT JOIN near x ON x.node_id = h.node_id
-GROUP BY h.node_id, h.provider_id, h.merge_group;
+LEFT JOIN s6_icx_tmp c ON c.node_id = h.node_id
+GROUP BY h.node_id, h.provider_id, h.merge_group, c.interconnect;
 ALTER TABLE node_role_tbl ADD PRIMARY KEY (node_id);
 COMMENT ON TABLE node_role_tbl IS
-'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP is a building ZIP: a ZCTA, on a TIGER address range, or a known single building. infrastructure: every such range with a ZIP is at a ZIP that is not a building ZIP, such as a P.O. box ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. interconnect (boris option c): every known ITDK neighbour of every device of the node with one is in an AS not of its carrier; NULL when none has a known neighbour. Built by step6_ip_node.sql.';
+'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP is a building ZIP: a ZCTA, on a TIGER address range, or a known single building. infrastructure: every such range with a ZIP is at a ZIP that is not a building ZIP, such as a P.O. box ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. interconnect (boris option c, revised): a device of the node has a known ITDK neighbour in an AS of another carrier and not of its own; NULL when none has a known neighbour. Built by step6_ip_node.sql.';
 COMMIT;
 ANALYZE ip_node_range_tbl;
 ANALYZE ip_node_tbl;

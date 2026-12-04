@@ -87,6 +87,10 @@ PQ() { "$PGBIN/psql" -h "$PGSOCK" -U "$PGUSER_V" -d postgres -q "$@"; }
 
 status=0
 log=$(mktemp)
+T0=$(date +%s)
+lap() {
+    echo "  (gate time so far $(($(date +%s) - T0))s)"
+}
 
 fresh_db() {
     PQ -c "DROP DATABASE IF EXISTS $PGDB" >/dev/null 2>&1
@@ -120,6 +124,7 @@ step() {
     return 0
 }
 
+lap
 echo "SUITE 1 of 15: the OSM extract dedupe"
 if fresh_db; then
     step "fixture, eleven duplicate cases" geo/carrier_nodes/osm_dedupe_fixture.sql
@@ -131,6 +136,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 2 of 15: the also-serves ruling and the appended footprint"
 if fresh_db; then
     step "fixture, both carriers and a second brand" geo/carrier_nodes/osm_also_serves_fixture.sql
@@ -177,6 +183,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 3 of 15: the step 5 coverage choice"
 if fresh_db; then
     step "fixture, a one tract gap and a clean control" geo/carrier_nodes/step5_fixture.sql
@@ -192,6 +199,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 4 of 15: the Connecticut tract crosswalk"
 if fresh_db; then
     step "fixture, a planning region and county mismatch" geo/carrier_nodes/connecticut_fixture.sql
@@ -204,6 +212,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 5 of 15: the H3 coverage build"
 if fresh_db; then
     step "fixture, native, extension, out of scope and wireless cases" geo/carrier_nodes/h3_coverage_fixture.sql
@@ -217,6 +226,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 6 of 15: the step 5 hexagon walk"
 H3_PY=${H3_PY:-python3}
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
@@ -286,6 +296,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 7 of 15: the H3 coverage build by tract"
 if fresh_db; then
     step "fixture, the coverage build fixture" geo/carrier_nodes/h3_coverage_fixture.sql
@@ -300,6 +311,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 8 of 15: step 5 option C, the tract area test"
 if ! "$H3_PY" -c "import h3" >/dev/null 2>&1; then
     echo "  SKIPPED, NOT PASSED: $H3_PY has no h3 library. Set H3_PY to a python that has it."
@@ -551,6 +563,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 9 of 15: nodes closer than the minimum separation, read only"
 if fresh_db; then
     step "fixture, close and far sites, spread city groups" geo/carrier_nodes/node_proximity_fixture.sql
@@ -578,6 +591,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 10 of 15: OSM addresses from Nominatim, against a local stand in"
 if fresh_db; then
     step "fixture, seven attributed buildings and one not" geo/carrier_nodes/osm_exchange_addr_fill_fixture.sql
@@ -689,6 +703,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 11 of 15: merging devices and buildings into headend and CO nodes"
 if fresh_db; then
     step "fixture, Newton and Brookline COs, a building chain, two carriers" geo/carrier_nodes/carrier_node_merge_fixture.sql
@@ -742,10 +757,12 @@ if fresh_db; then
     allsig=$(P -At -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id)) FROM headend_node_tbl t" \
                    -c "SELECT md5(string_agg(t::text, ',' ORDER BY node_id, member_kind, member_id)) FROM headend_node_member_tbl t" 2>&1)
     if echo "$out" | grep -q "^NODE MERGE DONE: 23 nodes in headend_node_tbl, device rule all devices" \
+       && echo "$out" | grep -qE "^ +[0-9]+s  NOTICE:  last carrier hops taken from the landmark traces and the range traces$" \
+       && echo "$out" | grep -q "^building the inputs, carrier_node_inputs.sql; its notices follow as they come$" \
        && echo "$out" | grep -q "^merged into 23 nodes, 4 devices left out" \
        && ! echo "$out" | grep -q "not the last carrier hop" \
        && [ "$(P -At -c "SELECT count(DISTINCT node_id) FROM headend_node_member_tbl WHERE member_id LIKE '10.0.0.3_'")" = 7 ]; then
-        echo "  ok   node merge, --devices all: every device again, 23 nodes, 4 left out"
+        echo "  ok   node merge, --devices all: every device again, 23 nodes, 4 left out; the input notices shown as they come, with the seconds taken"
     else
         echo "  FAIL node merge, --devices all"
         echo "$out" | tail -20 | sed 's/^/        /'
@@ -841,6 +858,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 12 of 15: exchange buildings attributed by the BDC DSL filer"
 if fresh_db; then
     attrfix=$(mktemp)
@@ -1110,6 +1128,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 13 of 15: the ITDK router topology around the devices"
 if fresh_db; then
     step "fixture, the merge devices" geo/carrier_nodes/carrier_node_merge_fixture.sql
@@ -1174,12 +1193,12 @@ if fresh_db; then
     P -q -c "INSERT INTO itdk_link_member_tbl (link_id, node_id, address) VALUES ('L7', 'N4', '10.0.0.11'), ('L7', 'N60', '1.1.1.1'), ('L8', 'N70', '10.0.0.17'), ('L8', 'N2', '10.0.0.30')" \
          -c "INSERT INTO itdk_iface_tbl VALUES ('10.0.0.17', 'N70')" \
          -c "INSERT INTO itdk_node_as_tbl (node_id, asn, heuristic) VALUES ('N60', 1, 'origins'), ('N70', 103, 'lasthop')" >/dev/null 2>&1
-    edq="SELECT string_agg(x, ',' ORDER BY x COLLATE ucs_basic) FROM (SELECT DISTINCT host(node_ip) || ':' || edge || ':' || coalesce(other_as_only::text, '-') AS x FROM headend_node_device_tbl WHERE host(node_ip) IN ('10.0.0.2', '10.0.0.11', '10.0.0.30', '10.0.0.31', '10.0.0.1')) t"
+    edq="SELECT string_agg(x, ',' ORDER BY x COLLATE ucs_basic) FROM (SELECT DISTINCT host(node_ip) || ':' || edge || ':' || coalesce(other_carrier_neighbour::text, '-') AS x FROM headend_node_device_tbl WHERE host(node_ip) IN ('10.0.0.2', '10.0.0.11', '10.0.0.30', '10.0.0.31', '10.0.0.1')) t"
     for pass in first again; do
         P -f geo/carrier_nodes/carrier_node_inputs.sql >"$log" 2>&1
         if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && grep -q "device positions taken from the ITDK topology" "$log" \
-           && [ "$(P -At -c "$edq")" = "10.0.0.11:lasthop router:true,10.0.0.1:no topology:-,10.0.0.2:lasthop router:false,10.0.0.30:beside a lasthop router:false,10.0.0.31:above the edge:false" ]; then
-            echo "  ok   node inputs with the topology, $pass run: lasthop router, beside one of the same carrier, above the edge when the only lasthop neighbour is another carrier, no topology; every known neighbour in another AS"
+           && [ "$(P -At -c "$edq")" = "10.0.0.11:lasthop router:false,10.0.0.1:no topology:-,10.0.0.2:lasthop router:false,10.0.0.30:beside a lasthop router:false,10.0.0.31:above the edge:true" ]; then
+            echo "  ok   node inputs with the topology, $pass run: lasthop router, beside one of the same carrier, above the edge when the only lasthop neighbour is another carrier, no topology; a neighbour of another carrier marks a device, one in an AS of no carrier does not"
         else
             echo "  FAIL node inputs with the topology, $pass run: got $(P -At -c "$edq")"
             grep -E '^psql:.*(ERROR|FATAL)|NOTICE' "$log" | head -4 | sed 's/^/        /'
@@ -1257,6 +1276,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 14 of 15: ITDK lasthop routers, and the ip-api.com test of a carrier's sites in a city"
 if fresh_db; then
     step "fixture, the merge devices" geo/carrier_nodes/carrier_node_merge_fixture.sql
@@ -1305,6 +1325,28 @@ if fresh_db; then
         echo "$out" | tail -6 | sed 's/^/        /'
         status=1
     fi
+    P -q -c "ALTER TABLE ip2city_dbiplite_probe_tbl ADD COLUMN IF NOT EXISTS lat double precision, ADD COLUMN IF NOT EXISTS lon double precision, ADD COLUMN IF NOT EXISTS mobile_transit varchar(1), ADD COLUMN IF NOT EXISTS status text, ADD COLUMN IF NOT EXISTS zip text, ADD COLUMN IF NOT EXISTS org text" \
+         -c "INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, \"as\", status, mobile_transit, lat, lon, zip) VALUES ('10.7.0.0/24', 'P2', 'AS201 P2', 'success', 'f', 42.3435, -71.1222, '02446'), ('10.7.1.0/24', 'P2', 'AS201 P2', 'success', 'f', 42.3435, -71.1222, '02446-1234'), ('10.7.2.0/24', 'P2', 'AS201 P2', 'success', 'f', 42.3480, -71.1300, '02446'), ('10.7.3.0/24', 'P2', 'AS201 P2', 'success', 'f', 42.3255, -71.1350, '02445'), ('10.7.4.0/24', 'P2', 'AS201 P2', 'success', 'm', 42.3435, -71.1222, '02446')" \
+         -c "INSERT INTO itdk_lasthop_node_tbl (node_id, asn, country, city, lat, lon, method) VALUES ('N8', 201, 'US', 'Brookline', 42.3440, -71.1200, 'maxmind')" \
+         -c "INSERT INTO itdk_lasthop_iface_tbl (address, node_id, transit, destination, on_link) VALUES ('198.51.100.8', 'N8', false, true, false)" >/dev/null 2>&1
+    for pass in first again; do
+        P -P pager=off -v provider=2 -f geo/carrier_nodes/carrier_point_check.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && grep -q "CARRIER POINT CHECK DONE" "$log" \
+           && grep -qE '^ maxmind +[|] t +[|] +1 [|] +1 [|] Brookline +[|] +1.30$' "$log" \
+           && grep -qE '^ maxmind +[|] f +[|] +1 [|] +1 [|] Brookline +[|] +0.19$' "$log" \
+           && grep -qE '^ +3 [|] +2 [|] +0.81$' "$log" \
+           && grep -qE '^ 02446 +[|] +3 [|] +2 [|]' "$log" \
+           && grep -qE '^ 02445 +[|] +1 [|] +1 [|]' "$log" \
+           && grep -qE '^ around the point +[|] +[0-9]+ [|] +1 [|] +3$' "$log"; then
+            echo "  ok   carrier point check, $pass run: the lasthop router 1.3 km away, mid-path, and an end host apart and not counted around the point; ip-api ranges at the ZIP, its 9-digit form folded, a mobile range left out; counts around the point"
+        else
+            echo "  FAIL carrier point check, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            sed -n '/3. ITDK LASTHOP/,$p' "$log" | head -50 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "DELETE FROM itdk_lasthop_iface_tbl WHERE node_id = 'N8'" -c "DELETE FROM itdk_lasthop_node_tbl WHERE node_id = 'N8'" -c "DELETE FROM ip2city_dbiplite_probe_tbl WHERE network::text LIKE '10.7.%'" >/dev/null 2>&1
     rm -rf "$ldir2"
     for pass in first again; do
         P -P pager=off -f geo/carrier_nodes/itdk_lasthop_measure.sql >"$log" 2>&1
@@ -1423,6 +1465,7 @@ else
 fi
 
 echo
+lap
 echo "SUITE 15 of 15: measured per-ASN rulings"
 if fresh_db; then
     mapq="SELECT string_agg(asn || ':' || decision || ':' || coalesce(bdc_brand_name, ''), ',' ORDER BY asn, decision, bdc_brand_name) FROM asn_bdc_brand_map_tbl"
@@ -1474,7 +1517,7 @@ rm -f "$log"
 echo
 echo "rerun_from_operator.sh"
 rdir=$(mktemp -d)
-printf '#!/bin/sh\necho "ran $*" >> "%s/calls"\ncase "$*" in *"$FAIL_AT"*) echo "fake NOT DONE ${PEND_LINE-}"; exit 1 ;; esac\necho "fake DONE"\n' "$rdir" > "$rdir/py"
+printf '#!/bin/sh\necho "ran $*" >> "%s/calls"\ncase "$*" in *"${SLOW_AT:-none}"*) sleep 3 ;; esac\ncase "$*" in *"$FAIL_AT"*) echo "fake NOT DONE ${PEND_LINE-}"; exit 1 ;; esac\necho "fake DONE"\n' "$rdir" > "$rdir/py"
 printf '#!/bin/sh\necho "psql $*" >> "%s/calls"\ncase "$*" in *"$FAIL_AT"*) exit 3 ;; esac\n' "$rdir" > "$rdir/psql"
 chmod +x "$rdir/py" "$rdir/psql"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=osm_exchange_addr_llm.py sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
@@ -1527,6 +1570,18 @@ else
     status=1
 fi
 rm -f "$rdir/calls"
+rt0=$(date +%s)
+out=$(env PATH="$rdir:$PATH" PY="$rdir/py" H3PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=nothing-fails SLOW_AT=carrier_node_merge.py HEARTBEAT=1 sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
+if echo "$out" | grep -qE "^    [.][.][.] step 6 still running, [0-9]+s, log [0-9]+ lines$" \
+   && ! echo "$out" | grep -q "step 7 still running" && echo "$out" | grep -q "^RERUN DONE" \
+   && ! grep -q "still running" "$rdir/logs/rerun_6.log" && [ "$(($(date +%s) - rt0))" -lt 20 ]; then
+    echo "  ok   rerun, a slow step: says it is still running every heartbeat, not in its log, stops when it ends, and the whole run is not held up"
+else
+    echo "  FAIL rerun, a slow step"
+    echo "$out" | grep -E "still running|STEP 6|STEP 7" | head -6 | sed 's/^/        /'
+    status=1
+fi
+rm -f "$rdir/calls"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=itdk_lasthop_measure.sql sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
 rc=$?
 if [ "$rc" = 0 ] && echo "$out" | grep -q "^    MEASURE FAILED: itdk_lasthop_measure.sql, see $rdir/logs/rerun_measure_itdk_lasthop_measure.sql.log$" \
@@ -1540,6 +1595,7 @@ else
 fi
 rm -rf "$rdir"
 
+lap
 echo
 if [ "$status" -eq 0 ]; then
     echo "pipeline checks: ALL SUITES PASSED"

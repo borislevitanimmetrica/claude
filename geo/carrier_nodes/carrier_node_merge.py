@@ -218,6 +218,34 @@ def psql(args, what, notices=False, remedy="fix what they name and rerun; nothin
     return p.stdout
 
 
+def psql_stream(args, what):
+    """psql with its NOTICE lines printed as they arrive, so a long input
+    build shows progress. boris 2026-12-04: the merge ran over 15 minutes
+    with no output. Returns the rest of the output."""
+    try:
+        p = subprocess.Popen(PSQL + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, bufsize=1)
+    except FileNotFoundError:
+        not_done("psql was not found on the PATH", "run this from the same shell where psql works")
+    t0 = time.time()
+    rest, errors = [], []
+    for ln in p.stdout:
+        if "NOTICE:" in ln:
+            if "does not exist, skipping" not in ln:
+                print("  %4.0fs  %s" % (time.time() - t0, ln[ln.index("NOTICE:"):].rstrip()), flush=True)
+        else:
+            rest.append(ln)
+            if "ERROR:" in ln or "FATAL:" in ln:
+                errors.append(ln.rstrip())
+    p.wait()
+    if p.returncode != 0:
+        print("  psql said:")
+        for ln in (errors or [x.rstrip() for x in rest if x.strip()][-6:])[-6:]:
+            print("    " + ln)
+        not_done(what + " failed, see the lines above", "fix what they name and rerun; nothing was replaced")
+    return "".join(rest)
+
+
 def rows_of(query, what):
     out = psql(["-c", "\\copy (" + query + ") TO STDOUT WITH (FORMAT csv)"], what)
     return [r for r in csv.reader(io.StringIO(out)) if r]
@@ -418,8 +446,9 @@ def main():
                      "run it with no argument for the default, ruling a")
     print("device rule: " + RULES[mode], flush=True)
     t0 = time.time()
-    sys.stdout.write(psql(["-P", "pager=off", "-f", INPUTS],
-                          "building the inputs, carrier_node_inputs.sql", notices=True))
+    print("building the inputs, carrier_node_inputs.sql; its notices follow as they come", flush=True)
+    sys.stdout.write(psql_stream(["-P", "pager=off", "-f", INPUTS],
+                                 "building the inputs, carrier_node_inputs.sql"))
     sep = float(psql(["-At", "-c", "SELECT min_separation_km FROM step5_config_tbl "
                       "ORDER BY config_id DESC LIMIT 1"], "reading the minimum separation").strip())
     max_km = float(psql(["-At", "-c", "SELECT building_max_km()"],

@@ -78,18 +78,40 @@ JOIN itdk_link_member_tbl b ON b.link_id = a.link_id AND b.node_id <> a.node_id;
 CREATE INDEX ON topo_nbr_tmp (node_id);
 ANALYZE topo_nbr_tmp;
 
+-- One grouped pass per fact, joined by node: the first version computed
+-- each in the select list, once per device, and searched topo_dev_tmp,
+-- which has no index, for every device.
+CREATE TEMP TABLE topo_links_tmp AS
+SELECT node_id, count(DISTINCT link_id) AS links FROM itdk_link_member_tbl
+WHERE node_id IN (SELECT node_id FROM topo_dev_tmp WHERE node_id IS NOT NULL) GROUP BY 1;
+CREATE TEMP TABLE topo_nbrc_tmp AS
+SELECT node_id, count(DISTINCT nbr) AS neighbours, count(DISTINCT nbr) FILTER (WHERE known) AS known_neighbours
+FROM topo_nbr_tmp GROUP BY 1;
+CREATE TEMP TABLE topo_lastnode_tmp AS
+SELECT DISTINCT provider_id, node_id FROM topo_dev_tmp WHERE last_hop AND node_id IS NOT NULL;
+CREATE TEMP TABLE topo_other_tmp AS
+SELECT DISTINCT d.provider_id, d.node_ip
+FROM topo_dev_tmp d JOIN topo_nbr_tmp x ON x.node_id = d.node_id AND x.known
+JOIN itdk_node_as_tbl t ON t.node_id = x.nbr
+WHERE t.asn IS DISTINCT FROM d.origin_asn;
+CREATE TEMP TABLE topo_beside_tmp AS
+SELECT DISTINCT d.provider_id, d.node_ip
+FROM topo_dev_tmp d JOIN topo_nbr_tmp x ON x.node_id = d.node_id
+JOIN topo_lastnode_tmp e ON e.node_id = x.nbr AND e.provider_id = d.provider_id;
 CREATE TEMP TABLE topo_feat_tmp AS
 SELECT d.provider_id, d.node_ip, d.last_hop, d.node_id, d.origin_asn,
        s.asn AS node_asn, s.heuristic,
-       (SELECT count(DISTINCT m.link_id) FROM itdk_link_member_tbl m WHERE m.node_id = d.node_id) AS links,
-       (SELECT count(DISTINCT x.nbr) FROM topo_nbr_tmp x WHERE x.node_id = d.node_id) AS neighbours,
-       (SELECT count(DISTINCT x.nbr) FROM topo_nbr_tmp x WHERE x.node_id = d.node_id AND x.known) AS known_neighbours,
-       EXISTS (SELECT 1 FROM topo_nbr_tmp x JOIN itdk_node_as_tbl t ON t.node_id = x.nbr
-               WHERE x.node_id = d.node_id AND x.known AND t.asn IS DISTINCT FROM d.origin_asn) AS other_as,
-       EXISTS (SELECT 1 FROM topo_nbr_tmp x JOIN topo_dev_tmp e ON e.node_id = x.nbr
-               WHERE x.node_id = d.node_id AND e.provider_id = d.provider_id AND e.last_hop) AS beside_last_hop
+       coalesce(l.links, 0) AS links,
+       coalesce(c.neighbours, 0) AS neighbours,
+       coalesce(c.known_neighbours, 0) AS known_neighbours,
+       (o.node_ip IS NOT NULL) AS other_as,
+       (b.node_ip IS NOT NULL) AS beside_last_hop
 FROM topo_dev_tmp d
-LEFT JOIN itdk_node_as_tbl s ON s.node_id = d.node_id;
+LEFT JOIN itdk_node_as_tbl s ON s.node_id = d.node_id
+LEFT JOIN topo_links_tmp l ON l.node_id = d.node_id
+LEFT JOIN topo_nbrc_tmp c ON c.node_id = d.node_id
+LEFT JOIN topo_other_tmp o ON o.provider_id = d.provider_id AND o.node_ip = d.node_ip
+LEFT JOIN topo_beside_tmp b ON b.provider_id = d.provider_id AND b.node_ip = d.node_ip;
 
 \echo
 \echo ===========================================================

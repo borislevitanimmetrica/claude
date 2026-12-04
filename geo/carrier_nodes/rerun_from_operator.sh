@@ -68,6 +68,25 @@ fi
 mkdir -p "$LOGDIR" || exit 1
 
 step=0
+# A HEARTBEAT. boris 2026-12-04: the merge ran over 15 minutes with no
+# output. Every HEARTBEAT seconds, 60 by default, a step still running says
+# so with the time taken and the size of its log. Printed to the terminal,
+# not into the log.
+HEARTBEAT=${HEARTBEAT:-60}
+# It sleeps one second at a time. The first version slept HEARTBEAT seconds
+# in one call; killing the loop left that sleep running, holding the output
+# open, so every step ended up to a minute late when the output was piped.
+beat() {
+    next=$(($2 + HEARTBEAT))
+    while sleep 1; do
+        now=$(date +%s)
+        if [ "$now" -ge "$next" ]; then
+            echo "    ... step $1 still running, $((now - $2))s, log $(wc -l < "$LOGDIR/rerun_$1.log" | tr -d ' ') lines"
+            next=$((now + HEARTBEAT))
+        fi
+    done
+}
+
 run() {
     step=$((step + 1))
     label=$1
@@ -78,7 +97,11 @@ run() {
     echo "=== STEP $step of 10: $label"
     echo "    log: $log"
     t0=$(date +%s)
+    beat "$step" "$t0" &
+    beatpid=$!
     { "$@" 2>&1; echo $? > "$rcfile"; } | tee "$log"
+    kill "$beatpid" 2>/dev/null
+    wait "$beatpid" 2>/dev/null
     rc=$(cat "$rcfile" 2>/dev/null)
     rm -f "$rcfile"
     el=$(($(date +%s) - t0))

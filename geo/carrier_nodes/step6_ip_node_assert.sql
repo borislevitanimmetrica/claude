@@ -42,7 +42,7 @@ BEGIN
     END IF;
     SELECT string_agg(node_id || ':' || coalesce(interconnect::text, '-'), ',' ORDER BY node_id)
       INTO got FROM node_role_tbl;
-    IF got IS DISTINCT FROM '1:-,2:false,3:-,4:-,5:-,6:true' THEN
+    IF got IS DISTINCT FROM '1:-,2:true,3:-,4:-,5:false,6:true' THEN
         RAISE EXCEPTION 'interconnect marks gave %', got;
     END IF;
     RAISE NOTICE 'all step 6 assertions pass';

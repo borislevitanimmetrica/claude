@@ -87,17 +87,20 @@ INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_
  ('10.1.16.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10118'),
  ('10.1.17.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10179-0001');
 
--- INTERCONNECT, option c: node 6 has one device whose every known ITDK
--- neighbour is in another AS, so it is marked; node 2 has one such device
--- and one with a neighbour of its own carrier, so it is not; node 3 has a
--- device with no known neighbour, so it stays unknown.
+-- INTERCONNECT, option c as revised: node 6 has one device with a known
+-- neighbour of another carrier, so it is marked; node 2 has one such device
+-- and one with only its own carrier's neighbours, so it is marked too (one
+-- is enough, as at 250 Bent Street); node 5 has a device whose neighbours
+-- are only its own carrier's, so it is not; node 3 has a device with no
+-- known neighbour, so it stays unknown.
 CREATE TABLE headend_node_member_tbl (node_id integer, provider_id integer, merge_group text,
                                       member_kind text, member_id text);
-CREATE TABLE headend_node_device_tbl (node_ip inet, provider_id integer, other_as_only boolean);
+CREATE TABLE headend_node_device_tbl (node_ip inet, provider_id integer, other_carrier_neighbour boolean);
 INSERT INTO headend_node_member_tbl VALUES
  (6, 900002, 'broadband', 'device', '10.0.9.1'),
  (2, 900001, 'broadband', 'device', '10.0.9.2'), (2, 900001, 'broadband', 'device', '10.0.9.3'),
- (3, 900001, 'broadband', 'device', '10.0.9.4'), (3, 900001, 'broadband', 'building', 'w9');
+ (3, 900001, 'broadband', 'device', '10.0.9.4'), (3, 900001, 'broadband', 'building', 'w9'),
+ (5, 900001, 'dsl', 'device', '10.0.9.5');
 INSERT INTO headend_node_device_tbl VALUES
  ('10.0.9.1', 900002, true), ('10.0.9.2', 900001, true), ('10.0.9.3', 900001, false),
- ('10.0.9.4', 900001, NULL);
+ ('10.0.9.4', 900001, NULL), ('10.0.9.5', 900001, false);

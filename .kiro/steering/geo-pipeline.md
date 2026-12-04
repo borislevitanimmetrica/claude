@@ -325,11 +325,41 @@ section uses only columns already proven to exist by a successful run.
 - Ruling b, rejected: do not join a devices-only node to a building node by
   a shared upstream router; the devices node may be local service while
   the building serves distant areas without IP routing.
-- Ruling c: node_role_tbl.interconnect is true only when EVERY known ITDK
-  neighbour of EVERY device of the node with one is in an AS not of its
-  carrier; its ranges at P.O. box ZIPs are discarded by ruling 2. A mark.
+- Ruling c, REVISED 2026-12-04: "all neighbours in another AS" is wrong,
+  interconnects also link to the carrier's own nodes elsewhere (Verizon at
+  250 Bent Street to Boston, the Boston DMA and other DMAs).
+  node_role_tbl.interconnect is true when a device of the node has a known
+  ITDK neighbour in an AS mapped to ANOTHER carrier and not to its own
+  (headend_node_device_tbl.other_carrier_neighbour); an AS mapped to no
+  carrier, such as a business customer's, does not count. Ranges at P.O.
+  box ZIPs are discarded by ruling 2. A mark.
+- "Mid-path": an address of an ITDK node with the ifaces flag T, seen as
+  an intermediate hop of some traceroute, so the node forwards traffic and
+  is a router, not only a destination (flag D). boris 2026-12-04: a
+  mid-path lasthop router joins the nearest building node of its carrier
+  within 2 km as a member, ONCE carrier_point_check.sql on RCN/Astound in
+  Brookline 02446 shows no unusual density finer than ip-api. Not built yet.
+- carrier_node_inputs.sql edge facts are set-based: the first version used
+  correlated EXISTS over unindexed temp tables and the merge ran over 15
+  minutes on boris's data (sandbox: 225,000 device rows did not finish in
+  5 minutes; set-based, 3.3 s). The merge prints input NOTICEs as they come
+  and rerun_from_operator.sh prints a heartbeat every 60 s.
 - Ruling d: itdk_topology_measure.sql section d counts direct links between
   DSL-only and broadband-only devices of one carrier. A check.
 - The FCC earth station list parser glued page numbers to names (8846
   Buford Satellite Systems); fixed by skipping digit-only lines, and two
   licensees on one callsign and point now get distinct site ids.
+
+## Query cost (2026-12-04)
+
+- Never put a correlated EXISTS, count or bool_or in a SELECT list or a
+  FILTER over a large table: it runs once per row. Build a keyed temp table
+  in one grouped pass and LEFT JOIN it. Measured: the step 6 ZIP test as
+  three EXISTS did not finish in 2 minutes on 1 million ranges (tract_zcta_tbl
+  is keyed on (tract_geoid, zcta), so a search by zcta reads it whole); as a
+  join, 0.4 s. The merge edge block: over 15 minutes on boris's data, 3.3 s
+  set-based in the sandbox at 225,000 device rows.
+- Long steps print progress: the merge streams input NOTICEs with seconds,
+  rerun_from_operator.sh prints a heartbeat. The gate prints its elapsed
+  time per suite (46 s in the sandbox after these fixes; 341 s before, all
+  in the runner tests, because the heartbeat's long sleep held output open).

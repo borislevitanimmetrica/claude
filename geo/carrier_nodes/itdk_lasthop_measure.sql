@@ -138,9 +138,10 @@ SELECT l.provider_id,
        count(*) AS placed_routers,
        count(DISTINCT (round(l.lat::numeric, 4), round(l.lon::numeric, 4))) AS distinct_points,
        count(*) FILTER (WHERE nr.km <= building_max_km()) AS within_limit_of_a_building,
-       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM itdk_lasthop_iface_tbl i JOIN node_asn_wide_tbl w ON w.node_ip = i.address
-                                      WHERE i.node_id = l.node_id)) AS already_our_devices
+       count(*) FILTER (WHERE o.node_id IS NOT NULL) AS already_our_devices
 FROM lh_tmp l LEFT JOIN lh_near_tmp nr ON nr.node_id = l.node_id AND nr.provider_id = l.provider_id
+LEFT JOIN (SELECT DISTINCT i.node_id FROM itdk_lasthop_iface_tbl i
+           JOIN node_asn_wide_tbl w ON w.node_ip = i.address) o ON o.node_id = l.node_id
 WHERE l.placed AND l.kind LIKE 'a.%'
 GROUP BY l.provider_id ORDER BY 3 DESC, 1 LIMIT 20;
 
