@@ -302,3 +302,34 @@ section uses only columns already proven to exist by a successful run.
   the six cells around it (osm_exchange_bdc_bb_tbl, built by
   osm_exchange_bdc_attr.py). Nominatim and the LLM are asked only about
   buildings no OSM tag or BDC rule attributes.
+
+## ITDK topology rulings (boris 2026-12-04)
+
+- Two different "last hop" ideas exist; do not confuse them.
+  last_hop (headend_node_device_tbl): the last NAMED carrier hop of our own
+  traceroutes; ruled worthless 2026-12-01. ITDK lasthop router: a node whose
+  nodes.as bdrmapIT heuristic is 'lasthop', i.e. ITDK took its AS from the
+  destinations traced through it, the router next to the customers. The
+  rule that its nodes.geo location is not building-precise and must take
+  the address of a nearby headend, CO or wire closet is boris's, 2026-12-01.
+- boris: ITDK lasthop routers give clearer stratification on the ITDK side;
+  on the BDC side assignment to headends, COs and wire closets is
+  essential, since that is how an IP address reaches the ZIPs served by
+  the site ip-api localises it to.
+- Ruling a, drop: carrier_node_inputs.sql sets edge on every device
+  (lasthop router, beside a lasthop router of the same carrier, above the
+  edge, no topology); carrier_node_merge.py by default (--devices edge)
+  leaves out "above the edge", two or more links above. Only links touching
+  our nodes are loaded, so one link is as far as can be seen. --devices all
+  undoes it.
+- Ruling b, rejected: do not join a devices-only node to a building node by
+  a shared upstream router; the devices node may be local service while
+  the building serves distant areas without IP routing.
+- Ruling c: node_role_tbl.interconnect is true only when EVERY known ITDK
+  neighbour of EVERY device of the node with one is in an AS not of its
+  carrier; its ranges at P.O. box ZIPs are discarded by ruling 2. A mark.
+- Ruling d: itdk_topology_measure.sql section d counts direct links between
+  DSL-only and broadband-only devices of one carrier. A check.
+- The FCC earth station list parser glued page numbers to names (8846
+  Buford Satellite Systems); fixed by skipping digit-only lines, and two
+  licensees on one callsign and point now get distinct site ids.

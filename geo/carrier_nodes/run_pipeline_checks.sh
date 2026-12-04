@@ -464,7 +464,8 @@ elif fresh_db; then
        && grep -qE '^ 02238 +[|] +3 [|] +3 [|]' "$log" \
        && grep -qE '^ 10118 +[|] TIGER address ranges +[|] +1 [|] +1 [|] +1 [|]' "$log" \
        && grep -qE '^ 10179 +[|] Kiro knowledge +[|] +1 [|] +1 [|] +1 [|]' "$log" \
-       && grep -qE '^ broadband +[|] infrastructure +[|] +2 [|] +0 [|] +2 [|] +1$' "$log" \
+       && grep -qE '^ broadband +[|] infrastructure +[|] +2 [|] +0 [|] +2 [|] +1 [|] +0 [|] +0 [|] +2$' "$log" \
+       && grep -qE '^ broadband +[|] no evidence +[|] +1 [|] +0 [|] +0 [|] +0 [|] +1 [|] +0 [|] +0$' "$log" \
        && grep -qE '^ c. ip-api gave no ZIP +[|] +1$' "$log" \
        && grep -qE '^ b. 1 +[|] +2$' "$log" \
        && grep -qE '^ c. 2 to 3 +[|] +3$' "$log" \
@@ -764,7 +765,7 @@ if fresh_db; then
     fi
     out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
           python3 geo/carrier_nodes/carrier_node_merge.py --devices some 2>&1)
-    if echo "$out" | grep -q "^NODE MERGE NOT DONE: the only argument is --devices last-hop or --devices all" \
+    if echo "$out" | grep -q "^NODE MERGE NOT DONE: the only argument is --devices edge, --devices last-hop or --devices all" \
        && [ "$(P -At -c "SELECT count(*) FROM headend_node_tbl")" = 23 ]; then
         echo "  ok   node merge, an unknown argument: stops, and replaces nothing"
     else
@@ -1062,17 +1063,18 @@ print("|".join(w + ":" + m for w, u, k, m in c.build_chain(log=lambda s: print("
         echo 'P3 Radio,E000004,SESREG2018000000004,Current,FES,1 1 1 3 Main St Town,NE,68000,41.400000,-95.940000'
         echo 'P3 Mobile Truck,E000005,SESREG2018000000005,Current,TFE,1 1 1 anywhere,NE,68000,41.400000,-95.940000'
         echo 'P1 Cable Inc,E000006,SESREG2018000000006,Current,FES,1 1 1 far away,LA,70000,30.000000,-90.000000'
+        echo 'Other Holder Cable,E000006,SESREG2018000000007,Pending,FES,1 1 1 far away,LA,70000,30.000000,-90.000000'
     } > "$opd/es.csv"
     esq="SELECT string_agg(site_id || ':' || applicant || ':' || antennas || ':' || left(outcome, 1), ',' ORDER BY site_id) FROM fcc_earth_station_site_tbl"
     eaq="SELECT string_agg(site_id || ':' || provider_id || ':' || technology || ':' || ring, ',' ORDER BY site_id, provider_id, technology) FROM fcc_earth_station_attr_tbl"
     for pass in first again; do
         out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" FCC_EARTH_STATION_CSV="$opd/es.csv" \
               "${H3_PY:-python3}" geo/carrier_nodes/fcc_earth_station_attr.py 2>&1)
-        if echo "$out" | grep -q "^EARTH STATIONS DONE: 4 sites, 2 attributed to 2 site and carrier pairs$" \
-           && echo "$out" | grep -q "^7 antenna rows, 4 sites of licensees that may be carriers; left out: licensee is not a carrier by its name 1, temporary station, TFE 1$" \
-           && [ "$(P -At -c "$esq")" = "es:E000001@41.4000,-95.9400:P3 Video Telco:1:a,es:E000002@41.4000,-95.9400:P1 Cable Inc:2:a,es:E000003@41.4000,-95.9400:Unrelated Cable Co:1:b,es:E000006@30.0000,-90.0000:P1 Cable Inc:1:c" ] \
+        if echo "$out" | grep -q "^EARTH STATIONS DONE: 5 sites, 2 attributed to 2 site and carrier pairs$" \
+           && echo "$out" | grep -q "^8 antenna rows, 5 sites of licensees that may be carriers; left out: licensee is not a carrier by its name 1, temporary station, TFE 1$" \
+           && [ "$(P -At -c "$esq")" = "es:E000001@41.4000,-95.9400:P3 Video Telco:1:a,es:E000002@41.4000,-95.9400:P1 Cable Inc:2:a,es:E000003@41.4000,-95.9400:Unrelated Cable Co:1:b,es:E000006@30.0000,-90.0000:Other Holder Cable:1:c,es:E000006@30.0000,-90.0000/2:P1 Cable Inc:1:c" ] \
            && [ "$(P -At -c "$eaq")" = "es:E000001@41.4000,-95.9400:3:10:0,es:E000002@41.4000,-95.9400:1:10:0" ]; then
-            echo "  ok   earth stations, $pass run: licensees matched to the carrier filing at the site, two antennas one site, a name no filer shares, radio and a temporary station left out, a site with no filer"
+            echo "  ok   earth stations, $pass run: licensees matched to the carrier filing at the site, two antennas one site, a name no filer shares, radio and a temporary station left out, a site with no filer, two licensees on one callsign and point kept apart"
         else
             echo "  FAIL earth stations, $pass run"
             echo "$out" | tail -25 | sed 's/^/        /'
@@ -1169,6 +1171,53 @@ if fresh_db; then
             status=1
         fi
     done
+    P -q -c "INSERT INTO itdk_link_member_tbl (link_id, node_id, address) VALUES ('L7', 'N4', '10.0.0.11'), ('L7', 'N60', '1.1.1.1'), ('L8', 'N70', '10.0.0.17'), ('L8', 'N2', '10.0.0.30')" \
+         -c "INSERT INTO itdk_iface_tbl VALUES ('10.0.0.17', 'N70')" \
+         -c "INSERT INTO itdk_node_as_tbl (node_id, asn, heuristic) VALUES ('N60', 1, 'origins'), ('N70', 103, 'lasthop')" >/dev/null 2>&1
+    edq="SELECT string_agg(x, ',' ORDER BY x COLLATE ucs_basic) FROM (SELECT DISTINCT host(node_ip) || ':' || edge || ':' || coalesce(other_as_only::text, '-') AS x FROM headend_node_device_tbl WHERE host(node_ip) IN ('10.0.0.2', '10.0.0.11', '10.0.0.30', '10.0.0.31', '10.0.0.1')) t"
+    for pass in first again; do
+        P -f geo/carrier_nodes/carrier_node_inputs.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && grep -q "device positions taken from the ITDK topology" "$log" \
+           && [ "$(P -At -c "$edq")" = "10.0.0.11:lasthop router:true,10.0.0.1:no topology:-,10.0.0.2:lasthop router:false,10.0.0.30:beside a lasthop router:false,10.0.0.31:above the edge:false" ]; then
+            echo "  ok   node inputs with the topology, $pass run: lasthop router, beside one of the same carrier, above the edge when the only lasthop neighbour is another carrier, no topology; every known neighbour in another AS"
+        else
+            echo "  FAIL node inputs with the topology, $pass run: got $(P -At -c "$edq")"
+            grep -E '^psql:.*(ERROR|FATAL)|NOTICE' "$log" | head -4 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -P pager=off -f geo/carrier_nodes/itdk_topology_measure.sql >"$log" 2>&1
+    if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
+       && grep -qE '^ broadband only with dsl only +[|] +1 [|] +1$' "$log" \
+       && grep -qE '^ broadband only with broadband only +[|] +1 [|] +1$' "$log" \
+       && grep -qE '^ dsl only +[|] +[0-9]+ [|] +1$' "$log"; then
+        echo "  ok   topology measure d: a DSL device linked to a broadband device of its carrier is counted, and the broadband pairs"
+    else
+        echo "  FAIL topology measure d"
+        sed -n '/d. THE DSL AND BROADBAND SPLIT/,$p' "$log" | head -30 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/carrier_node_merge.py 2>&1)
+    if echo "$out" | grep -q "^device rule: all devices except those above the edge" \
+       && [ "$(P -At -c "SELECT string_agg(node_ip::text || '=' || reason, ',') FROM headend_node_excluded_tbl WHERE reason LIKE 'two or more%'")" = "10.0.0.31=two or more links above the ITDK lasthop routers" ] \
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id IN ('10.0.0.2', '10.0.0.11', '10.0.0.30')")" -ge 3 ] \
+       && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = '10.0.0.31'")" = 0 ]; then
+        echo "  ok   node merge, the default, ruling a: the device above the edge left out with the reason, the others kept"
+    else
+        echo "  FAIL node merge, ruling a"
+        echo "$out" | grep -E 'NODE MERGE|device rule|ERROR' | head -5 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/carrier_node_merge.py --devices all 2>&1)
+    if [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl WHERE member_id = '10.0.0.31'")" = 1 ]; then
+        echo "  ok   node merge, --devices all: the device above the edge is back"
+    else
+        echo "  FAIL node merge, --devices all with the topology"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
     P -q -c "COMMENT ON TABLE itdk_node_as_tbl IS 'x. Built by itdk_topology_load.py. INCOMPLETE: a load did not finish.'" >/dev/null 2>&1
     P -f geo/carrier_nodes/itdk_topology_measure.sql >"$log" 2>&1
     if grep -q "itdk_node_as_tbl did not come from a finished itdk_topology_load.py load" "$log"; then
@@ -1183,7 +1232,7 @@ if fresh_db; then
           python3 geo/carrier_nodes/itdk_topology_load.py load --dir "$tdir" 2>&1)
     if echo "$out" | grep -q "^ITDK TOPOLOGY LOAD NOT DONE: these tables exist and were not built by this program: itdk_node_as_tbl. NOTHING WAS DROPPED" \
        && [ "$(P -At -c "SELECT x FROM itdk_node_as_tbl")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM itdk_link_member_tbl")" = 11 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM itdk_link_member_tbl")" = 15 ]; then
         echo "  ok   topology load, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL topology load, a table of the same name it did not build"
@@ -1467,13 +1516,25 @@ out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=nothing-f
 rc=$?
 order=$(grep 'carrier_nodes/' "$rdir/calls" | sed -e 's/.*carrier_nodes.//' -e 's/ .*//' | tr '\n' ',')
 if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 10 completed.$" \
-   && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,fcc_earth_station_attr.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql," ] \
-   && grep -q "osm_exchange_operator.py --chunk 50" "$rdir/calls" && grep -q "carrier_node_merge.py --devices all" "$rdir/calls" \
+   && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,fcc_earth_station_attr.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql,itdk_topology_measure.sql,itdk_lasthop_measure.sql,node_role_measure.sql," ] \
+   && grep -q "osm_exchange_operator.py --chunk 50" "$rdir/calls" && grep -q "carrier_node_merge.py --devices edge" "$rdir/calls" \
    && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ] && grep -q "ranges_not_building_zip" "$rdir/calls"; then
-    echo "  ok   rerun, every step succeeding: all 10 in order with --chunk 50 and --devices all, then the Bent Street query"
+    echo "  ok   rerun, every step succeeding: all 10 in order with --chunk 50 and --devices edge, then the Bent Street query"
 else
     echo "  FAIL rerun, every step succeeding"
     echo "order: $order" | sed 's/^/        /'
+    echo "$out" | tail -8 | sed 's/^/        /'
+    status=1
+fi
+rm -f "$rdir/calls"
+out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=itdk_lasthop_measure.sql sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
+rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q "^    MEASURE FAILED: itdk_lasthop_measure.sql, see $rdir/logs/rerun_measure_itdk_lasthop_measure.sql.log$" \
+   && echo "$out" | grep -q "^MEASURES THAT FAILED: itdk_lasthop_measure.sql$" \
+   && grep -q "node_role_measure.sql" "$rdir/calls" && echo "$out" | grep -q "^RERUN DONE"; then
+    echo "  ok   rerun, a measure that fails: named at the end, the next measure still runs"
+else
+    echo "  FAIL rerun, a measure that fails"
     echo "$out" | tail -8 | sed 's/^/        /'
     status=1
 fi

@@ -63,6 +63,15 @@
 -- Written to node_role_tbl; nothing is yet removed for it, that awaits a
 -- ruling.
 --
+-- INTERCONNECT, boris option c, 2026-12-04: "Not mostly but all. Discard
+-- P.O. Box ZIPs. Mark with that proviso." interconnect is true when the
+-- node has devices whose ITDK neighbours are known and EVERY known
+-- neighbour of EVERY such device is in an AS not of the node's carrier
+-- (headend_node_device_tbl.other_as_only); NULL when no device of it has
+-- a known neighbour. The proviso is ruling 2 above: its ranges at a ZIP
+-- that is not a building ZIP, a P.O. box ZIP above all, are not placed.
+-- A mark only; nothing is removed for it.
+--
 -- WHICH NODE. In each merge group, broadband and dsl, the nearest node of
 -- the carrier within building_max_km(), 2 km (boris: 2 km throughout). A
 -- range within the limit of a node in BOTH groups goes to both (boris
@@ -109,7 +118,9 @@ BEGIN
                  ('bdc_carrier_tbl', 'provider_id'), ('bdc_carrier_tbl', 'brand_name'),
                  ('asn_bdc_brand_map_tbl', 'asn'), ('asn_bdc_brand_map_tbl', 'decision'),
                  ('asn_bdc_brand_map_tbl', 'bdc_provider_id'),
-                 ('asn_bdc_brand_map_tbl', 'bdc_brand_name')) AS v(t, c)
+                 ('asn_bdc_brand_map_tbl', 'bdc_brand_name'),
+                 ('headend_node_member_tbl', 'member_id'), ('headend_node_member_tbl', 'member_kind'),
+                 ('headend_node_device_tbl', 'node_ip'), ('headend_node_device_tbl', 'other_as_only')) AS v(t, c)
     WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns i
                       WHERE i.table_schema = current_schema()
                         AND i.table_name = v.t AND i.column_name = v.c);
@@ -324,13 +335,17 @@ SELECT h.node_id, h.provider_id, h.merge_group,
        count(*) FILTER (WHERE x.zip_class = 'no ZIP')::integer AS ranges_no_zip,
        CASE WHEN count(*) FILTER (WHERE x.zip_class = 'building ZIP') > 0 THEN 'customer proximate'
             WHEN count(*) FILTER (WHERE x.zip_class = 'not a building ZIP') > 0 THEN 'infrastructure'
-            ELSE 'no evidence' END AS role
+            ELSE 'no evidence' END AS role,
+       (SELECT bool_and(d.other_as_only)
+        FROM headend_node_member_tbl m
+        JOIN headend_node_device_tbl d ON host(d.node_ip) = m.member_id AND d.provider_id = h.provider_id
+        WHERE m.node_id = h.node_id AND m.member_kind = 'device' AND d.other_as_only IS NOT NULL) AS interconnect
 FROM headend_node_tbl h
 LEFT JOIN near x ON x.node_id = h.node_id
 GROUP BY h.node_id, h.provider_id, h.merge_group;
 ALTER TABLE node_role_tbl ADD PRIMARY KEY (node_id);
 COMMENT ON TABLE node_role_tbl IS
-'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP is a building ZIP: a ZCTA, on a TIGER address range, or a known single building. infrastructure: every such range with a ZIP is at a ZIP that is not a building ZIP, such as a P.O. box ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. Built by step6_ip_node.sql.';
+'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP is a building ZIP: a ZCTA, on a TIGER address range, or a known single building. infrastructure: every such range with a ZIP is at a ZIP that is not a building ZIP, such as a P.O. box ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. interconnect (boris option c): every known ITDK neighbour of every device of the node with one is in an AS not of its carrier; NULL when none has a known neighbour. Built by step6_ip_node.sql.';
 COMMIT;
 ANALYZE ip_node_range_tbl;
 ANALYZE ip_node_tbl;
@@ -349,7 +364,10 @@ FROM ip_node_range_tbl GROUP BY 1 ORDER BY 1;
 \echo a ZIP is at a ZIP that is not a building ZIP.
 \echo
 SELECT merge_group, role, count(*) AS nodes, sum(ranges_building_zip) AS ranges_building_zip,
-       sum(ranges_not_building_zip) AS ranges_not_building_zip, sum(ranges_no_zip) AS ranges_no_zip
+       sum(ranges_not_building_zip) AS ranges_not_building_zip, sum(ranges_no_zip) AS ranges_no_zip,
+       count(*) FILTER (WHERE interconnect) AS interconnect,
+       count(*) FILTER (WHERE interconnect IS FALSE) AS not_interconnect,
+       count(*) FILTER (WHERE interconnect IS NULL) AS interconnect_unknown
 FROM node_role_tbl GROUP BY 1, 2 ORDER BY 1, 2;
 
 \echo

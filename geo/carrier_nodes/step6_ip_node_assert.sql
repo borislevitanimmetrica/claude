@@ -40,6 +40,11 @@ BEGIN
         '4:infrastructure:0/1/1,5:customer proximate:1/0/0,6:no evidence:0/0/0' THEN
         RAISE EXCEPTION 'node roles gave %', got;
     END IF;
+    SELECT string_agg(node_id || ':' || coalesce(interconnect::text, '-'), ',' ORDER BY node_id)
+      INTO got FROM node_role_tbl;
+    IF got IS DISTINCT FROM '1:-,2:false,3:-,4:-,5:-,6:true' THEN
+        RAISE EXCEPTION 'interconnect marks gave %', got;
+    END IF;
     RAISE NOTICE 'all step 6 assertions pass';
 END
 $assert$;

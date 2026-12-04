@@ -208,13 +208,86 @@ SELECT d.node_ip, d.provider_id, d.brand_name, d.technology::smallint AS technol
        coalesce(h.landmark_traces, 0) AS landmark_last_hop_traces,
        coalesce(h.range_traces, 0) AS range_last_hop_traces,
        coalesce(h.unnamed_traces, 0) AS unnamed_last_hop_traces,
-       coalesce(h.landmark_traces + h.range_traces, 0) > 0 AS last_hop
+       coalesce(h.landmark_traces + h.range_traces, 0) > 0 AS last_hop,
+       'no topology'::text AS edge,
+       NULL::boolean AS other_as_only
 FROM headend_node_device_all_tmp d
 LEFT JOIN headend_last_hop_tmp h ON h.ip = d.node_ip
 WHERE d.technology IN (10, 40, 50);
 
+-- WHERE A DEVICE SITS ABOVE THE CUSTOMERS, from the ITDK topology.
+-- boris 2026-12-04, option a: drop devices that are several links above
+-- the routers next to the customers. The router next to the customers is
+-- an ITDK lasthop router: its node has the bdrmapIT heuristic 'lasthop' in
+-- itdk_node_as_tbl, meaning ITDK took its AS from destinations traced
+-- through it. NOT the last named hop of our own traceroutes, last_hop
+-- above, which boris ruled worthless on 2026-12-01. edge is:
+--   lasthop router           the device's own ITDK node is one
+--   beside a lasthop router  a node on a link with it is one, in an AS of
+--                            the same carrier
+--   above the edge           it is on links and neither holds: two or more
+--                            links above the customers. carrier_node_merge.py
+--                            leaves these out by default
+--   no topology              no ITDK node, on no link, or the topology is
+--                            not loaded: nothing to judge, so kept
+-- The loaded links are only those touching our nodes, so one link is as far
+-- as can be seen; "several" is read as two or more.
+-- other_as_only, boris option c: every known neighbour of the device is in
+-- an AS not of its carrier. A neighbour with no AS counts against it.
+DO $edge$
+DECLARE ok boolean;
+BEGIN
+    ok := to_regclass('itdk_iface_tbl') IS NOT NULL
+          AND coalesce(obj_description(to_regclass('itdk_link_member_tbl'), 'pg_class'), '') LIKE '%Built by itdk_topology_load.py.%'
+          AND coalesce(obj_description(to_regclass('itdk_node_as_tbl'), 'pg_class'), '') LIKE '%Built by itdk_topology_load.py.%'
+          AND coalesce(obj_description(to_regclass('itdk_link_member_tbl'), 'pg_class'), '') NOT LIKE '%INCOMPLETE%'
+          AND coalesce(obj_description(to_regclass('itdk_node_as_tbl'), 'pg_class'), '') NOT LIKE '%INCOMPLETE%';
+    IF NOT ok THEN
+        RAISE NOTICE 'the ITDK topology is not loaded, so every device has edge no topology and is kept; run itdk_topology_load.py load to use rulings a and c';
+        RETURN;
+    END IF;
+    EXECUTE $q$
+    CREATE TEMP TABLE edge_dev_tmp ON COMMIT DROP AS
+    SELECT DISTINCT d.node_ip, d.provider_id, i.node_id
+    FROM headend_node_device_tbl d JOIN itdk_iface_tbl i ON i.address = d.node_ip$q$;
+    EXECUTE $q$
+    CREATE TEMP TABLE edge_asn_tmp ON COMMIT DROP AS
+    SELECT DISTINCT asn, bdc_provider_id AS provider_id FROM asn_bdc_brand_map_tbl
+    WHERE decision = 'brand' AND bdc_provider_id IS NOT NULL$q$;
+    EXECUTE $q$
+    CREATE TEMP TABLE edge_nbr_tmp ON COMMIT DROP AS
+    SELECT DISTINCT e.node_ip, e.provider_id, b.node_id AS nbr, (b.address IS NOT NULL) AS known,
+           t.asn, t.heuristic
+    FROM edge_dev_tmp e
+    JOIN itdk_link_member_tbl a ON a.node_id = e.node_id
+    JOIN itdk_link_member_tbl b ON b.link_id = a.link_id AND b.node_id <> a.node_id
+    LEFT JOIN itdk_node_as_tbl t ON t.node_id = b.node_id$q$;
+    EXECUTE $q$
+    UPDATE headend_node_device_tbl d SET
+        edge = CASE
+            WHEN EXISTS (SELECT 1 FROM edge_dev_tmp e JOIN itdk_node_as_tbl t ON t.node_id = e.node_id
+                         WHERE e.node_ip = d.node_ip AND e.provider_id = d.provider_id
+                           AND t.heuristic = 'lasthop') THEN 'lasthop router'
+            WHEN EXISTS (SELECT 1 FROM edge_nbr_tmp x JOIN edge_asn_tmp m ON m.asn = x.asn
+                         WHERE x.node_ip = d.node_ip AND x.provider_id = d.provider_id
+                           AND m.provider_id = d.provider_id AND x.heuristic = 'lasthop') THEN 'beside a lasthop router'
+            WHEN EXISTS (SELECT 1 FROM edge_nbr_tmp x
+                         WHERE x.node_ip = d.node_ip AND x.provider_id = d.provider_id) THEN 'above the edge'
+            ELSE 'no topology' END,
+        other_as_only = CASE
+            WHEN NOT EXISTS (SELECT 1 FROM edge_nbr_tmp x WHERE x.node_ip = d.node_ip
+                             AND x.provider_id = d.provider_id AND x.known) THEN NULL
+            ELSE NOT EXISTS (SELECT 1 FROM edge_nbr_tmp x WHERE x.node_ip = d.node_ip
+                             AND x.provider_id = d.provider_id AND x.known
+                             AND (x.asn IS NULL OR EXISTS (SELECT 1 FROM edge_asn_tmp m
+                                                           WHERE m.asn = x.asn AND m.provider_id = d.provider_id)))
+            END$q$;
+    RAISE NOTICE 'device positions taken from the ITDK topology';
+END
+$edge$;
+
 COMMENT ON TABLE headend_node_device_tbl IS
-'One row per ITDK device, carrier, brand and wireline technology, selected as tech_serves_gated.sql selects them, not averaged by city. last_hop: the last carrier hop of at least one reached landmark or range traceroute. Built by carrier_node_inputs.sql.';
+'One row per ITDK device, carrier, brand and wireline technology, selected as tech_serves_gated.sql selects them, not averaged by city. last_hop: the last carrier hop of at least one reached landmark or range traceroute. edge: lasthop router, beside a lasthop router, above the edge or no topology, from the ITDK topology (boris ruling a). other_as_only: every known ITDK neighbour is in an AS not of the carrier (ruling c). Built by carrier_node_inputs.sql.';
 
 DROP TABLE IF EXISTS headend_node_building_tbl;
 -- match_city is the city used to match city-centroid devices: the address

@@ -27,7 +27,14 @@ office nodes. boris's rulings, recorded in .kiro/steering/geo-pipeline.md:
     in headend_node_close_pair_tbl and shown in the report for a ruling.
 
 THE DEVICE RULE:
-  --devices all        the default: every device.
+  --devices edge       the default, boris ruling a, 2026-12-04: every device
+                       except those carrier_node_inputs.sql places "above
+                       the edge" in the ITDK topology, two or more links
+                       above an ITDK lasthop router of the carrier. They are
+                       left out with the reason "two or more links above the
+                       ITDK lasthop routers". A device with no topology is
+                       kept. Without the topology loaded this equals all.
+  --devices all        every device, to undo ruling a.
   --devices last-hop   only devices that were the last NAMED carrier hop of
                        a reached traceroute, headend_node_device_tbl
                        .last_hop; the others are left out with the reason
@@ -89,6 +96,7 @@ Ends in one line beginning NODE MERGE DONE or NODE MERGE NOT DONE.
 Usage:
     python3 /home/boris/geo/src/claude/geo/carrier_nodes/carrier_node_merge.py
     python3 /home/boris/geo/src/claude/geo/carrier_nodes/carrier_node_merge.py --devices all
+    python3 /home/boris/geo/src/claude/geo/carrier_nodes/carrier_node_merge.py --devices edge
 """
 
 import csv
@@ -395,18 +403,19 @@ def check_separation(nodes, sep):
     return kept, bad
 
 
-RULES = {"last-hop": "last carrier hop only", "all": "all devices"}
+RULES = {"edge": "all devices except those above the edge", "last-hop": "last carrier hop only",
+         "all": "all devices"}
 
 
 def main():
     args = sys.argv[1:]
-    mode = "all"
+    mode = "edge"
     if args:
         if len(args) == 2 and args[0] == "--devices" and args[1] in RULES:
             mode = args[1]
         else:
-            not_done("the only argument is --devices last-hop or --devices all",
-                     "run it with no argument for the default, all devices")
+            not_done("the only argument is --devices edge, --devices last-hop or --devices all",
+                     "run it with no argument for the default, ruling a")
     print("device rule: " + RULES[mode], flush=True)
     t0 = time.time()
     sys.stdout.write(psql(["-P", "pager=off", "-f", INPUTS],
@@ -437,13 +446,14 @@ def main():
         b["brands"].add(r[5])
         b["techs"].add(int(r[1]))
     for r in rows_of("SELECT provider_id, technology, node_ip, lat, lon, brand_name, "
-                     "city, grade, region_eff, last_hop FROM headend_node_device_tbl "
+                     "city, grade, region_eff, last_hop, edge FROM headend_node_device_tbl "
                      "ORDER BY provider_id, node_ip",
                      "reading the devices"):
         g = groups.setdefault((int(r[0]), group_of(int(r[1]))), {"b": {}, "d": {}})
         d = g["d"].setdefault(r[2], {"ip": r[2], "lat": float(r[3]), "lon": float(r[4]),
                                       "brands": set(), "techs": set(), "city": r[6],
-                                      "grade": r[7], "region": r[8], "last_hop": False})
+                                      "grade": r[7], "region": r[8], "last_hop": False,
+                                      "edge": r[10]})
         d["brands"].add(r[5])
         d["techs"].add(int(r[1]))
         if r[9] == "t":
@@ -477,6 +487,11 @@ def main():
         leftover = []
         centroid = []
         for d in sorted(g["d"].values(), key=lambda x: x["ip"]):
+            if mode == "edge" and d["edge"] == "above the edge":
+                excluded_rows.append([pid, grp, d["ip"], d["lat"], d["lon"], d["city"] or "",
+                                      d["grade"] or "",
+                                      "two or more links above the ITDK lasthop routers", d["techs"]])
+                continue
             if mode == "last-hop" and not d["last_hop"]:
                 excluded_rows.append([pid, grp, d["ip"], d["lat"], d["lon"], d["city"] or "",
                                       d["grade"] or "",

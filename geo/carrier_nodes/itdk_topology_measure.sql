@@ -37,6 +37,7 @@ BEGIN
     SELECT string_agg(v.t || '.' || v.c, ', ') INTO missing
     FROM (VALUES ('headend_node_device_tbl', 'node_ip'), ('headend_node_device_tbl', 'provider_id'),
                  ('headend_node_device_tbl', 'last_hop'),
+                 ('headend_node_device_tbl', 'technology'),
                  ('node_asn_wide_tbl', 'node_ip'), ('node_asn_wide_tbl', 'origin_asn'),
                  ('itdk_iface_tbl', 'address'), ('itdk_iface_tbl', 'node_id'),
                  ('itdk_link_member_tbl', 'link_id'), ('itdk_link_member_tbl', 'node_id'),
@@ -152,6 +153,40 @@ SELECT f.provider_id,
        count(*) FILTER (WHERE NOT last_hop AND heuristic = 'lasthop') AS not_last_hop_bdrmapit_lasthop,
        count(*) FILTER (WHERE NOT last_hop AND beside_last_hop) AS not_last_hop_beside_one
 FROM topo_feat_tmp f GROUP BY f.provider_id ORDER BY count(*) DESC, 1 LIMIT 15;
+
+\echo
+\echo ===========================================================
+\echo d. THE DSL AND BROADBAND SPLIT, boris option d, 2026-12-04: check.
+\echo The merge keeps a carrier DSL devices apart from its cable and fibre
+\echo devices. A direct ITDK link between a DSL-only and a broadband-only
+\echo device of one carrier is a sign the two networks meet there.
+\echo ===========================================================
+\echo
+CREATE TEMP TABLE topo_grp_tmp AS
+SELECT d.provider_id, d.node_ip,
+       CASE WHEN bool_and(d.technology = 10) THEN 'dsl only'
+            WHEN bool_or(d.technology = 10) THEN 'both'
+            ELSE 'broadband only' END AS grp
+FROM headend_node_device_tbl d GROUP BY 1, 2;
+SELECT g.grp, count(*) AS devices, count(t.node_id) AS with_itdk_node
+FROM topo_grp_tmp g LEFT JOIN topo_dev_tmp t ON t.provider_id = g.provider_id AND t.node_ip = g.node_ip
+GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo Directly linked device pairs of one carrier, by the groups of the two.
+\echo
+WITH dev AS (
+    SELECT t.provider_id, t.node_ip, t.node_id, g.grp
+    FROM topo_dev_tmp t JOIN topo_grp_tmp g ON g.provider_id = t.provider_id AND g.node_ip = t.node_ip
+    WHERE t.node_id IS NOT NULL),
+pairs AS (
+    SELECT DISTINCT least(a.node_ip, b.node_ip) AS ip1, greatest(a.node_ip, b.node_ip) AS ip2, a.provider_id,
+           CASE WHEN a.grp <= b.grp THEN a.grp || ' with ' || b.grp ELSE b.grp || ' with ' || a.grp END AS kind
+    FROM dev a
+    JOIN topo_nbr_tmp x ON x.node_id = a.node_id
+    JOIN dev b ON b.node_id = x.nbr AND b.provider_id = a.provider_id AND b.node_ip <> a.node_ip)
+SELECT kind, count(*) AS pairs, count(DISTINCT provider_id) AS carriers
+FROM pairs GROUP BY 1 ORDER BY 1;
 
 \echo
 \echo ITDK TOPOLOGY MEASURE DONE

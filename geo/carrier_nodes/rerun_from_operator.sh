@@ -20,13 +20,16 @@
 #   4. osm_exchange_addr_llm.py
 #   5. fcc_earth_station_attr.py, the FCC C-band earth station sites of
 #      the carriers, which carrier_node_inputs.sql adds to the buildings
-#   6. carrier_node_merge.py --devices all
+#   6. carrier_node_merge.py --devices edge, boris ruling a
 #   7. step4_node.sql
 #   8. step5_node_assign.py
 #   9. step7_node_zcta.sql
 #   10. step6_ip_node.sql
 #   then the Bent Street nodes and their roles. Step 6 itself reports the
 #   ZIPs that are not building ZIPs, which it does not place (ruling 2).
+#   Then three read-only measures, itdk_topology_measure.sql,
+#   itdk_lasthop_measure.sql and node_role_measure.sql; one that fails is
+#   named at the end and does not stop the others.
 #
 # LLM KEYS are read from the shell or from
 # /home/boris/.config/trugeo/llm.env (see llm_chain.py). Only the names of
@@ -110,7 +113,7 @@ run "exchange building carriers: OSM, BDC, Nominatim, LLM" "$PY" -u "$HERE/osm_e
 run "building addresses from OSM and Nominatim" "$PY" -u "$HERE/osm_exchange_addr_fill.py"
 run "building addresses the LLM fills" "$PY" -u "$HERE/osm_exchange_addr_llm.py"
 run "FCC C-band earth stations as headend buildings" "$H3PY" -u "$HERE/fcc_earth_station_attr.py"
-run "merge buildings and devices into nodes" "$PY" -u "$HERE/carrier_node_merge.py" --devices all
+run "merge buildings and devices into nodes" "$PY" -u "$HERE/carrier_node_merge.py" --devices edge
 run "step 4, tracts to nodes" psql_file "$HERE/step4_node.sql"
 run "step 5, node assignment" "$PY" -u "$HERE/step5_node_assign.py"
 run "step 7, ZCTAs to nodes" psql_file "$HERE/step7_node_zcta.sql"
@@ -134,4 +137,27 @@ GROUP BY n.node_id, n.provider_id, n.brands, n.merge_group, n.basis, n.street_li
 ORDER BY n.provider_id, n.merge_group"
 
 echo
+echo "=== THE MEASURES, read only. A measure that fails is reported and the"
+echo "    others still run; none of them changes a table."
+measure() {
+    mlog="$LOGDIR/rerun_measure_$1.log"
+    echo
+    echo "=== MEASURE: $1"
+    echo "    log: $mlog"
+    { psql -X -P pager=off -v ON_ERROR_STOP=1 -f "$HERE/$1" 2>&1; echo $? > "$mlog.rc"; } | tee "$mlog"
+    if [ "$(cat "$mlog.rc" 2>/dev/null)" != 0 ]; then
+        echo "    MEASURE FAILED: $1, see $mlog"
+        failed_measures="$failed_measures $1"
+    fi
+    rm -f "$mlog.rc"
+}
+failed_measures=""
+measure itdk_topology_measure.sql
+measure itdk_lasthop_measure.sql
+measure node_role_measure.sql
+
+echo
+if [ -n "$failed_measures" ]; then
+    echo "MEASURES THAT FAILED:$failed_measures"
+fi
 echo "RERUN DONE: steps 1 to 10 completed."

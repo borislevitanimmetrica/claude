@@ -153,6 +153,17 @@ def main():
         s["antennas"] += 1
     for k, s in sites.items():
         s["site_id"] = "es:%s@%.4f,%.4f" % (min(s["callsigns"]), s["lat"], s["lon"])
+    # Two licensees can list one callsign at one point, when the antennas of
+    # a callsign are being assigned to a new holder. Boris's run of
+    # 2026-12-04 stopped on a duplicate site id, which a parser fault caused
+    # (page numbers glued to names), but the case is real, so each licensee
+    # after the first, in name order, gets /2, /3 on its id.
+    by_id = collections.defaultdict(list)
+    for k, s in sites.items():
+        by_id[s["site_id"]].append(k)
+    for sid, keys in by_id.items():
+        for n, k in enumerate(sorted(keys)[1:], 2):
+            sites[k]["site_id"] = "%s/%d" % (sid, n)
     print("%d antenna rows, %d sites of licensees that may be carriers; left out: %s"
           % (len(raw), len(sites), ", ".join("%s %d" % kv for kv in sorted(skipped.items()))), flush=True)
 

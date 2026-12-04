@@ -31,6 +31,10 @@ for raw in body:
     if not l or l.startswith("@@PAGE") or "Earth Stations-" in l or l.startswith("List of Incumbent") \
             or l.startswith("#ApplicantName"):
         continue
+    if l.isdigit():
+        # the page number printed at the foot of every page; it was glued to
+        # the next applicant name before, as in 8846 Buford Satellite Systems
+        continue
     cand = (pending + " " + l).strip() if pending else l
     t = TAIL.search(cand)
     if not t:
