@@ -230,14 +230,23 @@ section uses only columns already proven to exist by a successful run.
   unattributed, and a carrier named by Nominatim or the LLM is accepted only
   if it files wireline service (10, 40, 50) around the building.
   osm_exchange_operator.py does steps 3 and 4.
-- A ZIP with no ZCTA is a P.O. box or unique ZIP (verified for 02238 and
-  02112). A node whose ranges and devices ip-api puts only at such ZIPs or
-  far away is a routing node, not customer proximate (boris 2026-12-03);
+- 02238 and 02112 are P.O. box ZIPs (verified). A node whose ranges
+  ip-api puts only at ZIPs that are not building ZIPs is a routing node, not customer proximate (boris 2026-12-03);
   node_role_measure.sql measures this. What to do with such nodes awaits a
   ruling.
-- boris ruling 2, 2026-12-03: a range whose ip-api ZIP has no ZCTA (P.O.
-  box or unique ZIP) is not placed at any node in step 6. A range with no
-  ZIP at all is not covered by the ruling and is placed as before.
+- boris ruling 2, REVISED 2026-12-04: do NOT use ZCTA presence, it omits
+  single buildings. A range is not placed in step 6 only when its ip-api
+  ZIP is not a building ZIP. Building ZIP = a 2020 ZCTA, OR a ZIP the
+  Census assigns to a street address range in TIGER/Line 2025 ADDR
+  (zip_tiger_addr_2025.sql, 37,248 ZIPs, 4,209 of them with no ZCTA), OR
+  a row of zip_building_knowledge.sql (Kiro knowledge with ZBP evidence).
+  No free USPS ZIP-type list exists (licensed; tools.usps.com blocks
+  scripts; uszipinfo's zip_type is a heuristic). ZIP Business Patterns
+  cannot tell P.O. box ZIPs: 02238 has 17 establishments, 83701 has 50.
+  Measured limit: 9 of 54 P.O. box ZIPs named from memory are on 1 to 16
+  TIGER ranges, so such a ZIP can pass. A range with no ZIP is placed.
+- Step 7 still emits ZCTAs only, so a single-building ZIP with no ZCTA
+  (10118) is never output as a served ZIP. Not yet fixed.
 - boris ruling 3, 2026-12-03: a node is infrastructure only when 100 pct of
   the ranges near it (those with a ZIP) are at ZIPs with no ZCTA. Written to
   node_role_tbl by step 6, from ranges alone. Ruling 1, boris: device
@@ -256,12 +265,18 @@ section uses only columns already proven to exist by a successful run.
   geo/carrier_nodes/osm_exchange_operator_answers.csv, which goes through
   the same BDC filer check. Google Custom Search JSON API is closed to new
   customers and ends 2027-01-01, so it is not a fallback.
-- AS396982 is Google Cloud, not Google Fiber (AS16591): 100 sampled
-  addresses, 99 ip-api hosting, at Council Bluffs, The Dalles and North
-  Charleston. boris: out of scope. asn_measured_rulings.sql applies it,
-  backing the removed brand rows up to asn_measured_ruling_removed_tbl.
-  The pairing Google LLC to Google Fiber is by name, so other Google LLC
-  ASNs may carry the same wrong brand; the file lists them.
+- boris 2026-12-04: hosting is out of scope; a non-hosting address is in
+  scope unless shown otherwise. AS396982 (Google Cloud): 99 of 100 sampled
+  hosting; the one not, 129.77.5.242, is a Salesforce mail server in GCP
+  us-central1 (ARIN net HF-GCP-BYOIP, reverse DNS ...uscentral1...salesforce.com).
+  Of the 15 other ASNs mapped to Google Fiber by the Google LLC name
+  pairing, only AS16591 is Google Fiber (98 of 100 not hosting, isp Google
+  Fiber Inc. 100 of 100). The rest are hosting, Google offices, a cloud
+  security egress or unannounced, and asn_measured_rulings.sql sets them
+  not_a_carrier, backing removed brand rows up to
+  asn_measured_ruling_removed_tbl. ip-api's hosting flag is not stored by
+  the prober (geo/check_geo_ip-api does not request it), so hosting is
+  judged per ASN by sampling.
 - boris 2026-12-03: copper is minor; focus on cable, hybrid and fibre.
   Carriers share CO buildings to interconnect (AT&T, Xfinity and Astound at
   Verizon's Bent Street CO). So an untagged exchange building is attributed

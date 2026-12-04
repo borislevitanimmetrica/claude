@@ -3,8 +3,10 @@
 -- READ ONLY: temporary tables only.
 --
 -- boris ruling 3, 2026-12-03: a node is infrastructure only when EVERY range
--- near it is at a P.O. box or unique ZIP, one with no ZCTA. step6_ip_node.sql
--- writes that to node_role_tbl, from the ranges alone.
+-- near it is at a ZIP that is not a building ZIP, a P.O. box ZIP above all
+-- (step6_ip_node.sql says how a building ZIP is told). step6_ip_node.sql
+-- writes that to node_role_tbl, from the ranges alone: ruling 1, boris
+-- 2026-12-04, device addresses do not count.
 --
 -- Nothing is removed yet. This measures, for the tract pairs step 5 gave to
 -- infrastructure nodes, what step 4 would find without them: the nearest
@@ -14,10 +16,6 @@
 -- pair's new node is the nearest, not necessarily the one step 5 would take.
 -- A pair with no other node in range would become unplaced, and a carrier
 -- ZCTA all of whose tracts become unplaced would no longer be served.
---
--- It also counts, where the tables exist, the nodes whose only evidence is
--- their device addresses, which ruling 1 is about: they are not
--- infrastructure under ranges alone.
 --
 -- Usage:
 --   psql -X -P pager=off -f /home/boris/geo/src/claude/geo/carrier_nodes/node_role_measure.sql
@@ -56,7 +54,7 @@ $precheck$;
 \echo
 SELECT r.merge_group, r.role, count(*) AS nodes,
        count(*) FILTER (WHERE n.basis = 'building') AS building_nodes,
-       sum(r.ranges_zcta) AS ranges_zcta, sum(r.ranges_no_zcta) AS ranges_no_zcta,
+       sum(r.ranges_building_zip) AS ranges_building_zip, sum(r.ranges_not_building_zip) AS ranges_not_building_zip,
        sum((SELECT count(*) FROM step5_node_site_tbl s WHERE s.node_id = r.node_id)) AS tract_pairs,
        sum((SELECT count(*) FROM node_zcta_tbl z WHERE z.node_id = r.node_id)) AS node_zctas
 FROM node_role_tbl r JOIN headend_node_tbl n ON n.node_id = r.node_id
@@ -66,7 +64,7 @@ GROUP BY 1, 2 ORDER BY 1, 2;
 \echo The Boston nodes tested by ip-api on 2026-12-02. Node ids change when
 \echo the merge is rerun; these are the ids of the run they were tested on.
 \echo
-SELECT r.node_id, r.role, r.ranges_zcta, r.ranges_no_zcta, r.ranges_no_zip,
+SELECT r.node_id, r.role, r.ranges_building_zip, r.ranges_not_building_zip, r.ranges_no_zip,
        round(n.lat::numeric, 5) AS lat, round(n.lon::numeric, 5) AS lon,
        coalesce(nullif(n.street_line, ''), 'no street address') AS street_line
 FROM node_role_tbl r JOIN headend_node_tbl n ON n.node_id = r.node_id
@@ -126,51 +124,15 @@ FROM cz GROUP BY 1 ORDER BY 1;
 \echo
 SELECT p.node_id, p.provider_id,
        (SELECT min(b.brand_name) FROM bdc_carrier_tbl b WHERE b.provider_id = p.provider_id) AS a_brand,
-       p.merge_group, r.ranges_no_zcta, count(*) AS pairs,
+       p.merge_group, r.ranges_not_building_zip, count(*) AS pairs,
        count(*) FILTER (WHERE p.new_node_id IS NULL) AS would_be_unplaced,
        round(n.lat::numeric, 5) AS lat, round(n.lon::numeric, 5) AS lon,
        coalesce(nullif(n.street_line, ''), 'no street address') AS street_line
 FROM nm_move_tmp p
 JOIN node_role_tbl r ON r.node_id = p.node_id
 JOIN headend_node_tbl n ON n.node_id = p.node_id
-GROUP BY p.node_id, p.provider_id, p.merge_group, r.ranges_no_zcta, n.lat, n.lon, n.street_line
+GROUP BY p.node_id, p.provider_id, p.merge_group, r.ranges_not_building_zip, n.lat, n.lon, n.street_line
 ORDER BY count(*) DESC, p.node_id LIMIT 15;
-
-SELECT to_regclass('headend_node_member_tbl') IS NOT NULL AND to_regclass('node_ipapi_tbl') IS NOT NULL AS has_devices \gset
-\if :has_devices
-\echo
-\echo ===========================================================
-\echo RULING 1: nodes with no range evidence whose device addresses ip-api
-\echo answered for. Under ranges alone they are not infrastructure. dev_far
-\echo counts devices ip-api puts more than 50 km away or at a ZIP with no
-\echo ZCTA.
-\echo ===========================================================
-\echo
-WITH d AS (
-    SELECT m.node_id,
-           count(*) AS dev_answered,
-           count(*) FILTER (WHERE 6371 * sqrt(pow(radians(q.lat - n.lat), 2) +
-                     pow(radians(((q.lon - n.lon + 540) - floor((q.lon - n.lon + 540) / 360) * 360) - 180)
-                         * cos(radians((q.lat + n.lat) / 2)), 2)) > 50
-                     OR NOT EXISTS (SELECT 1 FROM tract_zcta_tbl z WHERE z.zcta = left(btrim(q.zip), 5))) AS dev_far
-    FROM headend_node_member_tbl m
-    JOIN headend_node_tbl n ON n.node_id = m.node_id
-    JOIN node_ipapi_tbl q ON q.node_ip = CASE WHEN m.member_kind = 'device' THEN m.member_id::inet END
-    WHERE m.member_kind = 'device' AND q.status = 'success' AND q.lat IS NOT NULL
-    GROUP BY m.node_id)
-SELECT r.merge_group,
-       count(*) AS nodes_no_range_evidence_with_device_answers,
-       count(*) FILTER (WHERE d.dev_far = d.dev_answered) AS all_devices_far,
-       sum((SELECT count(*) FROM step5_node_site_tbl s WHERE s.node_id = r.node_id))
-           FILTER (WHERE d.dev_far = d.dev_answered) AS their_tract_pairs
-FROM node_role_tbl r JOIN d ON d.node_id = r.node_id
-WHERE r.role = 'no evidence'
-GROUP BY 1 ORDER BY 1;
-\else
-\echo
-\echo headend_node_member_tbl or node_ipapi_tbl is absent, so the device
-\echo addresses of ruling 1 are not counted.
-\endif
 
 \echo
 \echo NODE ROLE MEASURE DONE

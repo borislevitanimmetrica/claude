@@ -23,8 +23,8 @@
 #   6. step5_node_assign.py
 #   7. step7_node_zcta.sql
 #   8. step6_ip_node.sql
-#   then the Bent Street nodes and their roles, and the ZIPs with no ZCTA
-#   holding the most ranges, which step 6 does not place (ruling 2).
+#   then the Bent Street nodes and their roles. Step 6 itself reports the
+#   ZIPs that are not building ZIPs, which it does not place (ruling 2).
 #
 # LLM KEYS are read from the shell or from
 # /home/boris/.config/trugeo/llm.env (see llm_chain.py). Only the names of
@@ -81,6 +81,15 @@ run() {
     echo "RERUN STOPPED at step $step, $label, after ${el}s, exit ${rc:-unknown}."
     echo "Later steps were not run, so their tables are still the previous ones."
     echo "The whole output of this step is in $log"
+    pend=$(grep -o '/[^ ]*pending_prompt.txt' "$log" | head -1)
+    if [ -n "$pend" ] && [ -f "$pend" ]; then
+        echo
+        echo "THE BUILDINGS NO MODEL ANSWERED, from $pend."
+        echo "Paste everything from here to the end into the Kiro chat."
+        echo "----------------------------------------------------------------"
+        cat "$pend"
+        echo "----------------------------------------------------------------"
+    fi
     exit 1
 }
 
@@ -106,7 +115,7 @@ echo "    Expected from the BDC filers there: Verizon, Xfinity and Astound."
 psql -X -P pager=off -c "
 SELECT n.node_id, n.provider_id, array_to_string(n.brands, ' / ') AS brands,
        n.merge_group, n.basis, n.street_line, n.buildings, n.devices,
-       r.role, r.ranges_zcta, r.ranges_no_zcta,
+       r.role, r.ranges_building_zip, r.ranges_not_building_zip,
        string_agg(m.member_id, ' ' ORDER BY m.member_id) AS bent_members
 FROM headend_node_member_tbl m
 JOIN headend_node_tbl n ON n.node_id = m.node_id
@@ -114,22 +123,8 @@ LEFT JOIN node_role_tbl r ON r.node_id = n.node_id
 WHERE m.member_kind = 'building'
   AND m.member_id IN ('w29869997', 'w1138416245', 'w29719593')
 GROUP BY n.node_id, n.provider_id, n.brands, n.merge_group, n.basis, n.street_line,
-         n.buildings, n.devices, r.role, r.ranges_zcta, r.ranges_no_zcta
+         n.buildings, n.devices, r.role, r.ranges_building_zip, r.ranges_not_building_zip
 ORDER BY n.provider_id, n.merge_group"
-
-echo
-echo "=== ZIPS WITH NO ZCTA, by ranges. Step 6 does not place these (ruling 2)."
-echo "    One point for many ranges suggests an ip-api default location."
-psql -X -P pager=off -c "
-SELECT zip, count(*) AS ranges,
-       count(DISTINCT (round(lat::numeric, 3), round(lon::numeric, 3))) AS distinct_points,
-       round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon
-FROM ip_node_range_tbl
-WHERE zip_class = 'no ZCTA'
-GROUP BY zip
-ORDER BY count(*) DESC, zip
-LIMIT 30" -c "
-SELECT zip_class, count(*) AS ranges FROM ip_node_range_tbl GROUP BY zip_class ORDER BY zip_class"
 
 echo
 echo "RERUN DONE: steps 1 to 9 completed."

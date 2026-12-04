@@ -120,6 +120,7 @@ LLM_COLS = ["osm_id", "llm_status", "llm_answer", "llm_reason", "model", "fetche
 ANSWERS_CSV = os.environ.get("OPERATOR_ANSWERS_CSV", os.path.join(HERE, "osm_exchange_operator_answers.csv"))
 ANS_COLS = ["osm_id", "status", "answer", "reason", "answered_by"]
 PENDING = os.environ.get("OPERATOR_PENDING_PROMPT", "/home/boris/geo/osm_exchange_operator_pending_prompt.txt")
+REPLIES = os.environ.get("OPERATOR_LLM_REPLIES", "/home/boris/geo/osm_exchange_operator_llm_replies.txt")
 OWN = "Built by osm_exchange_operator.py."
 HINT_KEYS = ("operator", "owner", "brand", "network", "operator:short", "operator:en")
 NAME_KEYS = ("name", "official_name", "alt_name", "short_name", "old_name", "name:en")
@@ -301,9 +302,18 @@ def nominatim_lookup(ids):
 
 
 def parse(text, count):
+    """One answer per line, NUMBER|CARRIERS|names|reason or NUMBER|UNKNOWN|reason.
+    Markdown a model may add around a line is ignored: bullets, bold or code
+    marks, a table's outer pipes, and a dot or bracket after the number."""
     seen, dup = {}, set()
     for ln in (text or "").splitlines():
-        parts = [p.strip() for p in ln.strip().split("|")]
+        ln = ln.replace("**", "").replace("`", "").strip()
+        ln = ln.lstrip("*->#").strip()
+        if ln.startswith("|"):
+            ln = ln[1:].rstrip("|")
+        parts = [p.strip() for p in ln.split("|")]
+        if parts:
+            parts[0] = parts[0].rstrip(".):").strip()
         if len(parts) < 2 or not parts[0].isdigit():
             continue
         n = int(parts[0])
@@ -542,6 +552,15 @@ def main():
                                                      lambda m: print(m, flush=True))
                 answers = parse(reply, len(part)) if reply is not None else {}
                 stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+                if reply is not None and len(answers) < len(part):
+                    with open(REPLIES, "a", encoding="utf-8") as rf:
+                        rf.write("=== %s %s, %d of %d buildings parsed%s%s%s" % (stamp, used, len(answers), len(part),
+                                                                              NL, reply, NL))
+                    shown = [x for x in reply.splitlines() if x.strip()][:6]
+                    print("  LLM: the reply answered %d of %d buildings in the expected form; it is saved in %s. "
+                          "Its first lines:" % (len(answers), len(part), REPLIES), flush=True)
+                    for x in shown:
+                        print("    | " + x[:160], flush=True)
                 for n, b in enumerate(part, 1):
                     if n in answers:
                         st, ans, why = answers[n]

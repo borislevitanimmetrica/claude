@@ -30,18 +30,38 @@
 -- Where several carriers remain, each is tried, and the range is placed
 -- only if exactly one of them has a node within the limit (my choice).
 --
--- P.O. BOX ZIPs, boris ruling 2, 2026-12-03: a range whose ip-api ZIP has
--- no ZCTA is NOT placed. The Census builds ZCTAs from blocks with
--- addresses, so a P.O. box or unique ZIP has none (verified for 02238 and
--- 02112), and ip-api giving one means it located the range only to a city.
--- A ZCTA list is tract_zcta_tbl. A range with no ZIP at all is not covered
--- by the ruling and is placed as before.
+-- ZIPs THAT ARE NOT BUILDINGS, boris ruling 2 as revised 2026-12-04: "Do
+-- not use a ZCTA presence test as it would omit single buildings in
+-- scope. Use your own knowledge or USPS or Census Bureau information to
+-- identify ZIPs for single buildings and include them. Exclude ZIPs that
+-- do not correspond to buildings." A range whose ip-api ZIP is not a
+-- building ZIP is NOT placed. A ZIP is a building ZIP, column zip_basis,
+-- when any of these holds, tried in this order:
+--   ZCTA                  it has a 2020 ZCTA in tract_zcta_tbl: the Census
+--                         found addresses with it in census blocks
+--   TIGER address ranges  the Census assigns it to a street address range
+--                         in TIGER/Line 2025, zip_tiger_addr_2025.sql. This
+--                         is what finds single-building ZIPs: 10118, 10123,
+--                         10166, 10281 and others have no ZCTA but are on
+--                         the ranges of their building
+--   Kiro knowledge        zip_building_knowledge.sql, a short list of
+--                         single-building ZIPs on neither, each with its
+--                         evidence
+-- Anything else, P.O. box and military ZIPs above all, is 'not a building
+-- ZIP'. No free USPS list of ZIP types exists: the USPS classification is
+-- licensed, and the USPS lookup site refuses scripts. MEASURED LIMIT: of
+-- 54 P.O. box ZIPs named from memory, 9 are on 1 to 16 TIGER ranges, so a
+-- P.O. box ZIP whose post office has a street address can pass as a
+-- building ZIP; 02238, 02112, 10008 and most others do not. A range with
+-- no ZIP at all is not covered by the ruling and is placed as before.
 --
 -- NODE ROLE, boris ruling 3: a node is infrastructure when EVERY range of
 -- its carrier that ip-api puts within building_max_km() of it, and that it
--- would hold were the ZIP ignored, is at a ZIP with no ZCTA. Ranges with no
--- ZIP count neither way; a node with none at all has no evidence. Written
--- to node_role_tbl; nothing is yet removed for it, that awaits a ruling.
+-- would hold were the ZIP ignored, is at a ZIP that is not a building ZIP.
+-- Ranges with no ZIP count neither way; a node with none at all has no
+-- evidence. Device addresses do not count (ruling 1, boris 2026-12-04).
+-- Written to node_role_tbl; nothing is yet removed for it, that awaits a
+-- ruling.
 --
 -- WHICH NODE. In each merge group, broadband and dsl, the nearest node of
 -- the carrier within building_max_km(), 2 km (boris: 2 km throughout). A
@@ -65,6 +85,8 @@
 \timing on
 \set ON_ERROR_STOP on
 \ir carrier_node_limits.sql
+\ir zip_tiger_addr_2025.sql
+\ir zip_building_knowledge.sql
 
 DO $precheck$
 DECLARE
@@ -160,8 +182,16 @@ SELECT p.network, p.lat::double precision AS lat, p.lon::double precision AS lon
        CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn,
        btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN 'no ZIP'
+            WHEN EXISTS (SELECT 1 FROM tract_zcta_tbl z WHERE z.zcta = left(btrim(p.zip), 5))
+              OR EXISTS (SELECT 1 FROM zip_tiger_addr_tmp t WHERE t.zip = left(btrim(p.zip), 5))
+              OR EXISTS (SELECT 1 FROM zip_building_knowledge_tmp k WHERE k.zip = left(btrim(p.zip), 5))
+                 THEN 'building ZIP'
+            ELSE 'not a building ZIP' END AS zip_class,
+       CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN NULL
             WHEN EXISTS (SELECT 1 FROM tract_zcta_tbl z WHERE z.zcta = left(btrim(p.zip), 5)) THEN 'ZCTA'
-            ELSE 'no ZCTA' END AS zip_class
+            WHEN EXISTS (SELECT 1 FROM zip_tiger_addr_tmp t WHERE t.zip = left(btrim(p.zip), 5)) THEN 'TIGER address ranges'
+            WHEN EXISTS (SELECT 1 FROM zip_building_knowledge_tmp k WHERE k.zip = left(btrim(p.zip), 5)) THEN 'Kiro knowledge'
+            END AS zip_basis
 FROM ip2city_dbiplite_probe_tbl p
 WHERE p.mobile_transit = 'f' AND p.lat IS NOT NULL AND p.lon IS NOT NULL;
 CREATE INDEX ON s6_range_tmp (network);
@@ -250,13 +280,13 @@ WITH nr AS (
 cr AS (
     SELECT network, array_agg(provider_id ORDER BY provider_id) AS carriers
     FROM s6_cand_tmp GROUP BY network)
-SELECT r.network, r.isp, r.org, r.asn, r.zip, r.zip_class, r.lat, r.lon, cr.carriers, nr.nearest_km,
+SELECT r.network, r.isp, r.org, r.asn, r.zip, r.zip_class, r.zip_basis, r.lat, r.lon, cr.carriers, nr.nearest_km,
        CASE WHEN nr.network IS NULL THEN 'no node of the carrier within 25 km'
             WHEN nr.placed_pids IS NULL THEN 'no node of the carrier within building_max_km()'
             WHEN cardinality(nr.placed_pids) > 1 THEN 'nodes of several carriers within building_max_km()'
-            WHEN r.zip_class = 'no ZCTA' THEN 'not placed, its ip-api ZIP has no ZCTA'
+            WHEN r.zip_class = 'not a building ZIP' THEN 'not placed, its ip-api ZIP is not a building ZIP'
             ELSE 'placed' END AS outcome,
-       CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class <> 'no ZCTA' THEN nr.placed_pids[1] END AS provider_id,
+       CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class <> 'not a building ZIP' THEN nr.placed_pids[1] END AS provider_id,
        CASE WHEN cardinality(nr.placed_pids) = 1 THEN nr.placed_pids[1] END AS near_provider_id
 FROM s6_range_tmp r
 JOIN cr ON cr.network = r.network
@@ -267,7 +297,7 @@ DROP TABLE IF EXISTS ip_node_tbl;
 DROP TABLE IF EXISTS ip_node_range_tbl;
 DROP TABLE IF EXISTS node_role_tbl;
 CREATE TABLE ip_node_range_tbl AS
-SELECT network, isp, org, asn, zip, zip_class, lat, lon, carriers, outcome, provider_id, nearest_km
+SELECT network, isp, org, asn, zip, zip_class, zip_basis, lat, lon, carriers, outcome, provider_id, nearest_km
 FROM s6_result_tmp;
 ALTER TABLE ip_node_range_tbl ADD PRIMARY KEY (network);
 ALTER TABLE ip_node_range_tbl ADD CHECK ((outcome = 'placed') = (provider_id IS NOT NULL));
@@ -289,18 +319,18 @@ WITH near AS (
     JOIN s6_near_tmp n ON n.network = s.network AND n.provider_id = s.near_provider_id
     WHERE n.km <= building_max_km())
 SELECT h.node_id, h.provider_id, h.merge_group,
-       count(*) FILTER (WHERE x.zip_class = 'ZCTA')::integer AS ranges_zcta,
-       count(*) FILTER (WHERE x.zip_class = 'no ZCTA')::integer AS ranges_no_zcta,
+       count(*) FILTER (WHERE x.zip_class = 'building ZIP')::integer AS ranges_building_zip,
+       count(*) FILTER (WHERE x.zip_class = 'not a building ZIP')::integer AS ranges_not_building_zip,
        count(*) FILTER (WHERE x.zip_class = 'no ZIP')::integer AS ranges_no_zip,
-       CASE WHEN count(*) FILTER (WHERE x.zip_class = 'ZCTA') > 0 THEN 'customer proximate'
-            WHEN count(*) FILTER (WHERE x.zip_class = 'no ZCTA') > 0 THEN 'infrastructure'
+       CASE WHEN count(*) FILTER (WHERE x.zip_class = 'building ZIP') > 0 THEN 'customer proximate'
+            WHEN count(*) FILTER (WHERE x.zip_class = 'not a building ZIP') > 0 THEN 'infrastructure'
             ELSE 'no evidence' END AS role
 FROM headend_node_tbl h
 LEFT JOIN near x ON x.node_id = h.node_id
 GROUP BY h.node_id, h.provider_id, h.merge_group;
 ALTER TABLE node_role_tbl ADD PRIMARY KEY (node_id);
 COMMENT ON TABLE node_role_tbl IS
-'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP has a ZCTA. infrastructure: every such range with a ZIP is at a ZIP with no ZCTA, a P.O. box or unique ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. Built by step6_ip_node.sql.';
+'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP is a building ZIP: a ZCTA, on a TIGER address range, or a known single building. infrastructure: every such range with a ZIP is at a ZIP that is not a building ZIP, such as a P.O. box ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. Built by step6_ip_node.sql.';
 COMMIT;
 ANALYZE ip_node_range_tbl;
 ANALYZE ip_node_tbl;
@@ -316,11 +346,39 @@ FROM ip_node_range_tbl GROUP BY 1 ORDER BY 1;
 
 \echo
 \echo NODE ROLES, boris ruling 3: infrastructure when every range near it with
-\echo a ZIP is at a ZIP with no ZCTA.
+\echo a ZIP is at a ZIP that is not a building ZIP.
 \echo
-SELECT merge_group, role, count(*) AS nodes, sum(ranges_zcta) AS ranges_zcta,
-       sum(ranges_no_zcta) AS ranges_no_zcta, sum(ranges_no_zip) AS ranges_no_zip
+SELECT merge_group, role, count(*) AS nodes, sum(ranges_building_zip) AS ranges_building_zip,
+       sum(ranges_not_building_zip) AS ranges_not_building_zip, sum(ranges_no_zip) AS ranges_no_zip
 FROM node_role_tbl GROUP BY 1, 2 ORDER BY 1, 2;
+
+\echo
+\echo The kind of ZIP ip-api gave, over every range in scope.
+\echo
+SELECT zip_class, coalesce(zip_basis, '') AS zip_basis, count(*) AS ranges, count(DISTINCT zip) AS zips
+FROM ip_node_range_tbl GROUP BY 1, 2 ORDER BY 1, 2;
+
+\echo
+\echo The 30 ZIPs that are not building ZIPs holding the most ranges. Their
+\echo ranges are not placed. Check for single buildings the Census misses.
+\echo
+SELECT left(btrim(zip), 5) AS zip, count(*) AS ranges,
+       count(DISTINCT (round(lat::numeric, 3), round(lon::numeric, 3))) AS distinct_points,
+       round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon
+FROM ip_node_range_tbl WHERE zip_class = 'not a building ZIP'
+GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30;
+
+\echo
+\echo The 30 building ZIPs with no ZCTA holding the most ranges, the single
+\echo buildings this rule now places. One point for very many ranges
+\echo suggests a default location of ip-api rather than a building.
+\echo
+SELECT left(btrim(zip), 5) AS zip, zip_basis, count(*) AS ranges,
+       count(DISTINCT (round(lat::numeric, 3), round(lon::numeric, 3))) AS distinct_points,
+       count(*) FILTER (WHERE outcome = 'placed') AS placed,
+       round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon
+FROM ip_node_range_tbl WHERE zip_class = 'building ZIP' AND zip_basis <> 'ZCTA'
+GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 30;
 
 \echo
 \echo Distance to the nearest node of the carrier, any group. The limit is

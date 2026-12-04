@@ -73,7 +73,14 @@ class H(BaseHTTPRequestHandler):
             for lon, a in ANSWERS.items():
                 if "longitude " + lon in ln:
                     ans = a
-            out.append(head + "|" + ans)
+            if body.get("model") == "fixture-markdown":
+                out.append("| **" + head + ".** | " + " | ".join(ans.split("|")) + " |")
+            else:
+                out.append(head + "|" + ans)
+        if body.get("model") == "fixture-markdown":
+            out = ["Here are the answers:", "```", "| NUMBER | KIND | CARRIERS | REASON |"] + out + ["```"]
+        if body.get("model") == "fixture-prose":
+            out = ["I cannot determine the carriers of these buildings.", "Please consult the FCC."]
         self.send_json(200, {"choices": [{"message": {"content": chr(10).join(out)}}]})
 
 

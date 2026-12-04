@@ -436,41 +436,44 @@ elif fresh_db; then
     step "fixture, one ip-api range per step 6 outcome" geo/carrier_nodes/step6_ip_node_fixture.sql
     step "step 6, ranges to nodes" geo/carrier_nodes/step6_ip_node.sql
     step "step 6, ranges to nodes AGAIN" geo/carrier_nodes/step6_ip_node.sql
-    if grep -qE '^ +14 [|] +1 [|] +4 [|] +9$' "$log" \
+    if grep -qE '^ +16 [|] +1 [|] +4 [|] +11$' "$log" \
        && grep -qE '^ a. ip-api ZIP among them +[|] +2$' "$log" \
-       && ! grep -q 'b. ip-api ZIP not among them' "$log" \
-       && grep -qE '^ not placed, its ip-api ZIP has no ZCTA +[|] +3$' "$log" \
+       && grep -qE '^ b. ip-api ZIP not among them +[|] +2$' "$log" \
+       && grep -qE '^ not placed, its ip-api ZIP is not a building ZIP +[|] +3$' "$log" \
+       && grep -qE '^ building ZIP +[|] ZCTA +[|] +3 [|] +2$' "$log" \
+       && grep -qE '^ building ZIP +[|] TIGER address ranges +[|] +1 [|] +1$' "$log" \
+       && grep -qE '^ building ZIP +[|] Kiro knowledge +[|] +1 [|] +1$' "$log" \
+       && grep -qE '^ not a building ZIP +[|] +[|] +3 [|] +2$' "$log" \
+       && grep -qE '^ 02238 +[|] +3 [|] +3 [|]' "$log" \
+       && grep -qE '^ 10118 +[|] TIGER address ranges +[|] +1 [|] +1 [|] +1 [|]' "$log" \
+       && grep -qE '^ 10179 +[|] Kiro knowledge +[|] +1 [|] +1 [|] +1 [|]' "$log" \
        && grep -qE '^ broadband +[|] infrastructure +[|] +2 [|] +0 [|] +2 [|] +1$' "$log" \
        && grep -qE '^ c. ip-api gave no ZIP +[|] +1$' "$log" \
        && grep -qE '^ b. 1 +[|] +2$' "$log" \
-       && grep -qE '^ c. 2 to 3 +[|] +1$' "$log" \
+       && grep -qE '^ c. 2 to 3 +[|] +3$' "$log" \
        && grep -qE '^ broadband and dsl +[|] +1$' "$log" \
        && grep -qE '^ Testco Fiber +[|] Testco Holdings +[|] +900001 [|] Testco +[|] +1$' "$log" \
        && ! grep -q "Some University\|Unmapped ISP\|Some Host\|Acme" "$log" \
-       && grep -qE '^ success +[|] f +[|] +14 [|] +14$' "$log"; then
-        echo "  ok   step 6 report: scope keeps only ranges whose AS, isp and org are carriers, ZIP comparison, ZCTAs per range, both groups"
+       && grep -qE '^ success +[|] f +[|] +16 [|] +16$' "$log"; then
+        echo "  ok   step 6 report: scope keeps only ranges whose AS, isp and org are carriers, building ZIPs by ZCTA, TIGER range or knowledge, a P.O. box ZIP not placed, ZCTAs per range, both groups"
     else
         echo "  FAIL step 6 report"
         tail -40 "$log" | sed 's/^/        /'
         status=1
     fi
     step "assertions, every step 6 outcome, both groups, the nearest distance" geo/carrier_nodes/step6_ip_node_assert.sql
-    P -q -c "CREATE TABLE headend_node_member_tbl (node_id integer, provider_id integer, merge_group text, member_kind text, member_id text)" \
-         -c "INSERT INTO headend_node_member_tbl VALUES (6, 900002, 'broadband', 'device', '10.0.9.1'), (2, 900001, 'broadband', 'device', '10.0.9.2')" \
-         -c "CREATE TABLE node_ipapi_tbl (node_ip inet PRIMARY KEY, status text NOT NULL, zip text, lat double precision, lon double precision)" \
-         -c "INSERT INTO node_ipapi_tbl VALUES ('10.0.9.1', 'success', '60601', 41.88, -87.63), ('10.0.9.2', 'success', '60601', 41.88, -87.63)" >/dev/null 2>&1
     for pass in first again; do
         P -P pager=off -f geo/carrier_nodes/node_role_measure.sql >"$log" 2>&1
         if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
            && grep -qE '^ broadband +[|] infrastructure +[|] +2 [|] +0 [|] +0 [|] +2 [|] +2 [|] +2$' "$log" \
-           && grep -qE '^ broadband +[|] customer proximate +[|] +2 [|] +0 [|] +2 [|] +1 [|]' "$log" \
+           && grep -qE '^ broadband +[|] customer proximate +[|] +2 [|] +0 [|] +4 [|] +1 [|]' "$log" \
            && grep -qE '^ broadband +[|] +2 [|] +1 [|] +1 [|] +155.5$' "$log" \
            && grep -qE '^ broadband +[|] +0$' "$log" \
            && grep -qE '^ +3 [|] +900001 [|] Testco +[|] broadband +[|] +1 [|] +1 [|] +1 [|]' "$log" \
            && grep -qE '^ +4 [|] +900001 [|] Testco +[|] broadband +[|] +1 [|] +1 [|] +0 [|]' "$log" \
-           && grep -qE '^ broadband +[|] +1 [|] +1 [|] +0$' "$log" \
+           && ! grep -q "RULING 1" "$log" \
            && grep -q "NODE ROLE MEASURE DONE" "$log"; then
-            echo "  ok   node role measure, $pass run: infrastructure by ranges alone, one tract moving to the next node, one left unplaced, a device-only node counted for ruling 1"
+            echo "  ok   node role measure, $pass run: infrastructure by ranges alone, one tract moving to the next node, one left unplaced"
         else
             echo "  FAIL node role measure, $pass run"
             grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
@@ -478,7 +481,6 @@ elif fresh_db; then
             status=1
         fi
     done
-    P -q -c "DROP TABLE headend_node_member_tbl" -c "DROP TABLE node_ipapi_tbl" >/dev/null 2>&1
     P -q -c "INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis) VALUES (7, 900001, 'broadband', 39.0, -104.0884, 'devices'), (8, 900001, 'broadband', 39.0, -103.7653, 'devices'), (9, 900001, 'broadband', 39.0, -103.70, 'devices'), (10, 900002, 'broadband', 39.0, -99.9826, 'devices')" \
          -c "INSERT INTO node_zcta_tbl (node_id, provider_id, merge_group, zcta, technologies, tracts) VALUES (8, 900001, 'broadband', '80001', '{50}', 1), (9, 900001, 'broadband', '80001', '{50}', 1)" \
          -c "INSERT INTO ip_node_tbl (network, provider_id, merge_group, node_id, km) VALUES ('10.2.0.0/24', 900001, 'broadband', 7, 0.1), ('10.2.1.0/24', 900001, 'broadband', 7, 0.2)" >/dev/null 2>&1
@@ -508,7 +510,7 @@ elif fresh_db; then
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "these tables exist and were not built by step6_ip_node.sql: ip_node_tbl. NOTHING WAS DROPPED" "$log" \
        && [ "$(P -At -c "SELECT x FROM ip_node_tbl")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 9 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 11 ]; then
         echo "  ok   step 6, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL step 6, a table of the same name it did not build"
@@ -519,7 +521,7 @@ elif fresh_db; then
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "1 networks appear more than once among the fixed ranges with a location" "$log" \
        && [ "$(P -At -c "SELECT to_regclass('ip_node_tbl') IS NULL")" = t ] \
-       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 9 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 11 ]; then
         echo "  ok   step 6, a network twice in the probe table: stops, and builds nothing"
     else
         echo "  FAIL step 6, a network twice in the probe table"
@@ -850,7 +852,7 @@ if fresh_db; then
         env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
             NOMINATIM_URL=http://127.0.0.1:18771 NOMINATIM_PAUSE=0.01 NOMINATIM_RETRY_SLEEP=0.01 \
             OPERATOR_NOMINATIM_CSV="$opd/nom.csv" OPERATOR_LLM_CSV="$opd/llm.csv" \
-            OPERATOR_ANSWERS_CSV="$opd/answers.csv" OPERATOR_PENDING_PROMPT="$opd/pending.txt" \
+            OPERATOR_ANSWERS_CSV="$opd/answers.csv" OPERATOR_PENDING_PROMPT="$opd/pending.txt" OPERATOR_LLM_REPLIES="$opd/replies.txt" \
             LLM_RETRY_SLEEP=0.01 LLM_CHUNK_PAUSE=0 GEMINI_API_KEY= GOOGLE_API_KEY= GEMINI_KEY= GOOGLE_GENAI_API_KEY= GOOGLE_AI_API_KEY= GOOGLE_GEMINI_API_KEY= GENAI_API_KEY= GROQ_API_KEY= OPENROUTER_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= LLM_MODELS= LLM_ENV_FILE="$opd/none.env" \
             "$@" python3 geo/carrier_nodes/osm_exchange_operator.py --chunk 3 $OPX 2>&1
     }
@@ -930,6 +932,28 @@ if fresh_db; then
     else
         echo "  FAIL operator, a model failing with 503"
         echo "$out" | tail -30 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(run_op OPERATOR_LLM_CSV="$opd/llm_md.csv" LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=fixture-markdown)
+    if echo "$out" | grep -q "^OSM OPERATOR DONE: 9 buildings, 3 attributed to 4 building and carrier pairs$" \
+       && [ "$(P -At -c "$opq")" = "a204:1:10:llm, bdc filer checked,a204:3:10:llm, bdc filer checked,a211:4:10:nominatim tags,w101:3:10:nominatim tags" ] \
+       && [ "$(P -At -c "$oc")" = "a=2,b=1,c=1,d=3,e=2" ] && [ ! -e "$opd/replies.txt" ]; then
+        echo "  ok   operator, a reply in a markdown table inside a code fence: every line read, same attributions"
+    else
+        echo "  FAIL operator, a reply in markdown"
+        echo "$out" | tail -12 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(run_op OPERATOR_LLM_CSV="$opd/llm_prose.csv" LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=fixture-prose LLM_MODELS=)
+    if echo "$out" | grep -q "^OSM OPERATOR NOT DONE: 0 Nominatim lookups and 7 LLM answers failed" \
+       && echo "$out" | grep -q "^  LLM: the reply answered 0 of 3 buildings in the expected form; it is saved in $opd/replies.txt. Its first lines:$" \
+       && echo "$out" | grep -q "^    | I cannot determine the carriers of these buildings.$" \
+       && [ "$(grep -c '^=== .* openai:fixture-prose, 0 of [0-9] buildings parsed$' "$opd/replies.txt")" = 3 ] \
+       && [ "$(grep -c '^Please consult the FCC.$' "$opd/replies.txt")" = 3 ]; then
+        echo "  ok   operator, a reply in prose: the failure says so, shows its first lines and saves every reply whole"
+    else
+        echo "  FAIL operator, a reply in prose"
+        echo "$out" | tail -12 | sed 's/^/        /'
         status=1
     fi
     printf 'osm_id,status,answer,reason,answered_by\n' > "$opd/answers.csv"
@@ -1283,14 +1307,15 @@ if fresh_db; then
     fi
     P -q -c "DROP TABLE asn_bdc_brand_map_tbl" \
          -c "CREATE TABLE asn_bdc_brand_map_tbl (asn bigint NOT NULL, decision text NOT NULL, bdc_brand_name text, bdc_provider_id integer, note text, approved_at timestamptz NOT NULL DEFAULT now())" \
-         -c "INSERT INTO asn_bdc_brand_map_tbl (asn, decision, bdc_brand_name, bdc_provider_id, note) VALUES (396982, 'brand', 'Google Fiber', 7, 'name pairing'), (396982, 'brand', 'Webpass', 8, 'name pairing'), (16591, 'brand', 'Google Fiber', 7, 'real'), (20190, 'not_a_carrier', NULL, NULL, 'flowers')" >/dev/null
+         -c "INSERT INTO asn_bdc_brand_map_tbl (asn, decision, bdc_brand_name, bdc_provider_id, note) VALUES (396982, 'brand', 'Google Fiber', 7, 'name pairing'), (396982, 'brand', 'Webpass', 8, 'name pairing'), (16591, 'brand', 'Google Fiber', 7, 'real'), (15169, 'brand', 'Google Fiber', 7, 'name pairing'), (20190, 'not_a_carrier', NULL, NULL, 'flowers')" >/dev/null
     for pass in first again; do
         out=$(P -f geo/carrier_nodes/asn_measured_rulings.sql 2>&1)
         if echo "$out" | grep -q "^ASN MEASURED RULINGS DONE$" \
-           && [ "$(P -At -c "$mapq")" = "16591:brand:Google Fiber,20190:not_a_carrier:,396982:not_a_carrier:" ] \
-           && [ "$(P -At -c "SELECT string_agg(asn || ':' || bdc_brand_name || ':' || note, ',' ORDER BY bdc_brand_name) FROM asn_measured_ruling_removed_tbl")" = "396982:Google Fiber:name pairing,396982:Webpass:name pairing" ] \
+           && [ "$(P -At -c "$mapq WHERE asn IN (16591, 20190, 396982, 15169)")" = "15169:not_a_carrier:,16591:brand:Google Fiber,20190:not_a_carrier:,396982:not_a_carrier:" ] \
+           && [ "$(P -At -c "SELECT count(*) FILTER (WHERE decision = 'not_a_carrier') || '/' || count(*) FILTER (WHERE decision = 'brand') FROM asn_bdc_brand_map_tbl")" = "16/1" ] \
+           && [ "$(P -At -c "SELECT string_agg(asn || ':' || bdc_brand_name || ':' || note, ',' ORDER BY asn, bdc_brand_name) FROM asn_measured_ruling_removed_tbl")" = "15169:Google Fiber:name pairing,396982:Google Fiber:name pairing,396982:Webpass:name pairing" ] \
            && echo "$out" | grep -qE "^ +16591 \| Google Fiber +\| +7$"; then
-            echo "  ok   measured rulings, $pass run: AS396982 brand rows backed up then replaced by not_a_carrier, Google Fiber AS16591 and other rulings untouched, the rest of the brand listed"
+            echo "  ok   measured rulings, $pass run: the Google ASNs other than AS16591 backed up then replaced by not_a_carrier, Google Fiber AS16591 and other rulings untouched, the rest of the brand listed"
         else
             echo "  FAIL measured rulings, $pass run"
             echo "$out" | tail -25 | sed 's/^/        /'
@@ -1303,7 +1328,7 @@ if fresh_db; then
          -c "INSERT INTO asn_bdc_brand_map_tbl (asn, decision, bdc_brand_name, bdc_provider_id) VALUES (396982, 'brand', 'Google Fiber', 7)" >/dev/null
     out=$(P -f geo/carrier_nodes/asn_measured_rulings.sql 2>&1)
     if echo "$out" | grep -q "asn_measured_ruling_removed_tbl exists and was not built by asn_measured_rulings.sql. NOTHING WAS CHANGED." \
-       && [ "$(P -At -c "$mapq")" = "16591:brand:Google Fiber,20190:not_a_carrier:,396982:brand:Google Fiber,396982:not_a_carrier:" ]; then
+       && [ "$(P -At -c "$mapq WHERE asn IN (16591, 20190, 396982)")" = "16591:brand:Google Fiber,20190:not_a_carrier:,396982:brand:Google Fiber,396982:not_a_carrier:" ]; then
         echo "  ok   measured rulings, a backup table of the same name it did not build: stops, changes nothing"
     else
         echo "  FAIL measured rulings, a backup table it did not build"
@@ -1319,7 +1344,7 @@ rm -f "$log"
 echo
 echo "rerun_from_operator.sh"
 rdir=$(mktemp -d)
-printf '#!/bin/sh\necho "ran $*" >> "%s/calls"\ncase "$*" in *"$FAIL_AT"*) echo "fake NOT DONE"; exit 1 ;; esac\necho "fake DONE"\n' "$rdir" > "$rdir/py"
+printf '#!/bin/sh\necho "ran $*" >> "%s/calls"\ncase "$*" in *"$FAIL_AT"*) echo "fake NOT DONE ${PEND_LINE-}"; exit 1 ;; esac\necho "fake DONE"\n' "$rdir" > "$rdir/py"
 printf '#!/bin/sh\necho "psql $*" >> "%s/calls"\ncase "$*" in *"$FAIL_AT"*) exit 3 ;; esac\n' "$rdir" > "$rdir/psql"
 chmod +x "$rdir/py" "$rdir/psql"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=osm_exchange_addr_llm.py sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
@@ -1330,6 +1355,18 @@ if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 4, building ad
     echo "  ok   rerun, a step that fails: stops there with its exit code, later steps not run"
 else
     echo "  FAIL rerun, a step that fails"
+    echo "$out" | tail -8 | sed 's/^/        /'
+    status=1
+fi
+rm -f "$rdir/calls"
+printf '1. OSM id w1. Latitude 42.3650000\n' > "$rdir/x_pending_prompt.txt"
+out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=osm_exchange_operator.py PEND_LINE="or send the 1 buildings in $rdir/x_pending_prompt.txt to Kiro" sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
+if echo "$out" | grep -q "^RERUN STOPPED at step 2, exchange building carriers" \
+   && echo "$out" | grep -q "^THE BUILDINGS NO MODEL ANSWERED, from $rdir/x_pending_prompt.txt.$" \
+   && echo "$out" | grep -q "^1. OSM id w1. Latitude 42.3650000$"; then
+    echo "  ok   rerun, the operator leaving buildings unanswered: stops and prints the pending prompt to paste"
+else
+    echo "  FAIL rerun, the operator leaving buildings unanswered"
     echo "$out" | tail -8 | sed 's/^/        /'
     status=1
 fi
@@ -1351,7 +1388,7 @@ order=$(grep 'carrier_nodes/' "$rdir/calls" | sed -e 's/.*carrier_nodes.//' -e '
 if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 9 completed.$" \
    && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql," ] \
    && grep -q "osm_exchange_operator.py --chunk 50" "$rdir/calls" && grep -q "carrier_node_merge.py --devices all" "$rdir/calls" \
-   && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ] && [ "$(grep -c "WHERE zip_class = 'no ZCTA'" "$rdir/calls")" = 1 ]; then
+   && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ] && grep -q "ranges_not_building_zip" "$rdir/calls"; then
     echo "  ok   rerun, every step succeeding: all 9 in order with --chunk 50 and --devices all, then the Bent Street query"
 else
     echo "  FAIL rerun, every step succeeding"
