@@ -324,6 +324,12 @@ def parse(text, count):
             ans = ("unknown", "", llm.one_line(" ".join(parts[2:]))[:200])
         elif kind == "CARRIERS" and len(parts) >= 3 and parts[2]:
             ans = ("carriers", llm.one_line(parts[2])[:300], llm.one_line(" ".join(parts[3:]))[:200])
+        elif kind not in ("CARRIERS", "KIND", "") and parts[1]:
+            # Gemini, 2026-12-04, dropped the keyword: 1|Brightspeed|reason.
+            # A second field that is no keyword is read as the carriers; the
+            # BDC filer check that follows still rejects any name that files
+            # nothing around the building.
+            ans = ("carriers", llm.one_line(parts[1])[:300], llm.one_line(" ".join(parts[2:]))[:200])
         else:
             continue
         if n in seen:

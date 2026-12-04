@@ -73,7 +73,9 @@ class H(BaseHTTPRequestHandler):
             for lon, a in ANSWERS.items():
                 if "longitude " + lon in ln:
                     ans = a
-            if body.get("model") == "fixture-markdown":
+            if body.get("model") == "fixture-nokeyword":
+                out.append(head + "|" + (ans[len("CARRIERS|"):] if ans.startswith("CARRIERS|") else ans))
+            elif body.get("model") == "fixture-markdown":
                 out.append("| **" + head + ".** | " + " | ".join(ans.split("|")) + " |")
             else:
                 out.append(head + "|" + ans)

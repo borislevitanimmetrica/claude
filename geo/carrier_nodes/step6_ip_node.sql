@@ -424,18 +424,19 @@ FROM (SELECT isp, org, coalesce(provider_id, carriers[1]) AS pid, count(*) AS ra
       FROM ip_node_range_tbl GROUP BY 1, 2, 3) k
 ORDER BY k.ranges DESC, k.isp, k.org LIMIT 20;
 
-SELECT to_regclass('node_zcta_tbl') IS NOT NULL AS has_zctas \gset
+SELECT to_regclass('node_zip_tbl') IS NOT NULL AS has_zctas \gset
 \if :has_zctas
 \echo
 \echo ===========================================================
 \echo PLACED RANGES AND THE ZIP CODES THEIR NODES SERVE, from step 7.
 \echo ===========================================================
 \echo
-\echo How many ZCTAs a placed range targets, over all its nodes.
+\echo How many ZIPs, ZCTAs and building ZIPs, a placed range targets, over
+\echo all its nodes.
 \echo
 WITH t AS (
-    SELECT i.network, count(DISTINCT z.zcta) AS zctas
-    FROM ip_node_tbl i LEFT JOIN node_zcta_tbl z ON z.node_id = i.node_id
+    SELECT i.network, count(DISTINCT z.zip) AS zctas
+    FROM ip_node_tbl i LEFT JOIN node_zip_tbl z ON z.node_id = i.node_id
     GROUP BY i.network)
 SELECT CASE WHEN zctas = 0 THEN 'a. none, its nodes serve no tract'
             WHEN zctas = 1 THEN 'b. 1' WHEN zctas <= 3 THEN 'c. 2 to 3'
@@ -450,10 +451,10 @@ FROM t GROUP BY 1 ORDER BY 1;
 \echo
 WITH t AS (
     SELECT r.network, r.zip,
-           bool_or(z.zcta = left(r.zip, 5)) AS hit, count(z.zcta) AS zctas
+           bool_or(z.zip = left(r.zip, 5)) AS hit, count(z.zip) AS zctas
     FROM ip_node_range_tbl r
     JOIN ip_node_tbl i ON i.network = r.network
-    LEFT JOIN node_zcta_tbl z ON z.node_id = i.node_id
+    LEFT JOIN node_zip_tbl z ON z.node_id = i.node_id
     WHERE r.outcome = 'placed'
     GROUP BY r.network, r.zip)
 SELECT CASE WHEN zctas = 0 THEN 'd. its nodes serve no ZCTA'
@@ -464,5 +465,5 @@ SELECT CASE WHEN zctas = 0 THEN 'd. its nodes serve no ZCTA'
 FROM t GROUP BY 1 ORDER BY 1;
 \else
 \echo
-\echo node_zcta_tbl is absent, so the ZIP codes are not reported. Run step 7.
+\echo node_zip_tbl is absent, so the ZIP codes are not reported. Run step 7.
 \endif

@@ -245,8 +245,26 @@ section uses only columns already proven to exist by a successful run.
   cannot tell P.O. box ZIPs: 02238 has 17 establishments, 83701 has 50.
   Measured limit: 9 of 54 P.O. box ZIPs named from memory are on 1 to 16
   TIGER ranges, so such a ZIP can pass. A range with no ZIP is placed.
-- Step 7 still emits ZCTAs only, so a single-building ZIP with no ZCTA
-  (10118) is never output as a served ZIP. Not yet fixed.
+- Step 7 (boris 2026-12-04, "Build it") writes node_zip_tbl: the node's
+  ZCTAs plus the building ZIPs with no ZCTA whose TIGER 2025 address ranges
+  lie in a tract assigned to the node (zip_building_tract_2025.sql: 4,209
+  ZIPs, 6,039 ZIP and tract pairs, from 88,145 side points placed in
+  TIGER 2025 tract polygons, none missed). node_zcta_tbl is unchanged.
+  TIGER 2025 tracts for Connecticut use the 2022 planning-region county
+  codes; step 7 reports building ZIPs in tracts tract_zcta_tbl lacks.
+- Sources beyond OSM and ITDK (boris 2026-12-04, "Start"): the FCC
+  incumbent C-band earth station list, DA 25-960 of 2025-11-14, a PDF with
+  licensee, site address and coordinates of 10,337 antennas; cable
+  headends receive video by satellite. fcc_earth_station_attr.py matches
+  licensees to carriers filing 10/40/50 in the site cell or ring and
+  carrier_node_inputs.sql adds them as buildings, attribution
+  'fcc earth station'. Charter/Spectrum hardly appears in it (4 sites).
+- Exchange buildings w1125688456 (224 4th St, Vienna MO) and w1127908634
+  (OSM: 201 Main St, Carbondale KS): boris credits both to AT&T and
+  Brightspeed. co-buildings.com lists both offices as AT&T/Southwestern
+  Bell remotes (VINNMOGARS5, TPKAKSCARS1). boris: there is no 201 Main St
+  in Carbondale; 207 Main may be an unattended wire closet (unverified).
+  OSM user swimdb tagged 201 in 2023; the node uses the OSM coordinate.
 - boris ruling 3, 2026-12-03: a node is infrastructure only when 100 pct of
   the ranges near it (those with a ZIP) are at ZIPs with no ZCTA. Written to
   node_role_tbl by step 6, from ranges alone. Ruling 1, boris: device

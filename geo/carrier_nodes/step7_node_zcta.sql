@@ -16,11 +16,26 @@
 -- A ZCTA can be in the sets of several nodes of one carrier, because step 5
 -- assigns per tract and one ZCTA spans several tracts. The report counts it.
 --
--- A ZCTA is the Census approximation of a ZIP Code. ZIP Codes with no ZCTA,
--- PO box and single-building ZIPs among them, get no node here.
+-- A ZCTA is the Census approximation of a ZIP Code. Building ZIPs with no
+-- ZCTA, boris 2026-12-04, "Build it": a single-building ZIP such as 10118
+-- has no ZCTA but sits on TIGER address ranges, and zip_building_tract_2025.sql
+-- gives the tracts those ranges lie in. A node serves such a ZIP when a
+-- tract assigned to it in step 5 holds one of its range points. So:
+--
+--   node_zip_tbl    one row per node and ZIP it serves: every row of
+--                   node_zcta_tbl as zip_kind 'ZCTA', and the building ZIPs
+--                   with no ZCTA as zip_kind 'building ZIP'. This is the
+--                   ZIP set of a node; node_zcta_tbl is kept as it was for
+--                   the files that read ZCTAs.
+--
+-- P.O. box ZIPs are on no address range, so they are on neither list. The
+-- few single-building ZIPs on no TIGER range (zip_building_knowledge.sql)
+-- have no tract and get no node; the report counts them.
 -- ---------------------------------------------------------------------------
 
 \set ON_ERROR_STOP on
+\ir zip_building_tract_2025.sql
+\ir zip_building_knowledge.sql
 
 DO $precheck$
 DECLARE missing text;
@@ -43,6 +58,11 @@ BEGIN
        AND coalesce(obj_description(to_regclass('node_zcta_tbl'), 'pg_class'), '')
            NOT LIKE '%Built by step7_node_zcta.sql.%' THEN
         RAISE EXCEPTION 'node_zcta_tbl exists and was not built by step7_node_zcta.sql. NOTHING WAS DROPPED.';
+    END IF;
+    IF to_regclass('node_zip_tbl') IS NOT NULL
+       AND coalesce(obj_description(to_regclass('node_zip_tbl'), 'pg_class'), '')
+           NOT LIKE '%Built by step7_node_zcta.sql.%' THEN
+        RAISE EXCEPTION 'node_zip_tbl exists and was not built by step7_node_zcta.sql. NOTHING WAS DROPPED.';
     END IF;
     IF EXISTS (SELECT 1 FROM step5_node_site_tbl s
                WHERE s.node_id IS NOT NULL
@@ -68,8 +88,48 @@ ALTER TABLE node_zcta_tbl ADD PRIMARY KEY (node_id, zcta);
 CREATE INDEX node_zcta_zcta_ix ON node_zcta_tbl (zcta);
 COMMENT ON TABLE node_zcta_tbl IS
 'The set of ZCTAs each headend or CO node serves: every ZCTA a tract assigned to the node in step 5 has land in. No shares. Built by step7_node_zcta.sql.';
+DROP TABLE IF EXISTS node_zip_tbl;
+CREATE TABLE node_zip_tbl AS
+SELECT node_id, provider_id, merge_group, zcta AS zip, 'ZCTA'::text AS zip_kind, technologies, tracts
+FROM node_zcta_tbl
+UNION ALL
+SELECT s.node_id, n.provider_id, n.merge_group, b.zip, 'building ZIP',
+       array_agg(DISTINCT s.technology ORDER BY s.technology),
+       count(DISTINCT s.tract_geoid)::integer
+FROM step5_node_site_tbl s
+JOIN headend_node_tbl n ON n.node_id = s.node_id
+JOIN zip_building_tract_tmp b ON b.tract_geoid = s.tract_geoid
+WHERE s.node_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM tract_zcta_tbl z WHERE z.zcta = b.zip)
+GROUP BY s.node_id, n.provider_id, n.merge_group, b.zip;
+ALTER TABLE node_zip_tbl ADD PRIMARY KEY (node_id, zip);
+CREATE INDEX node_zip_zip_ix ON node_zip_tbl (zip);
+COMMENT ON TABLE node_zip_tbl IS
+'The set of ZIP codes each headend or CO node serves: its ZCTAs from node_zcta_tbl, and the building ZIPs with no ZCTA whose TIGER address ranges lie in a tract assigned to the node in step 5 (zip_kind). No shares. Built by step7_node_zcta.sql.';
 COMMIT;
 ANALYZE node_zcta_tbl;
+ANALYZE node_zip_tbl;
+
+\echo
+\echo ===========================================================
+\echo BUILDING ZIPS WITH NO ZCTA, served through their tracts.
+\echo ===========================================================
+\echo
+SELECT (SELECT count(DISTINCT zip) FROM zip_building_tract_tmp) AS building_zips_located,
+       (SELECT count(DISTINCT b.zip) FROM zip_building_tract_tmp b
+        WHERE NOT EXISTS (SELECT 1 FROM tract_zcta_tbl t WHERE t.tract_geoid = b.tract_geoid)) AS in_a_tract_unknown_here,
+       (SELECT count(DISTINCT zip) FROM node_zip_tbl WHERE zip_kind = 'building ZIP') AS served_by_a_node,
+       (SELECT count(*) FROM node_zip_tbl WHERE zip_kind = 'building ZIP') AS node_rows,
+       (SELECT count(*) FROM zip_building_knowledge_tmp k
+        WHERE NOT EXISTS (SELECT 1 FROM zip_building_tract_tmp b WHERE b.zip = k.zip)) AS known_buildings_without_a_tract;
+
+\echo
+\echo The 20 building ZIPs served by the most nodes, with their carriers.
+\echo
+SELECT zip, count(*) AS nodes, count(DISTINCT provider_id) AS carriers,
+       string_agg(DISTINCT merge_group, ', ') AS groups
+FROM node_zip_tbl WHERE zip_kind = 'building ZIP'
+GROUP BY zip ORDER BY 2 DESC, 1 LIMIT 20;
 
 \echo
 \echo ===========================================================
@@ -77,6 +137,7 @@ ANALYZE node_zcta_tbl;
 \echo ===========================================================
 \echo
 SELECT count(DISTINCT node_id) AS nodes_with_zctas,
+       (SELECT count(DISTINCT node_id) FROM node_zip_tbl) AS nodes_with_zips,
        (SELECT count(DISTINCT node_id) FROM step5_node_site_tbl WHERE node_id IS NOT NULL) AS nodes_used_by_step5,
        count(DISTINCT zcta) AS zctas,
        count(DISTINCT (provider_id, zcta)) AS carrier_zctas,

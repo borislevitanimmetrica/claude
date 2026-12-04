@@ -10,19 +10,21 @@
 #
 # THE STEPS, in order. Each must succeed before the next starts.
 #
-#   0. asn_measured_rulings.sql, the per-ASN rulings settled by measurement,
+#   1. asn_measured_rulings.sql, the per-ASN rulings settled by measurement,
 #      AS396982 Google Cloud out of scope. Safe to repeat.
-#   1. osm_exchange_operator.py --chunk 50
+#   2. osm_exchange_operator.py --chunk 50
 #      OSM tags, BDC, Nominatim, then the LLM chain for what is left.
 #      It ends NOT DONE, and so does this, when buildings need the LLM and
 #      no model is configured.
-#   2. osm_exchange_addr_fill.py
-#   3. osm_exchange_addr_llm.py
-#   4. carrier_node_merge.py --devices all
-#   5. step4_node.sql
-#   6. step5_node_assign.py
-#   7. step7_node_zcta.sql
-#   8. step6_ip_node.sql
+#   3. osm_exchange_addr_fill.py
+#   4. osm_exchange_addr_llm.py
+#   5. fcc_earth_station_attr.py, the FCC C-band earth station sites of
+#      the carriers, which carrier_node_inputs.sql adds to the buildings
+#   6. carrier_node_merge.py --devices all
+#   7. step4_node.sql
+#   8. step5_node_assign.py
+#   9. step7_node_zcta.sql
+#   10. step6_ip_node.sql
 #   then the Bent Street nodes and their roles. Step 6 itself reports the
 #   ZIPs that are not building ZIPs, which it does not place (ruling 2).
 #
@@ -56,6 +58,10 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 LOGDIR=${LOGDIR:-/home/boris/geo/logs}
 PY=${PY:-python3}
+H3PY=${H3PY:-/home/boris/geo/venv/bin/python3}
+if [ ! -x "$H3PY" ]; then
+    H3PY=$PY
+fi
 mkdir -p "$LOGDIR" || exit 1
 
 step=0
@@ -66,7 +72,7 @@ run() {
     log="$LOGDIR/rerun_${step}.log"
     rcfile="$LOGDIR/rerun_${step}.rc"
     echo
-    echo "=== STEP $step of 9: $label"
+    echo "=== STEP $step of 10: $label"
     echo "    log: $log"
     t0=$(date +%s)
     { "$@" 2>&1; echo $? > "$rcfile"; } | tee "$log"
@@ -103,6 +109,7 @@ run "per-ASN rulings settled by measurement" psql_file "$HERE/asn_measured_rulin
 run "exchange building carriers: OSM, BDC, Nominatim, LLM" "$PY" -u "$HERE/osm_exchange_operator.py" --chunk 50
 run "building addresses from OSM and Nominatim" "$PY" -u "$HERE/osm_exchange_addr_fill.py"
 run "building addresses the LLM fills" "$PY" -u "$HERE/osm_exchange_addr_llm.py"
+run "FCC C-band earth stations as headend buildings" "$H3PY" -u "$HERE/fcc_earth_station_attr.py"
 run "merge buildings and devices into nodes" "$PY" -u "$HERE/carrier_node_merge.py" --devices all
 run "step 4, tracts to nodes" psql_file "$HERE/step4_node.sql"
 run "step 5, node assignment" "$PY" -u "$HERE/step5_node_assign.py"
@@ -127,4 +134,4 @@ GROUP BY n.node_id, n.provider_id, n.brands, n.merge_group, n.basis, n.street_li
 ORDER BY n.provider_id, n.merge_group"
 
 echo
-echo "RERUN DONE: steps 1 to 9 completed."
+echo "RERUN DONE: steps 1 to 10 completed."

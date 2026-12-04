@@ -436,3 +436,17 @@ CREATE TABLE IF NOT EXISTS block_zip_tbl (
 -- needed for the H3 coverage build: its own tables are created by the file,
 -- and its index precondition is created by its fixture so the precheck that
 -- requires it is exercised rather than bypassed.
+
+-- The FCC earth station tables carrier_node_inputs.sql requires, empty, with
+-- the comment fcc_earth_station_attr.py writes, so the merge suites run
+-- without them; suite 12 builds them for real.
+CREATE TABLE fcc_earth_station_site_tbl (
+    site_id text PRIMARY KEY, applicant text NOT NULL, callsigns text NOT NULL, antennas integer NOT NULL,
+    lat double precision NOT NULL, lon double precision NOT NULL, state text, zip text, site_text text,
+    outcome text NOT NULL, filers_around text);
+CREATE TABLE fcc_earth_station_attr_tbl (
+    site_id text NOT NULL REFERENCES fcc_earth_station_site_tbl (site_id), provider_id integer NOT NULL,
+    technology smallint NOT NULL, ring smallint NOT NULL, evidence text NOT NULL,
+    PRIMARY KEY (site_id, provider_id, technology));
+COMMENT ON TABLE fcc_earth_station_site_tbl IS 'validation baseline, empty. Built by fcc_earth_station_attr.py.';
+COMMENT ON TABLE fcc_earth_station_attr_tbl IS 'validation baseline, empty. Built by fcc_earth_station_attr.py.';

@@ -87,6 +87,12 @@ BEGIN
     IF missing IS NOT NULL THEN
         RAISE EXCEPTION 'these columns are missing: %. Nothing was built.', missing;
     END IF;
+    SELECT string_agg(v.t, ', ') INTO missing
+    FROM (VALUES ('fcc_earth_station_site_tbl'), ('fcc_earth_station_attr_tbl')) AS v(t)
+    WHERE coalesce(obj_description(to_regclass(v.t), 'pg_class'), '') NOT LIKE '%Built by fcc_earth_station_attr.py.%';
+    IF missing IS NOT NULL THEN
+        RAISE EXCEPTION 'these are missing or were not built by fcc_earth_station_attr.py: %. Run python3 /home/boris/geo/src/claude/geo/carrier_nodes/fcc_earth_station_attr.py first. Nothing was built.', missing;
+    END IF;
     RAISE NOTICE 'precheck passed';
 END
 $precheck$;
@@ -219,7 +225,10 @@ DROP TABLE IF EXISTS headend_node_building_tbl;
 -- The second branch adds the buildings attributed by the single BDC DSL
 -- filer around them, for technology 10 only (fix 2). The third adds those
 -- osm_exchange_operator.py attributed from Nominatim tags or an LLM, with
--- the technologies the carrier files around them.
+-- the technologies the carrier files around them. The fourth adds the FCC
+-- C-band earth station sites fcc_earth_station_attr.py attributed: a cable
+-- headend's satellite dishes, at their registered coordinates, under the
+-- site id es:CALLSIGN@LAT,LON, with no street address.
 CREATE TABLE headend_node_building_tbl AS
 WITH f AS (
     SELECT osm_id, min(nullif(btrim(locality), '')) AS locality
@@ -250,16 +259,23 @@ op AS (
     WHERE t.attribution IN ('bdc broadband filer', 'nominatim tags', 'llm') AND t.technology IN (10, 40, 50)
       AND NOT EXISTS (SELECT 1 FROM named n WHERE n.osm_id = t.osm_id
                                               AND n.provider_id = t.provider_id
-                                              AND n.technology = t.technology))
+                                              AND n.technology = t.technology)),
+es AS (
+    SELECT a.site_id AS osm_id, a.provider_id,
+           coalesce((SELECT min(b.brand_name) FROM brand_tech_tbl b WHERE b.provider_id = a.provider_id
+                     AND b.technology = a.technology), 'provider ' || a.provider_id) AS brand_name,
+           a.technology, s.lat, s.lon, 'fcc earth station'::text AS attribution
+    FROM fcc_earth_station_attr_tbl a
+    JOIN fcc_earth_station_site_tbl s ON s.site_id = a.site_id)
 SELECT u.osm_id, u.provider_id, u.brand_name, u.technology, u.lat, u.lon, u.attribution,
        a.source AS addr_source, a.street_line, a.locality, a.state, a.postcode,
        coalesce(nullif(btrim(a.locality), ''), f.locality) AS match_city
-FROM (SELECT * FROM named UNION ALL SELECT * FROM bdc UNION ALL SELECT * FROM op) u
+FROM (SELECT * FROM named UNION ALL SELECT * FROM bdc UNION ALL SELECT * FROM op UNION ALL SELECT * FROM es) u
 LEFT JOIN osm_building_addr_tbl a ON a.osm_id = u.osm_id
 LEFT JOIN f ON f.osm_id = u.osm_id;
 
 COMMENT ON TABLE headend_node_building_tbl IS
-'One row per OSM exchange building, carrier, brand and wireline technology: as provider_tech_site_osm_tbl holds them, plus those attributed for DSL by the single BDC DSL filer around them; with the street address from osm_building_addr_tbl and match_city for city-centroid matching. Built by carrier_node_inputs.sql.';
+'One row per OSM exchange building, carrier, brand and wireline technology: as provider_tech_site_osm_tbl holds them, plus those attributed for DSL by the single BDC DSL filer around them, by the BDC broadband filers, Nominatim tags or an LLM, and FCC C-band earth station sites of the carriers; with the street address from osm_building_addr_tbl and match_city for city-centroid matching. Built by carrier_node_inputs.sql.';
 COMMIT;
 
 \echo

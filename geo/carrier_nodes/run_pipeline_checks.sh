@@ -422,6 +422,23 @@ elif fresh_db; then
         grep ERROR "$log" | head -3 | sed 's/^/        /'
         status=1
     fi
+    zq="SELECT string_agg(node_id || ':' || zip || ':' || zip_kind || ':' || tracts, ',' ORDER BY node_id, zip) FROM node_zip_tbl"
+    P -q -c "INSERT INTO step5_node_site_tbl (provider_id, technology, tract_geoid, merge_group, node_id, basis) VALUES (900001, 50, '36061007600', 'broadband', 2, 'nearest connected node'), (900001, 50, '36061010900', 'broadband', 2, 'nearest connected node')" >/dev/null 2>&1
+    for pass in first again; do
+        P -f geo/carrier_nodes/step7_node_zcta.sql >"$log" 2>&1
+        if ! grep -q "ERROR" "$log" \
+           && [ "$(P -At -c "$zq")" = "1:80009:ZCTA:2,2:10118:building ZIP:1,2:10122:building ZIP:1,2:10123:building ZIP:1,2:80001:ZCTA:1,2:80002:ZCTA:1,2:80009:ZCTA:2,3:80009:ZCTA:1,4:80009:ZCTA:1" ] \
+           && [ "$(P -At -c "SELECT count(*) FROM node_zcta_tbl WHERE zcta IN ('10118', '10122', '10123')")" = 0 ] \
+           && grep -qE '^ 10118 +[|] +1 [|] +1 [|] broadband$' "$log"; then
+            echo "  ok   step 7, $pass run: a node whose tracts hold the Empire State Building and 450 7th Avenue serves 10118, and 10122 and 10123 which share a tract, as building ZIPs; node_zcta_tbl unchanged"
+        else
+            echo "  FAIL step 7, building ZIPs, $pass run: got $(P -At -c "$zq")"
+            grep ERROR "$log" | head -3 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "DELETE FROM step5_node_site_tbl WHERE tract_geoid IN ('36061007600', '36061010900')" >/dev/null 2>&1
+    P -f geo/carrier_nodes/step7_node_zcta.sql >"$log" 2>&1
     echo 'a|b|c' > "$zf"
     echo '1|2|3' >> "$zf"
     P -f geo/carrier_nodes/step7_tract_zcta.sql < "$zf" >"$log" 2>&1
@@ -755,6 +772,22 @@ if fresh_db; then
         echo "$out" | tail -4 | sed 's/^/        /'
         status=1
     fi
+    P -q -c "INSERT INTO fcc_earth_station_site_tbl (site_id, applicant, callsigns, antennas, lat, lon, state, zip, outcome) VALUES ('es:E9@41.0000,-73.0000', 'P1 Cable Inc', 'E9', 2, 41.0, -73.0, 'CT', '06000', 'a. attributed')" \
+         -c "INSERT INTO fcc_earth_station_attr_tbl VALUES ('es:E9@41.0000,-73.0000', 1, 50, 0, 'licensee P1 Cable Inc')" >/dev/null 2>&1
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+          python3 geo/carrier_nodes/carrier_node_merge.py --devices all 2>&1)
+    if echo "$out" | grep -q "^NODE MERGE DONE: 24 nodes in headend_node_tbl, device rule all devices" \
+       && echo "$out" | grep -qE '^ buildings, fcc earth station +[|] broadband +[|] +1 [|] +1$' \
+       && [ "$(P -At -c "SELECT n.basis || ':' || n.osm_id || ':' || n.provider_id || ':' || n.merge_group || ':' || n.lat || ':' || n.lon FROM headend_node_tbl n JOIN headend_node_member_tbl m USING (node_id) WHERE m.member_id = 'es:E9@41.0000,-73.0000'")" = "building:es:E9@41.0000,-73.0000:1:broadband:41:-73" ]; then
+        echo "  ok   node merge, an FCC earth station site of a carrier: a building of its own node, 24 nodes"
+    else
+        echo "  FAIL node merge, an FCC earth station site"
+        echo "$out" | grep -iE 'error|buildings,|NODE MERGE' | head -12 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DELETE FROM fcc_earth_station_attr_tbl" -c "DELETE FROM fcc_earth_station_site_tbl" >/dev/null 2>&1
+    env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
+        python3 geo/carrier_nodes/carrier_node_merge.py --devices all >/dev/null 2>&1
     P -q -c "ALTER TABLE ip2city_dbiplite_traceroute_tbl DROP COLUMN status" >/dev/null 2>&1
     P -f geo/carrier_nodes/carrier_node_inputs.sql >"$log" 2>&1
     if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
@@ -944,6 +977,16 @@ if fresh_db; then
         echo "$out" | tail -12 | sed 's/^/        /'
         status=1
     fi
+    out=$(run_op OPERATOR_LLM_CSV="$opd/llm_nokw.csv" LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=fixture-nokeyword)
+    if echo "$out" | grep -q "^OSM OPERATOR DONE: 9 buildings, 3 attributed to 4 building and carrier pairs$" \
+       && [ "$(P -At -c "$opq")" = "a204:1:10:llm, bdc filer checked,a204:3:10:llm, bdc filer checked,a211:4:10:nominatim tags,w101:3:10:nominatim tags" ] \
+       && [ "$(P -At -c "$oc")" = "a=2,b=1,c=1,d=3,e=2" ] && [ ! -e "$opd/replies.txt" ]; then
+        echo "  ok   operator, a reply without the CARRIERS keyword, NUMBER|names|reason as Gemini gave: read, and names of non-filers still rejected"
+    else
+        echo "  FAIL operator, a reply without the CARRIERS keyword"
+        echo "$out" | tail -12 | sed 's/^/        /'
+        status=1
+    fi
     out=$(run_op OPERATOR_LLM_CSV="$opd/llm_prose.csv" LLM_API_URL=http://127.0.0.1:18771/v1/chat/completions LLM_API_KEY=fixture-key LLM_MODEL=fixture-prose LLM_MODELS=)
     if echo "$out" | grep -q "^OSM OPERATOR NOT DONE: 0 Nominatim lookups and 7 LLM answers failed" \
        && echo "$out" | grep -q "^  LLM: the reply answered 0 of 3 buildings in the expected form; it is saved in $opd/replies.txt. Its first lines:$" \
@@ -1008,6 +1051,44 @@ print("|".join(w + ":" + m for w, u, k, m in c.build_chain(log=lambda s: print("
     else
         echo "  FAIL LLM chain, a Gemini key under another name"
         printf '%s\n---\n%s\n---\n%s\n' "$out_shell" "$out_file" "$out_both" | sed 's/^/        /'
+        status=1
+    fi
+    {
+        echo 'applicant,callsign,file_number,filing_state,station_class,site_text,state,zip,lat,lon'
+        echo 'P3 Video Telco,E000001,SESREG2018000000001,Current,FES,1 1 1 1 Main St Town,NE,68000,41.400000,-95.940000'
+        echo 'P1 Cable Inc,E000002,SESREG2018000000002,Current,FES,1 1 1 1 Main St Town,NE,68000,41.400010,-95.940010'
+        echo 'P1 Cable Inc,E000002,SESREG2018000000002,Current,FES,1 2 1 1 Main St Town,NE,68000,41.400020,-95.940020'
+        echo 'Unrelated Cable Co,E000003,SESREG2018000000003,Current,FES,1 1 1 2 Main St Town,NE,68000,41.400000,-95.940000'
+        echo 'P3 Radio,E000004,SESREG2018000000004,Current,FES,1 1 1 3 Main St Town,NE,68000,41.400000,-95.940000'
+        echo 'P3 Mobile Truck,E000005,SESREG2018000000005,Current,TFE,1 1 1 anywhere,NE,68000,41.400000,-95.940000'
+        echo 'P1 Cable Inc,E000006,SESREG2018000000006,Current,FES,1 1 1 far away,LA,70000,30.000000,-90.000000'
+    } > "$opd/es.csv"
+    esq="SELECT string_agg(site_id || ':' || applicant || ':' || antennas || ':' || left(outcome, 1), ',' ORDER BY site_id) FROM fcc_earth_station_site_tbl"
+    eaq="SELECT string_agg(site_id || ':' || provider_id || ':' || technology || ':' || ring, ',' ORDER BY site_id, provider_id, technology) FROM fcc_earth_station_attr_tbl"
+    for pass in first again; do
+        out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" FCC_EARTH_STATION_CSV="$opd/es.csv" \
+              "${H3_PY:-python3}" geo/carrier_nodes/fcc_earth_station_attr.py 2>&1)
+        if echo "$out" | grep -q "^EARTH STATIONS DONE: 4 sites, 2 attributed to 2 site and carrier pairs$" \
+           && echo "$out" | grep -q "^7 antenna rows, 4 sites of licensees that may be carriers; left out: licensee is not a carrier by its name 1, temporary station, TFE 1$" \
+           && [ "$(P -At -c "$esq")" = "es:E000001@41.4000,-95.9400:P3 Video Telco:1:a,es:E000002@41.4000,-95.9400:P1 Cable Inc:2:a,es:E000003@41.4000,-95.9400:Unrelated Cable Co:1:b,es:E000006@30.0000,-90.0000:P1 Cable Inc:1:c" ] \
+           && [ "$(P -At -c "$eaq")" = "es:E000001@41.4000,-95.9400:3:10:0,es:E000002@41.4000,-95.9400:1:10:0" ]; then
+            echo "  ok   earth stations, $pass run: licensees matched to the carrier filing at the site, two antennas one site, a name no filer shares, radio and a temporary station left out, a site with no filer"
+        else
+            echo "  FAIL earth stations, $pass run"
+            echo "$out" | tail -25 | sed 's/^/        /'
+            P -At -c "$esq" -c "$eaq" | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "COMMENT ON TABLE fcc_earth_station_attr_tbl IS 'someone else'" >/dev/null 2>&1
+    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" FCC_EARTH_STATION_CSV="$opd/es.csv" \
+          "${H3_PY:-python3}" geo/carrier_nodes/fcc_earth_station_attr.py 2>&1)
+    if echo "$out" | grep -q "^EARTH STATIONS NOT DONE: these tables exist and were not built by this program: fcc_earth_station_attr_tbl. NOTHING WAS DROPPED" \
+       && [ "$(P -At -c "SELECT count(*) FROM fcc_earth_station_attr_tbl")" = 2 ]; then
+        echo "  ok   earth stations, a table of the same name it did not build: stops, and drops nothing"
+    else
+        echo "  FAIL earth stations, a table it did not build"
+        echo "$out" | tail -4 | sed 's/^/        /'
         status=1
     fi
     kill "$omock" 2>/dev/null
@@ -1373,7 +1454,7 @@ fi
 rm -f "$rdir/calls"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=step7_node_zcta.sql sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
 rc=$?
-if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 8, step 7, ZCTAs to nodes, after [0-9]*s, exit 3.$" \
+if [ "$rc" = 1 ] && echo "$out" | grep -q "^RERUN STOPPED at step 9, step 7, ZCTAs to nodes, after [0-9]*s, exit 3.$" \
    && ! grep -q step6_ip_node "$rdir/calls"; then
     echo "  ok   rerun, a SQL step that fails: stops there, step 6 not run"
 else
@@ -1385,11 +1466,11 @@ rm -f "$rdir/calls"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=nothing-fails sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
 rc=$?
 order=$(grep 'carrier_nodes/' "$rdir/calls" | sed -e 's/.*carrier_nodes.//' -e 's/ .*//' | tr '\n' ',')
-if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 9 completed.$" \
-   && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql," ] \
+if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 10 completed.$" \
+   && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,fcc_earth_station_attr.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql," ] \
    && grep -q "osm_exchange_operator.py --chunk 50" "$rdir/calls" && grep -q "carrier_node_merge.py --devices all" "$rdir/calls" \
    && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ] && grep -q "ranges_not_building_zip" "$rdir/calls"; then
-    echo "  ok   rerun, every step succeeding: all 9 in order with --chunk 50 and --devices all, then the Bent Street query"
+    echo "  ok   rerun, every step succeeding: all 10 in order with --chunk 50 and --devices all, then the Bent Street query"
 else
     echo "  FAIL rerun, every step succeeding"
     echo "order: $order" | sed 's/^/        /'
