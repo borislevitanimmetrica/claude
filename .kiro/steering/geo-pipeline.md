@@ -269,8 +269,8 @@ section uses only columns already proven to exist by a successful run.
   the ranges near it (those with a ZIP) are at ZIPs with no ZCTA. Written to
   node_role_tbl by step 6, from ranges alone. Ruling 1, boris: device
   addresses do NOT count toward a node's role. What happens to an
-  infrastructure node's tracts awaits a ruling after node_role_measure.sql
-  shows the effect.
+  infrastructure node's tracts: ruled 2026-12-04, see "Infrastructure
+  nodes in steps 4 and 5".
 - Single-building ZIPs do not all have a ZCTA. Census 2020 gazetteer,
   checked: 10169, 10174 and 10177 have ZCTAs of about 1 ha or less; 10118,
   10123, 10166, 10120 to 10122, 10175, 10176, 10178, 10179, 10270, 10281,
@@ -338,7 +338,8 @@ section uses only columns already proven to exist by a successful run.
   is a router, not only a destination (flag D). boris 2026-12-04: a
   mid-path lasthop router joins the nearest building node of its carrier
   within 2 km as a member, ONCE carrier_point_check.sql on RCN/Astound in
-  Brookline 02446 shows no unusual density finer than ip-api. Not built yet.
+  Brookline 02446 shows no unusual density finer than ip-api. Built as
+  itdk_lasthop_member.sql (below).
 - carrier_node_inputs.sql edge facts are set-based: the first version used
   correlated EXISTS over unindexed temp tables and the merge ran over 15
   minutes on boris's data (sandbox: 225,000 device rows did not finish in
@@ -373,18 +374,57 @@ section uses only columns already proven to exist by a successful run.
   San Jacinto St) does not.
 - ip-api gives single-building ZIPs with city default points: 83,902
   ranges at 10123 averaged 40.7157, -74.0046 (City Hall), 4 km from 450 7th
-  Ave; 60666 (O'Hare) at the Loop. Step 6 does not place a range whose
-  ip-api point is over building_max_km() from its building ZIP's TIGER
-  centre (class 'building ZIP, ip-api elsewhere').
+  Ave; 60666 (O'Hare) at the Loop. boris 2026-12-04: "change the address
+  of a building ZIP in ip-api.com output to the street address of the
+  building before doing anything else." Step 6 moves every range at a
+  single-building ZIP to the building's point (ip_node_range_tbl.location
+  'moved to its building ZIP', ipapi_lat/ipapi_lon keep ip-api's point).
+  The addresses are zip_building_address_2025.sql, 3,076 ZIPs: the 2,855
+  compact no-ZCTA TIGER ZIPs and the 220 ZCTAs under 10 ha (my threshold)
+  by the narrowest TIGER 2025 ADDRFEAT house range (10118 350-356 5th Ave,
+  10123 400-460 7th Ave, 20500 1600-1698 Pennsylvania Ave NW); 30 of the
+  ZCTAs have no range and use the Census internal point; 10179 is 383
+  Madison Ave by the Census geocoder. The rule that left ranges unplaced
+  when ip-api put them away from the building ('building ZIP, ip-api
+  elsewhere') is removed. Knowledge ZIPs without an address are not moved.
 - Bent Street after the run: Verizon, Xfinity and Astound nodes hold the
   two 185 Bent Street objects; AT&T holds 250 Bent Street.
 - itdk_lasthop_member.sql (boris: mid-path lasthop routers join the
   nearest building node of their carrier within 2 km) writes only
   itdk_lasthop_member_tbl. 426,462 of the routers sit at points shared by
-  over 100 routers of a carrier (maxmind city points), so ruling a for
-  city-centroid devices is applied: at a point of 4 or more routers of the
-  carrier, join only when exactly one building node is within the limit.
+  over 100 routers of a carrier (maxmind city points). boris 2026-12-04:
+  avoid city centroids; a city has several COs and wire closets at their
+  own addresses, and the centroid can be far from all of them. A router at
+  a point of 4 or more routers of the carrier (4 decimals) joins NO node,
+  outcome 'g. at a shared city point, no building information'.
 - Interconnect and local service coexist: on the run 140 broadband nodes
   are both customer proximate and interconnect. The mark never removes a
-  node. Gap: devices left out by ruling a (2,899 above the edge) are not
-  members, so their other-carrier links do not mark a node.
+  node. Devices left out by ruling a (above the edge) are read for the
+  mark (node_role_tbl.dropped_devices_read) when their grade is measured
+  (operator_named, site_subcity, site_subcity_unmeasured; never centroids):
+  each counts for the nearest building or devices node of its carrier and
+  group within building_max_km(). They join no node.
+- 02446 (boris 2026-12-04): the RCN/Astound point check needs no change;
+  local loop connections along the trunk are not IP routing.
+
+## Infrastructure nodes in steps 4 and 5 (boris 2026-12-04)
+
+- "include infrastructure nodes the removal of which would leave carrier
+  ZCTAs without a node ... Many devices at a node are invisible or
+  otherwise missing from ITDK." rerun_from_operator.sh runs two passes.
+  Pass 1: steps 4, 5, 7, 6 with every node. node_infra_decision.sql then
+  marks each infrastructure node 'excluded', or 'kept' when it alone serves
+  some carrier ZCTA (its tract pairs have no non-infrastructure node of the
+  carrier and group within 160.9344 km, the node_role_measure method).
+  Pass 2: step4_node.sql -v exclude_infrastructure=1,
+  step5_node_assign.py --exclude-infrastructure, step 7. Step 6 is not
+  rerun: its placement does not depend on steps 4, 5 and 7. Ranges step 6
+  placed at an excluded node then target no ZIP; node_infra_decision.sql
+  counts them.
+- Guards: an md5 of headend_node_tbl (node_id, provider_id, merge_group,
+  lat, lon) in node_infra_decision_tbl stops both steps after a new merge;
+  step 5 stops unless step 4 was built the same way (table comments
+  'Infrastructure nodes excluded.'); node_infra_decision.sql stops on a
+  step 5 built with the exclusion.
+- Open: the merge's 1,076 city-centroid nodes (ruling 2b) are unchanged;
+  whether "avoid city centroids" applies to them is asked.

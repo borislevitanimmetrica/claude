@@ -39,10 +39,11 @@
 --                is infrastructure, and its tract has no other node in range
 --   10.1.16.0/24 Testco Fiber at node 20, at the White House,   placed, node 20, basis
 --                ZIP 20500, no ZCTA but on TIGER ranges         TIGER address ranges
---   10.1.18.0/24 Testco Fiber near node 2 in Colorado, ZIP      not placed: ip-api away
---                10118, the Empire State Building               from its building ZIP
---   10.1.17.0/24 Testco Fiber near node 2, ZIP 10179-0001, on   placed, node 2, basis
---                neither, in zip_building_knowledge.sql         Kiro knowledge
+--   10.1.18.0/24 Testco Fiber, ip-api in Colorado, ZIP 10118,   moved to 350-356 5th Ave
+--                the Empire State Building                      first, placed at node 21 there
+--   10.1.17.0/24 Testco Fiber near node 2, ZIP 10151-0001, on   placed, node 2, basis
+--                neither, in zip_building_knowledge.sql, and    Kiro knowledge, not moved
+--                with no address, so not moved
 -- ---------------------------------------------------------------------------
 
 DO $guard$
@@ -55,6 +56,7 @@ $guard$;
 
 INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis) VALUES
  (20, 900001, 'broadband', 38.89864, -77.03653, 'devices'),
+ (21, 900001, 'broadband', 40.748554, -73.98588, 'devices'),
  (5, 900001, 'dsl', 39.0, -104.0907, 'devices'),
  (6, 900002, 'broadband', 39.0, -99.9942, 'devices');
 INSERT INTO bdc_carrier_tbl (frn, provider_id, brand_name) VALUES ('0002', 900002, 'Otherco');
@@ -89,7 +91,7 @@ INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_
  ('10.1.15.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -100.0000, '02238'),
  ('10.1.16.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 38.8986, -77.0366, '20500'),
  ('10.1.18.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10118'),
- ('10.1.17.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10179-0001');
+ ('10.1.17.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10151-0001');
 
 -- INTERCONNECT, option c as revised: node 6 has one device with a known
 -- neighbour of another carrier, so it is marked; node 2 has one such device
@@ -107,4 +109,16 @@ INSERT INTO headend_node_member_tbl VALUES
  (5, 900001, 'dsl', 'device', '10.0.9.5');
 INSERT INTO headend_node_device_tbl VALUES
  ('10.0.9.1', 900002, true), ('10.0.9.2', 900001, true), ('10.0.9.3', 900001, false),
- ('10.0.9.4', 900001, NULL), ('10.0.9.5', 900001, false);
+ ('10.0.9.4', 900001, NULL), ('10.0.9.5', 900001, false),
+ ('10.0.9.6', 900001, true), ('10.0.9.7', 900001, true), ('10.0.9.8', 900001, true);
+
+-- DROPPED DEVICES for the mark: 10.0.9.6, left out by ruling a with a
+-- measured grade 0.5 km from node 4, marks node 4; 10.0.9.7 the same but a
+-- city centroid, so it does not mark node 1; 10.0.9.8 measured but 3 km
+-- from any node, so it marks nothing.
+CREATE TABLE headend_node_excluded_tbl (provider_id integer, merge_group text, node_ip inet,
+    lat double precision, lon double precision, city text, grade text, reason text, technologies smallint[]);
+INSERT INTO headend_node_excluded_tbl VALUES
+ (900001, 'broadband', '10.0.9.6', 39.0, -103.4942, '', 'site_subcity', 'two or more links above the ITDK lasthop routers', '{50}'),
+ (900001, 'broadband', '10.0.9.7', 39.0, -104.1000, '', 'city_fallback', 'two or more links above the ITDK lasthop routers', '{50}'),
+ (900001, 'broadband', '10.0.9.8', 39.0, -103.6500, '', 'site_subcity', 'two or more links above the ITDK lasthop routers', '{50}');

@@ -26,8 +26,14 @@ step5_node_report.sql.
 
 Ends in one line beginning STEP 5 NODES DONE or STEP 5 NODES NOT DONE.
 
+INFRASTRUCTURE NODES, boris 2026-12-04: with --exclude-infrastructure the
+nodes node_infra_decision.sql marks excluded are not candidates; step 4 must
+have been run with -v exclude_infrastructure=1, and the table must be from
+the current merge, or it stops.
+
 Usage:
     python3 /home/boris/geo/src/claude/geo/carrier_nodes/step5_node_assign.py
+    python3 /home/boris/geo/src/claude/geo/carrier_nodes/step5_node_assign.py --exclude-infrastructure
 """
 
 import csv
@@ -90,8 +96,9 @@ area.not_done = not_done
 
 
 def main():
-    if sys.argv[1:]:
-        not_done("this script takes no arguments")
+    exclude = sys.argv[1:] == ["--exclude-infrastructure"]
+    if sys.argv[1:] and not exclude:
+        not_done("the only argument is --exclude-infrastructure")
     h3, h3i = reach.h3_ready()
     t0 = time.time()
     reach.psql(["-f", LIMITS], what="defining the limits, carrier_node_limits.sql")
@@ -125,6 +132,26 @@ def main():
         not_done("%s step 4 pairs point at nodes that are not in headend_node_tbl, so the merge "
                  "was rerun after step 4" % stale,
                  "rerun psql -X -f /home/boris/geo/src/claude/geo/carrier_nodes/step4_node.sql")
+    s4_excluded = reach.psql(["-At", "-c", "SELECT coalesce(obj_description(to_regclass('step4_node_tbl'), "
+                              "'pg_class'), '') LIKE '%Infrastructure nodes excluded.%'"],
+                             what="reading how step 4 was built").strip() == "t"
+    if s4_excluded != exclude:
+        not_done("step 4 was built %s the infrastructure nodes and this run is %s them"
+                 % ("without" if exclude else "excluding", "excluding" if exclude else "with"),
+                 "run step4_node.sql and this script the same way")
+    node_filter = ""
+    if exclude:
+        fp_ok = reach.psql(["-At", "-c",
+            "SELECT coalesce(obj_description(to_regclass('node_infra_decision_tbl'), 'pg_class'), '') "
+            "LIKE '%Built by node_infra_decision.sql.%' AND NOT EXISTS (SELECT 1 FROM node_infra_decision_tbl d "
+            "WHERE d.merge_fingerprint IS DISTINCT FROM (SELECT md5(string_agg(n.node_id || ':' || n.provider_id "
+            "|| ':' || n.merge_group || ':' || n.lat || ':' || n.lon, ',' ORDER BY n.node_id)) FROM headend_node_tbl n))"],
+            what="checking node_infra_decision_tbl").strip()
+        if fp_ok != "t":
+            not_done("node_infra_decision_tbl is missing, not built by node_infra_decision.sql, or from another merge",
+                     "run node_infra_decision.sql after step 6, then step 4 and this script again")
+        node_filter = (" WHERE node_id NOT IN (SELECT node_id FROM node_infra_decision_tbl "
+                       "WHERE decision = 'excluded')")
     mm = float(reach.psql(["-At", "-c", "SELECT node_assign_max_multiple()"],
                           what="reading the limit").strip())
 
@@ -139,7 +166,7 @@ def main():
             "tract": r[2], "lat": float(r[3]), "lon": float(r[4]),
             "near": int(r[5]), "near_km": float(r[6]), "group": r[7]})
     nodes = {}
-    for r in area.copy_out("SELECT provider_id, merge_group, node_id, lat, lon FROM headend_node_tbl",
+    for r in area.copy_out("SELECT provider_id, merge_group, node_id, lat, lon FROM headend_node_tbl" + node_filter,
                            "reading the nodes"):
         nodes.setdefault((int(r[0]), r[1]), []).append(
             (int(r[2]), float(r[3]), float(r[4]), h3i.latlng_to_cell(float(r[3]), float(r[4]), 8)))
@@ -192,6 +219,11 @@ def main():
                           "node_id, km, basis, connected_nodes, connected_within_limit, "
                           "nearest_connected_node, nearest_connected_km, tract_hexes) FROM '"
                           + path + "' WITH (FORMAT csv, NULL '')",
+                    "-c", ("COMMENT ON TABLE step5_node_site_tbl IS 'Step 5 on the merged nodes: for every pair "
+                           "of step4_node_tbl, the nearest node its tract connects to within node_assign_max_multiple() "
+                           "times the nearest distance, else the nearest node; unplaced pairs kept. "
+                           + ("Infrastructure nodes excluded. " if exclude else "Every node a candidate. ")
+                           + "Built by step5_node_assign.py.'"),
                     "-f", CHECK], what="saving and checking step 5")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -24,13 +24,12 @@
 --
 -- A SHARED CITY POINT. boris's run of 2026-12-04, itdk_lasthop_measure.sql
 -- section b: 426,462 of the routers sit at points holding over 100 routers
--- of one carrier, maxmind city points, not sites. Such a point says only
--- the city, as a city-centroid device does, so the device rule (boris
--- ruling a, 2026-11-30: a city-centroid device joins only where its carrier
--- has a single building there) is applied: a router at a point shared by 4
--- or more routers of its carrier, to 4 decimals, joins only when exactly one
--- building node of the carrier and group is within building_max_km(). The
--- threshold of 4 is my choice, the band the measure prints as 4 to 10.
+-- of one carrier, maxmind city points, not sites. boris 2026-12-04: avoid
+-- city centroids; a city has several COs and wire closets, each at its own
+-- address, and the centroid can be far from all of them. So a router at a
+-- point shared by 4 or more routers of its carrier, to 4 decimals, joins
+-- NO building node, whatever is near. The threshold of 4 is my choice, the
+-- band the measure prints as 4 to 10.
 --
 -- A MARK, NOT A MERGE: it writes itdk_lasthop_member_tbl and nothing else.
 -- headend_node_tbl, its members, and steps 4 to 7 are unchanged, so no ZIP
@@ -141,14 +140,13 @@ DROP TABLE IF EXISTS itdk_lasthop_member_tbl;
 CREATE TABLE itdk_lasthop_member_tbl AS
 SELECT c.lasthop_node_id, c.provider_id, c.merge_group, c.city,
        round(c.lat::numeric, 6) AS lat, round(c.lon::numeric, 6) AS lon,
-       CASE WHEN NOT c.shared_point OR n.within = 1 THEN n.node_id END AS node_id,
+       CASE WHEN NOT c.shared_point THEN n.node_id END AS node_id,
        round(n.km::numeric, 3) AS km, c.shared_point, coalesce(n.within, 0)::integer AS building_nodes_within,
        CASE WHEN c.lat IS NULL OR coalesce(c.country, '') <> 'US' THEN 'f. no US location'
             WHEN NOT c.flags_known THEN 'e. flags unknown, loaded without the ifaces file'
             WHEN NOT c.mid_path THEN 'd. never mid-path, a destination only'
             WHEN c.already_device THEN 'c. already a device of the merge'
-            WHEN n.node_id IS NOT NULL AND c.shared_point AND n.within > 1
-                 THEN 'g. at a shared city point, several building nodes within the limit'
+            WHEN c.shared_point THEN 'g. at a shared city point, no building information'
             WHEN n.node_id IS NOT NULL THEN 'a. joined the nearest building node'
             ELSE 'b. no building node of the carrier within building_max_km()' END AS outcome
 FROM lm_cand_tmp c
@@ -157,7 +155,7 @@ LEFT JOIN lm_near_tmp n ON n.lasthop_node_id = c.lasthop_node_id AND n.provider_
 ALTER TABLE itdk_lasthop_member_tbl ADD PRIMARY KEY (lasthop_node_id, provider_id, merge_group);
 CREATE INDEX itdk_lasthop_member_node_ix ON itdk_lasthop_member_tbl (node_id);
 COMMENT ON TABLE itdk_lasthop_member_tbl IS
-'Each ITDK lasthop router of a carrier, per merge group of its brand, and the building node of that carrier and group it joins as a member: the nearest within building_max_km() when the router has a mid-path address (ifaces flag T) and is not already a device of the merge (boris 2026-12-04); at a point shared by 4 or more routers of the carrier, only when that building node is the only one within the limit. A mark only; headend_node_tbl and steps 4 to 7 are unchanged. Built by itdk_lasthop_member.sql.';
+'Each ITDK lasthop router of a carrier, per merge group of its brand, and the building node of that carrier and group it joins as a member: the nearest within building_max_km() when the router has a mid-path address (ifaces flag T), is not already a device of the merge, and is not at a city point shared by 4 or more routers of the carrier (boris 2026-12-04: avoid city centroids). A mark only; headend_node_tbl and steps 4 to 7 are unchanged. Built by itdk_lasthop_member.sql.';
 COMMIT;
 ANALYZE itdk_lasthop_member_tbl;
 

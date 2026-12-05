@@ -55,16 +55,16 @@
 -- building ZIP; 02238, 02112, 10008 and most others do not. A range with
 -- no ZIP at all is not covered by the ruling and is placed as before.
 --
--- AWAY FROM ITS BUILDING. A single-building ZIP with no ZCTA has one place,
--- the centre of its TIGER address ranges. boris's run of 2026-12-04 put
--- 83,902 ranges at 10123, 450 7th Avenue, at ip-api points averaging
--- 40.7157, -74.0046, by City Hall, 4 km from the building; 10118, the
--- Empire State Building, the same; 60666, O'Hare, at the Chicago Loop. So
--- ip-api gives such a ZIP with a default city point. A range whose ip-api
--- point is more than building_max_km() from its building ZIP's centre is
--- class 'building ZIP, ip-api elsewhere' and NOT placed; it counts neither
--- way for the node role. The ZIPs of zip_building_knowledge.sql have no
--- centre and are not tested.
+-- A RANGE AT A SINGLE-BUILDING ZIP IS MOVED TO THE BUILDING FIRST. boris
+-- 2026-12-04: "change the address of a building ZIP in ip-api.com output to
+-- the street address of the building before doing anything else." ip-api
+-- gives such ZIPs at city default points: boris's run of 2026-12-04 had
+-- 83,902 ranges at 10123, 450 7th Avenue, at points averaging 40.7157,
+-- -74.0046, by City Hall, 4 km away. So when the ip-api ZIP is in
+-- zip_building_address_2025.sql (a no-ZCTA ZIP on compact TIGER ranges, a
+-- ZCTA under 10 ha, or 10179), the range's point becomes the building's and
+-- its street address is recorded, before scope, placement or role. The
+-- ip-api point is kept in ipapi_lat and ipapi_lon; location says which.
 --
 -- NODE ROLE, boris ruling 3: a node is infrastructure when EVERY range of
 -- its carrier that ip-api puts within building_max_km() of it, and that it
@@ -84,6 +84,14 @@
 -- and none is; NULL when none has a known neighbour. The proviso is ruling 2 above: its ranges at a ZIP
 -- that is not a building ZIP, a P.O. box ZIP above all, are not placed.
 -- A mark only; nothing is removed for it.
+-- DROPPED DEVICES ARE READ TOO, boris 2026-12-04: ruling a leaves out
+-- devices two or more links above the lasthop routers, so a building whose
+-- only link to another carrier runs through one of them would miss the
+-- mark. Each such device of a measured grade (operator_named, site_subcity,
+-- site_subcity_unmeasured; never a city centroid, boris: avoid city
+-- centroids) counts for the nearest node of its carrier and merge group
+-- with a measured location, basis building or devices, within
+-- building_max_km(). It counts for the mark only, and joins no node.
 --
 -- WHICH NODE. In each merge group, broadband and dsl, the nearest node of
 -- the carrier within building_max_km(), 2 km (boris: 2 km throughout). A
@@ -109,6 +117,7 @@
 \ir carrier_node_limits.sql
 \ir zip_tiger_addr_2025.sql
 \ir zip_building_knowledge.sql
+\ir zip_building_address_2025.sql
 
 DO $precheck$
 DECLARE
@@ -133,7 +142,9 @@ BEGIN
                  ('asn_bdc_brand_map_tbl', 'bdc_provider_id'),
                  ('asn_bdc_brand_map_tbl', 'bdc_brand_name'),
                  ('headend_node_member_tbl', 'member_id'), ('headend_node_member_tbl', 'member_kind'),
-                 ('headend_node_device_tbl', 'node_ip'), ('headend_node_device_tbl', 'other_carrier_neighbour')) AS v(t, c)
+                 ('headend_node_device_tbl', 'node_ip'), ('headend_node_device_tbl', 'other_carrier_neighbour'),
+                 ('headend_node_excluded_tbl', 'node_ip'), ('headend_node_excluded_tbl', 'reason'),
+                 ('headend_node_excluded_tbl', 'grade'), ('headend_node_excluded_tbl', 'lat')) AS v(t, c)
     WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns i
                       WHERE i.table_schema = current_schema()
                         AND i.table_name = v.t AND i.column_name = v.c);
@@ -205,27 +216,28 @@ COMMENT ON FUNCTION step6_name_tokens(text) IS
 -- tract_zcta_tbl is keyed on (tract_geoid, zcta), so a search by zcta alone
 -- read the whole table for every range.
 CREATE TEMP TABLE s6_zipkind_tmp AS
-SELECT u.zip, min(u.basis) AS basis_rank, min(t.lat) AS centre_lat, min(t.lon) AS centre_lon FROM (
+SELECT u.zip, min(u.basis) AS basis_rank, min(b.lat) AS building_lat, min(b.lon) AS building_lon,
+       min(b.street_address) AS street_address FROM (
     SELECT DISTINCT zcta AS zip, 1 AS basis FROM tract_zcta_tbl WHERE zcta IS NOT NULL
     UNION ALL SELECT zip, 2 FROM zip_tiger_addr_tmp
     UNION ALL SELECT zip, 3 FROM zip_building_knowledge_tmp) u
-LEFT JOIN zip_tiger_addr_tmp t ON t.zip = u.zip
+LEFT JOIN zip_building_address_tmp b ON b.zip = u.zip
 GROUP BY u.zip;
 ALTER TABLE s6_zipkind_tmp ADD PRIMARY KEY (zip);
 ANALYZE s6_zipkind_tmp;
 
 CREATE TEMP TABLE s6_range_tmp AS
-SELECT p.network, p.lat::double precision AS lat, p.lon::double precision AS lon,
+SELECT p.network,
+       coalesce(k.building_lat, p.lat::double precision) AS lat,
+       coalesce(k.building_lon, p.lon::double precision) AS lon,
+       p.lat::double precision AS ipapi_lat, p.lon::double precision AS ipapi_lon,
+       CASE WHEN k.building_lat IS NOT NULL THEN 'moved to its building ZIP' ELSE 'ip-api' END AS location,
+       k.street_address,
        p.isp, p.org, p.zip,
        CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn,
        btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN 'no ZIP'
             WHEN k.zip IS NULL THEN 'not a building ZIP'
-            WHEN k.basis_rank = 2 AND k.centre_lat IS NOT NULL
-             AND 6371 * sqrt(pow(radians(p.lat - k.centre_lat), 2) +
-                   pow(radians(((p.lon - k.centre_lon + 540) - floor((p.lon - k.centre_lon + 540) / 360) * 360) - 180)
-                       * cos(radians((p.lat + k.centre_lat) / 2)), 2)) > building_max_km()
-                 THEN 'building ZIP, ip-api elsewhere'
             ELSE 'building ZIP' END AS zip_class,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN NULL
             WHEN k.basis_rank = 1 THEN 'ZCTA'
@@ -320,12 +332,12 @@ WITH nr AS (
 cr AS (
     SELECT network, array_agg(provider_id ORDER BY provider_id) AS carriers
     FROM s6_cand_tmp GROUP BY network)
-SELECT r.network, r.isp, r.org, r.asn, r.zip, r.zip_class, r.zip_basis, r.lat, r.lon, cr.carriers, nr.nearest_km,
+SELECT r.network, r.isp, r.org, r.asn, r.zip, r.zip_class, r.zip_basis, r.lat, r.lon,
+       r.ipapi_lat, r.ipapi_lon, r.location, r.street_address, cr.carriers, nr.nearest_km,
        CASE WHEN nr.network IS NULL THEN 'no node of the carrier within 25 km'
             WHEN nr.placed_pids IS NULL THEN 'no node of the carrier within building_max_km()'
             WHEN cardinality(nr.placed_pids) > 1 THEN 'nodes of several carriers within building_max_km()'
             WHEN r.zip_class = 'not a building ZIP' THEN 'not placed, its ip-api ZIP is not a building ZIP'
-            WHEN r.zip_class = 'building ZIP, ip-api elsewhere' THEN 'not placed, ip-api puts it away from its building ZIP'
             ELSE 'placed' END AS outcome,
        CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class IN ('building ZIP', 'no ZIP') THEN nr.placed_pids[1] END AS provider_id,
        CASE WHEN cardinality(nr.placed_pids) = 1 THEN nr.placed_pids[1] END AS near_provider_id
@@ -338,7 +350,8 @@ DROP TABLE IF EXISTS ip_node_tbl;
 DROP TABLE IF EXISTS ip_node_range_tbl;
 DROP TABLE IF EXISTS node_role_tbl;
 CREATE TABLE ip_node_range_tbl AS
-SELECT network, isp, org, asn, zip, zip_class, zip_basis, lat, lon, carriers, outcome, provider_id, nearest_km
+SELECT network, isp, org, asn, zip, zip_class, zip_basis, lat, lon, ipapi_lat, ipapi_lon, location,
+       street_address, carriers, outcome, provider_id, nearest_km
 FROM s6_result_tmp;
 ALTER TABLE ip_node_range_tbl ADD PRIMARY KEY (network);
 ALTER TABLE ip_node_range_tbl ADD CHECK ((outcome = 'placed') = (provider_id IS NOT NULL));
@@ -356,13 +369,37 @@ COMMENT ON TABLE ip_node_tbl IS
 -- The interconnect mark per node, in one grouped pass; the first version
 -- searched the member table once per node, and that table is not keyed on
 -- node_id.
+CREATE TEMP TABLE s6_dropped_tmp AS
+SELECT DISTINCT ON (x.provider_id, x.merge_group, x.node_ip)
+       x.provider_id, x.merge_group, x.node_ip, q.node_id, q.km
+FROM headend_node_excluded_tbl x
+JOIN LATERAL (
+    SELECT n.node_id,
+           6371 * sqrt(pow(radians(n.lat - x.lat), 2) +
+             pow(radians(((n.lon - x.lon + 540) - floor((n.lon - x.lon + 540) / 360) * 360) - 180)
+                 * cos(radians((n.lat + x.lat) / 2)), 2)) AS km
+    FROM headend_node_tbl n
+    WHERE n.provider_id = x.provider_id AND n.merge_group = x.merge_group
+      AND n.basis IN ('building', 'devices')
+      AND n.lat BETWEEN x.lat - building_max_km() / 110.0 AND x.lat + building_max_km() / 110.0) q ON q.km <= building_max_km()
+WHERE x.reason = 'two or more links above the ITDK lasthop routers'
+  AND x.grade IN ('operator_named', 'site_subcity', 'site_subcity_unmeasured')
+ORDER BY x.provider_id, x.merge_group, x.node_ip, q.km, q.node_id;
 CREATE TEMP TABLE s6_icx_tmp AS
-SELECT m.node_id, bool_or(d.other_carrier_neighbour) AS interconnect
-FROM headend_node_member_tbl m
-JOIN headend_node_tbl h ON h.node_id = m.node_id
-JOIN headend_node_device_tbl d ON host(d.node_ip) = m.member_id AND d.provider_id = h.provider_id
-WHERE m.member_kind = 'device' AND d.other_carrier_neighbour IS NOT NULL
-GROUP BY m.node_id;
+SELECT node_id, bool_or(other_carrier_neighbour) AS interconnect,
+       count(*) FILTER (WHERE dropped) AS dropped_devices_read
+FROM (SELECT m.node_id, d.other_carrier_neighbour, false AS dropped
+      FROM headend_node_member_tbl m
+      JOIN headend_node_tbl h ON h.node_id = m.node_id
+      JOIN headend_node_device_tbl d ON host(d.node_ip) = m.member_id AND d.provider_id = h.provider_id
+      WHERE m.member_kind = 'device' AND d.other_carrier_neighbour IS NOT NULL
+      UNION ALL
+      SELECT r.node_id, d.other_carrier_neighbour, true
+      FROM s6_dropped_tmp r
+      JOIN (SELECT DISTINCT node_ip, provider_id, other_carrier_neighbour FROM headend_node_device_tbl) d
+        ON d.node_ip = r.node_ip AND d.provider_id = r.provider_id
+      WHERE d.other_carrier_neighbour IS NOT NULL) u
+GROUP BY node_id;
 ALTER TABLE s6_icx_tmp ADD PRIMARY KEY (node_id);
 ANALYZE s6_icx_tmp;
 CREATE TABLE node_role_tbl AS
@@ -378,14 +415,14 @@ SELECT h.node_id, h.provider_id, h.merge_group,
        CASE WHEN count(*) FILTER (WHERE x.zip_class = 'building ZIP') > 0 THEN 'customer proximate'
             WHEN count(*) FILTER (WHERE x.zip_class = 'not a building ZIP') > 0 THEN 'infrastructure'
             ELSE 'no evidence' END AS role,
-       c.interconnect
+       c.interconnect, coalesce(c.dropped_devices_read, 0)::integer AS dropped_devices_read
 FROM headend_node_tbl h
 LEFT JOIN near x ON x.node_id = h.node_id
 LEFT JOIN s6_icx_tmp c ON c.node_id = h.node_id
-GROUP BY h.node_id, h.provider_id, h.merge_group, c.interconnect;
+GROUP BY h.node_id, h.provider_id, h.merge_group, c.interconnect, c.dropped_devices_read;
 ALTER TABLE node_role_tbl ADD PRIMARY KEY (node_id);
 COMMENT ON TABLE node_role_tbl IS
-'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP is a building ZIP: a ZCTA, on a TIGER address range, or a known single building. infrastructure: every such range with a ZIP is at a ZIP that is not a building ZIP, such as a P.O. box ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. interconnect (boris option c, revised): a device of the node has a known ITDK neighbour in an AS of another carrier and not of its own; NULL when none has a known neighbour. Built by step6_ip_node.sql.';
+'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP is a building ZIP: a ZCTA, on a TIGER address range, or a known single building. infrastructure: every such range with a ZIP is at a ZIP that is not a building ZIP, such as a P.O. box ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. interconnect (boris option c, revised): a device of the node has a known ITDK neighbour in an AS of another carrier and not of its own; NULL when none has a known neighbour. Devices left out by ruling a, of a measured grade, count for the nearest measured node of their carrier within building_max_km() (dropped_devices_read). Built by step6_ip_node.sql.';
 COMMIT;
 ANALYZE ip_node_range_tbl;
 ANALYZE ip_node_tbl;
@@ -407,14 +444,15 @@ SELECT merge_group, role, count(*) AS nodes, sum(ranges_building_zip) AS ranges_
        sum(ranges_not_building_zip) AS ranges_not_building_zip, sum(ranges_no_zip) AS ranges_no_zip,
        count(*) FILTER (WHERE interconnect) AS interconnect,
        count(*) FILTER (WHERE interconnect IS FALSE) AS not_interconnect,
-       count(*) FILTER (WHERE interconnect IS NULL) AS interconnect_unknown
+       count(*) FILTER (WHERE interconnect IS NULL) AS interconnect_unknown,
+       count(*) FILTER (WHERE dropped_devices_read > 0) AS nodes_reading_dropped_devices
 FROM node_role_tbl GROUP BY 1, 2 ORDER BY 1, 2;
 
 \echo
 \echo The kind of ZIP ip-api gave, over every range in scope.
 \echo
-SELECT zip_class, coalesce(zip_basis, '') AS zip_basis, count(*) AS ranges, count(DISTINCT zip) AS zips
-FROM ip_node_range_tbl GROUP BY 1, 2 ORDER BY 1, 2;
+SELECT zip_class, coalesce(zip_basis, '') AS zip_basis, location, count(*) AS ranges, count(DISTINCT zip) AS zips
+FROM ip_node_range_tbl GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 
 \echo
 \echo The 30 ZIPs that are not building ZIPs holding the most ranges. Their
@@ -427,17 +465,18 @@ FROM ip_node_range_tbl WHERE zip_class = 'not a building ZIP'
 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30;
 
 \echo
-\echo The 30 building ZIPs with no ZCTA holding the most ranges, the single
-\echo buildings this rule now places. One point for very many ranges
-\echo suggests a default location of ip-api rather than a building.
+\echo The 30 single-building ZIPs holding the most ranges, each range moved to
+\echo the building before anything else. ipapi_km is how far ip-api had put
+\echo them, on average; distinct_ipapi_points how many points it used.
 \echo
-SELECT left(btrim(zip), 5) AS zip, zip_basis, count(*) AS ranges,
-       count(*) FILTER (WHERE zip_class = 'building ZIP, ip-api elsewhere') AS away_from_building,
-       count(DISTINCT (round(lat::numeric, 3), round(lon::numeric, 3))) AS distinct_points,
-       count(*) FILTER (WHERE outcome = 'placed') AS placed,
-       round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon
-FROM ip_node_range_tbl WHERE zip_class LIKE 'building ZIP%' AND zip_basis <> 'ZCTA'
-GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 30;
+SELECT left(btrim(zip), 5) AS zip, min(street_address) AS street_address, count(*) AS ranges,
+       count(DISTINCT (round(ipapi_lat::numeric, 3), round(ipapi_lon::numeric, 3))) AS distinct_ipapi_points,
+       round(avg(6371 * sqrt(pow(radians(ipapi_lat - lat), 2) +
+             pow(radians(((ipapi_lon - lon + 540) - floor((ipapi_lon - lon + 540) / 360) * 360) - 180)
+                 * cos(radians((ipapi_lat + lat) / 2)), 2)))::numeric, 1) AS ipapi_km,
+       count(*) FILTER (WHERE outcome = 'placed') AS placed
+FROM ip_node_range_tbl WHERE location = 'moved to its building ZIP'
+GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT 30;
 
 \echo
 \echo Distance to the nearest node of the carrier, any group. The limit is
