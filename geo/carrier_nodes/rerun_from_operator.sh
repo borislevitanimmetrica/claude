@@ -27,9 +27,11 @@
 #   10. step6_ip_node.sql
 #   then the Bent Street nodes and their roles. Step 6 itself reports the
 #   ZIPs that are not building ZIPs, which it does not place (ruling 2).
-#   Then three read-only measures, itdk_topology_measure.sql,
-#   itdk_lasthop_measure.sql and node_role_measure.sql; one that fails is
-#   named at the end and does not stop the others.
+#   Then itdk_lasthop_member.sql, which writes only itdk_lasthop_member_tbl,
+#   a mark that changes no node or ZIP, and three read-only measures,
+#   itdk_topology_measure.sql, itdk_lasthop_measure.sql and
+#   node_role_measure.sql; one that fails is named at the end and does not
+#   stop the others.
 #
 # LLM KEYS are read from the shell or from
 # /home/boris/.config/trugeo/llm.env (see llm_chain.py). Only the names of
@@ -160,8 +162,8 @@ GROUP BY n.node_id, n.provider_id, n.brands, n.merge_group, n.basis, n.street_li
 ORDER BY n.provider_id, n.merge_group"
 
 echo
-echo "=== THE MEASURES, read only. A measure that fails is reported and the"
-echo "    others still run; none of them changes a table."
+echo "=== THE LASTHOP MARK AND THE MEASURES. One that fails is reported and the"
+echo "    others still run. Only the mark writes a table, its own."
 measure() {
     mlog="$LOGDIR/rerun_measure_$1.log"
     echo
@@ -175,6 +177,7 @@ measure() {
     rm -f "$mlog.rc"
 }
 failed_measures=""
+measure itdk_lasthop_member.sql
 measure itdk_topology_measure.sql
 measure itdk_lasthop_measure.sql
 measure node_role_measure.sql

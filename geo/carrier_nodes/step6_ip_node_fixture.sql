@@ -37,8 +37,10 @@
 --                keeps 10.1.0.0/24 at a ZCTA, so is customer proximate
 --   10.1.15.0/24 Testco Fiber at node 3, ZIP 02238              not placed; node 3
 --                is infrastructure, and its tract has no other node in range
---   10.1.16.0/24 Testco Fiber near node 2, ZIP 10118, no ZCTA   placed, node 2, basis
---                but on TIGER ranges                            TIGER address ranges
+--   10.1.16.0/24 Testco Fiber at node 20, at the White House,   placed, node 20, basis
+--                ZIP 20500, no ZCTA but on TIGER ranges         TIGER address ranges
+--   10.1.18.0/24 Testco Fiber near node 2 in Colorado, ZIP      not placed: ip-api away
+--                10118, the Empire State Building               from its building ZIP
 --   10.1.17.0/24 Testco Fiber near node 2, ZIP 10179-0001, on   placed, node 2, basis
 --                neither, in zip_building_knowledge.sql         Kiro knowledge
 -- ---------------------------------------------------------------------------
@@ -52,6 +54,7 @@ END
 $guard$;
 
 INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis) VALUES
+ (20, 900001, 'broadband', 38.89864, -77.03653, 'devices'),
  (5, 900001, 'dsl', 39.0, -104.0907, 'devices'),
  (6, 900002, 'broadband', 39.0, -99.9942, 'devices');
 INSERT INTO bdc_carrier_tbl (frn, provider_id, brand_name) VALUES ('0002', 900002, 'Otherco');
@@ -84,7 +87,8 @@ INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_
  ('10.1.13.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.5000, '02238'),
  ('10.1.14.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.8000, '02238-1234'),
  ('10.1.15.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -100.0000, '02238'),
- ('10.1.16.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10118'),
+ ('10.1.16.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 38.8986, -77.0366, '20500'),
+ ('10.1.18.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10118'),
  ('10.1.17.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10179-0001');
 
 -- INTERCONNECT, option c as revised: node 6 has one device with a known

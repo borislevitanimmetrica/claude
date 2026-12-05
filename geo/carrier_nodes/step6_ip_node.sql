@@ -55,6 +55,17 @@
 -- building ZIP; 02238, 02112, 10008 and most others do not. A range with
 -- no ZIP at all is not covered by the ruling and is placed as before.
 --
+-- AWAY FROM ITS BUILDING. A single-building ZIP with no ZCTA has one place,
+-- the centre of its TIGER address ranges. boris's run of 2026-12-04 put
+-- 83,902 ranges at 10123, 450 7th Avenue, at ip-api points averaging
+-- 40.7157, -74.0046, by City Hall, 4 km from the building; 10118, the
+-- Empire State Building, the same; 60666, O'Hare, at the Chicago Loop. So
+-- ip-api gives such a ZIP with a default city point. A range whose ip-api
+-- point is more than building_max_km() from its building ZIP's centre is
+-- class 'building ZIP, ip-api elsewhere' and NOT placed; it counts neither
+-- way for the node role. The ZIPs of zip_building_knowledge.sql have no
+-- centre and are not tested.
+--
 -- NODE ROLE, boris ruling 3: a node is infrastructure when EVERY range of
 -- its carrier that ip-api puts within building_max_km() of it, and that it
 -- would hold were the ZIP ignored, is at a ZIP that is not a building ZIP.
@@ -194,11 +205,12 @@ COMMENT ON FUNCTION step6_name_tokens(text) IS
 -- tract_zcta_tbl is keyed on (tract_geoid, zcta), so a search by zcta alone
 -- read the whole table for every range.
 CREATE TEMP TABLE s6_zipkind_tmp AS
-SELECT zip, min(basis) AS basis_rank FROM (
+SELECT u.zip, min(u.basis) AS basis_rank, min(t.lat) AS centre_lat, min(t.lon) AS centre_lon FROM (
     SELECT DISTINCT zcta AS zip, 1 AS basis FROM tract_zcta_tbl WHERE zcta IS NOT NULL
     UNION ALL SELECT zip, 2 FROM zip_tiger_addr_tmp
     UNION ALL SELECT zip, 3 FROM zip_building_knowledge_tmp) u
-GROUP BY zip;
+LEFT JOIN zip_tiger_addr_tmp t ON t.zip = u.zip
+GROUP BY u.zip;
 ALTER TABLE s6_zipkind_tmp ADD PRIMARY KEY (zip);
 ANALYZE s6_zipkind_tmp;
 
@@ -208,8 +220,13 @@ SELECT p.network, p.lat::double precision AS lat, p.lon::double precision AS lon
        CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn,
        btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN 'no ZIP'
-            WHEN k.zip IS NOT NULL THEN 'building ZIP'
-            ELSE 'not a building ZIP' END AS zip_class,
+            WHEN k.zip IS NULL THEN 'not a building ZIP'
+            WHEN k.basis_rank = 2 AND k.centre_lat IS NOT NULL
+             AND 6371 * sqrt(pow(radians(p.lat - k.centre_lat), 2) +
+                   pow(radians(((p.lon - k.centre_lon + 540) - floor((p.lon - k.centre_lon + 540) / 360) * 360) - 180)
+                       * cos(radians((p.lat + k.centre_lat) / 2)), 2)) > building_max_km()
+                 THEN 'building ZIP, ip-api elsewhere'
+            ELSE 'building ZIP' END AS zip_class,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN NULL
             WHEN k.basis_rank = 1 THEN 'ZCTA'
             WHEN k.basis_rank = 2 THEN 'TIGER address ranges'
@@ -308,8 +325,9 @@ SELECT r.network, r.isp, r.org, r.asn, r.zip, r.zip_class, r.zip_basis, r.lat, r
             WHEN nr.placed_pids IS NULL THEN 'no node of the carrier within building_max_km()'
             WHEN cardinality(nr.placed_pids) > 1 THEN 'nodes of several carriers within building_max_km()'
             WHEN r.zip_class = 'not a building ZIP' THEN 'not placed, its ip-api ZIP is not a building ZIP'
+            WHEN r.zip_class = 'building ZIP, ip-api elsewhere' THEN 'not placed, ip-api puts it away from its building ZIP'
             ELSE 'placed' END AS outcome,
-       CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class <> 'not a building ZIP' THEN nr.placed_pids[1] END AS provider_id,
+       CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class IN ('building ZIP', 'no ZIP') THEN nr.placed_pids[1] END AS provider_id,
        CASE WHEN cardinality(nr.placed_pids) = 1 THEN nr.placed_pids[1] END AS near_provider_id
 FROM s6_range_tmp r
 JOIN cr ON cr.network = r.network
@@ -414,10 +432,11 @@ GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30;
 \echo suggests a default location of ip-api rather than a building.
 \echo
 SELECT left(btrim(zip), 5) AS zip, zip_basis, count(*) AS ranges,
+       count(*) FILTER (WHERE zip_class = 'building ZIP, ip-api elsewhere') AS away_from_building,
        count(DISTINCT (round(lat::numeric, 3), round(lon::numeric, 3))) AS distinct_points,
        count(*) FILTER (WHERE outcome = 'placed') AS placed,
        round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon
-FROM ip_node_range_tbl WHERE zip_class = 'building ZIP' AND zip_basis <> 'ZCTA'
+FROM ip_node_range_tbl WHERE zip_class LIKE 'building ZIP%' AND zip_basis <> 'ZCTA'
 GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 30;
 
 \echo

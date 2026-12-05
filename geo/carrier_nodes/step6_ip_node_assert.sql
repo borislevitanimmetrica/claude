@@ -18,7 +18,8 @@ BEGIN
         '10.1.14.0/24:not placed, its ip-api ZIP is not a building ZIP:900001:-:not a building ZIP:-,'
         '10.1.15.0/24:not placed, its ip-api ZIP is not a building ZIP:900001:-:not a building ZIP:-,'
         '10.1.16.0/24:placed:900001:900001:building ZIP:TIGER address ranges,'
-        '10.1.17.0/24:placed:900001:900001:building ZIP:Kiro knowledge' THEN
+        '10.1.17.0/24:placed:900001:900001:building ZIP:Kiro knowledge,'
+        '10.1.18.0/24:not placed, ip-api puts it away from its building ZIP:900001:-:building ZIP, ip-api elsewhere:TIGER address ranges' THEN
         RAISE EXCEPTION 'step 6 outcomes gave %', got;
     END IF;
     SELECT string_agg(network || ':' || merge_group || ':' || node_id || ':' || round(km::numeric, 1),
@@ -26,7 +27,7 @@ BEGIN
       INTO got FROM ip_node_tbl;
     IF got IS DISTINCT FROM '10.1.0.0/24:broadband:2:0.5,10.1.1.0/24:broadband:1:0.3,'
         '10.1.1.0/24:dsl:5:0.5,10.1.7.0/24:broadband:4:0.0,'
-        '10.1.16.0/24:broadband:2:0.3,10.1.17.0/24:broadband:2:0.3' THEN
+        '10.1.16.0/24:broadband:20:0.0,10.1.17.0/24:broadband:2:0.3' THEN
         RAISE EXCEPTION 'step 6 nodes gave %', got;
     END IF;
     SELECT round(nearest_km::numeric, 1)::text INTO got
@@ -36,13 +37,13 @@ BEGIN
     END IF;
     SELECT string_agg(node_id || ':' || role || ':' || ranges_building_zip || '/' || ranges_not_building_zip || '/' || ranges_no_zip, ',' ORDER BY node_id)
       INTO got FROM node_role_tbl;
-    IF got IS DISTINCT FROM '1:customer proximate:1/0/0,2:customer proximate:3/1/0,3:infrastructure:0/1/0,'
-        '4:infrastructure:0/1/1,5:customer proximate:1/0/0,6:no evidence:0/0/0' THEN
+    IF got IS DISTINCT FROM '1:customer proximate:1/0/0,2:customer proximate:2/1/0,3:infrastructure:0/1/0,'
+        '4:infrastructure:0/1/1,5:customer proximate:1/0/0,6:no evidence:0/0/0,20:customer proximate:1/0/0' THEN
         RAISE EXCEPTION 'node roles gave %', got;
     END IF;
     SELECT string_agg(node_id || ':' || coalesce(interconnect::text, '-'), ',' ORDER BY node_id)
       INTO got FROM node_role_tbl;
-    IF got IS DISTINCT FROM '1:-,2:true,3:-,4:-,5:false,6:true' THEN
+    IF got IS DISTINCT FROM '1:-,2:true,3:-,4:-,5:false,6:true,20:-' THEN
         RAISE EXCEPTION 'interconnect marks gave %', got;
     END IF;
     RAISE NOTICE 'all step 6 assertions pass';

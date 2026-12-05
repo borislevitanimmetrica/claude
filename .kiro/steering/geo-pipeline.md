@@ -363,3 +363,28 @@ section uses only columns already proven to exist by a successful run.
   rerun_from_operator.sh prints a heartbeat. The gate prints its elapsed
   time per suite (46 s in the sandbox after these fixes; 341 s before, all
   in the runner tests, because the heartbeat's long sleep held output open).
+
+## Building ZIPs and lasthop members (boris run of 2026-12-04)
+
+- A no-ZCTA ZIP on TIGER ranges is a building ZIP only when every range
+  point lies within 0.5 km of their centre (my threshold). The run showed
+  99999 served by 26 nodes and 11111 by 13: placeholder ZIPs on ranges.
+  2,855 of 4,209 no-ZCTA ZIPs pass; 77001 (Houston P.O. box, 0.78 km along
+  San Jacinto St) does not.
+- ip-api gives single-building ZIPs with city default points: 83,902
+  ranges at 10123 averaged 40.7157, -74.0046 (City Hall), 4 km from 450 7th
+  Ave; 60666 (O'Hare) at the Loop. Step 6 does not place a range whose
+  ip-api point is over building_max_km() from its building ZIP's TIGER
+  centre (class 'building ZIP, ip-api elsewhere').
+- Bent Street after the run: Verizon, Xfinity and Astound nodes hold the
+  two 185 Bent Street objects; AT&T holds 250 Bent Street.
+- itdk_lasthop_member.sql (boris: mid-path lasthop routers join the
+  nearest building node of their carrier within 2 km) writes only
+  itdk_lasthop_member_tbl. 426,462 of the routers sit at points shared by
+  over 100 routers of a carrier (maxmind city points), so ruling a for
+  city-centroid devices is applied: at a point of 4 or more routers of the
+  carrier, join only when exactly one building node is within the limit.
+- Interconnect and local service coexist: on the run 140 broadband nodes
+  are both customer proximate and interconnect. The mark never removes a
+  node. Gap: devices left out by ruling a (2,899 above the edge) are not
+  members, so their other-carrier links do not mark a node.
