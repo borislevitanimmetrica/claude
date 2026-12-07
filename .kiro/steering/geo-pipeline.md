@@ -387,6 +387,15 @@ section uses only columns already proven to exist by a successful run.
   Madison Ave by the Census geocoder. The rule that left ranges unplaced
   when ip-api put them away from the building ('building ZIP, ip-api
   elsewhere') is removed. Knowledge ZIPs without an address are not moved.
+- FALLBACK BUILDING ZIPS, boris 2026-12-05: 10123 (450 7th Ave, an office
+  tower, not a carrier hotel) held 83,902 ranges of 46 ISPs at 9 ip-api
+  points averaging 4.5 km away: ip-api's default for ranges it places only
+  to New York. A single-building ZIP is a fallback when more than half of
+  its fixed ranges lie over building_max_km() from the building (majority
+  test my choice); its ranges keep the ip-api point, count as not a
+  building ZIP (ruling 3) and are not placed (outcome 'not placed, its
+  building ZIP is an ip-api fallback'). Otherwise every range of the ZIP,
+  the far ones too, moves to the building.
 - Bent Street after the run: Verizon, Xfinity and Astound nodes hold the
   two 185 Bent Street objects; AT&T holds 250 Bent Street.
 - itdk_lasthop_member.sql (boris: mid-path lasthop routers join the
@@ -394,9 +403,12 @@ section uses only columns already proven to exist by a successful run.
   itdk_lasthop_member_tbl. 426,462 of the routers sit at points shared by
   over 100 routers of a carrier (maxmind city points). boris 2026-12-04:
   avoid city centroids; a city has several COs and wire closets at their
-  own addresses, and the centroid can be far from all of them. A router at
-  a point of 4 or more routers of the carrier (4 decimals) joins NO node,
-  outcome 'g. at a shared city point, no building information'.
+  own addresses, and the centroid can be far from all of them. boris
+  2026-12-05: move such a router to a real building rather than leave it
+  at the centroid. A router at a point of 4 or more routers of the carrier
+  (4 decimals) joins the building node when exactly one is within
+  building_max_km(); with several, it joins none (outcome g), since which
+  one holds it is unknown.
 - Interconnect and local service coexist: on the run 140 broadband nodes
   are both customer proximate and interconnect. The mark never removes a
   node. Devices left out by ruling a (above the edge) are read for the

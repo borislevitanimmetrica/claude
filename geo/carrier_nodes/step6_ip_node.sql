@@ -226,25 +226,52 @@ GROUP BY u.zip;
 ALTER TABLE s6_zipkind_tmp ADD PRIMARY KEY (zip);
 ANALYZE s6_zipkind_tmp;
 
+-- FALLBACK BUILDING ZIPS, boris 2026-12-05. ip-api gives some single-building
+-- ZIPs to ranges it can place only to the city: 83,902 ranges at 10123, an
+-- office tower at 450 7th Ave, at points averaging 4.5 km away near City
+-- Hall. Such a ZIP says nothing about the building. A single-building ZIP is
+-- a FALLBACK when more than half of the fixed ranges ip-api gives it lie over
+-- building_max_km() from the building (the majority test is my choice). Its
+-- ranges keep their ip-api point and are treated as at a ZIP that is not a
+-- building ZIP: not placed, and evidence for ruling 3. Every other
+-- single-building ZIP moves all its ranges to the building, the far ones too.
+CREATE TEMP TABLE s6_fallback_tmp AS
+SELECT k.zip, count(*) AS ranges,
+       count(*) FILTER (WHERE 6371 * sqrt(pow(radians(p.lat - k.building_lat), 2) +
+             pow(radians(((p.lon - k.building_lon + 540) - floor((p.lon - k.building_lon + 540) / 360) * 360) - 180)
+                 * cos(radians((p.lat + k.building_lat) / 2)), 2)) > building_max_km()) AS far_ranges
+FROM ip2city_dbiplite_probe_tbl p
+JOIN s6_zipkind_tmp k ON k.zip = left(btrim(p.zip), 5) AND k.building_lat IS NOT NULL
+WHERE p.mobile_transit = 'f' AND p.lat IS NOT NULL AND p.lon IS NOT NULL
+GROUP BY k.zip
+HAVING 2 * count(*) FILTER (WHERE 6371 * sqrt(pow(radians(p.lat - k.building_lat), 2) +
+             pow(radians(((p.lon - k.building_lon + 540) - floor((p.lon - k.building_lon + 540) / 360) * 360) - 180)
+                 * cos(radians((p.lat + k.building_lat) / 2)), 2)) > building_max_km()) > count(*);
+ALTER TABLE s6_fallback_tmp ADD PRIMARY KEY (zip);
+ANALYZE s6_fallback_tmp;
+
 CREATE TEMP TABLE s6_range_tmp AS
 SELECT p.network,
-       coalesce(k.building_lat, p.lat::double precision) AS lat,
-       coalesce(k.building_lon, p.lon::double precision) AS lon,
+       CASE WHEN f.zip IS NULL THEN coalesce(k.building_lat, p.lat::double precision) ELSE p.lat::double precision END AS lat,
+       CASE WHEN f.zip IS NULL THEN coalesce(k.building_lon, p.lon::double precision) ELSE p.lon::double precision END AS lon,
        p.lat::double precision AS ipapi_lat, p.lon::double precision AS ipapi_lon,
-       CASE WHEN k.building_lat IS NOT NULL THEN 'moved to its building ZIP' ELSE 'ip-api' END AS location,
+       CASE WHEN f.zip IS NOT NULL THEN 'ip-api, a fallback building ZIP'
+            WHEN k.building_lat IS NOT NULL THEN 'moved to its building ZIP' ELSE 'ip-api' END AS location,
        k.street_address,
        p.isp, p.org, p.zip,
        CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn,
        btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN 'no ZIP'
-            WHEN k.zip IS NULL THEN 'not a building ZIP'
+            WHEN k.zip IS NULL OR f.zip IS NOT NULL THEN 'not a building ZIP'
             ELSE 'building ZIP' END AS zip_class,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN NULL
+            WHEN f.zip IS NOT NULL THEN 'ip-api fallback'
             WHEN k.basis_rank = 1 THEN 'ZCTA'
             WHEN k.basis_rank = 2 THEN 'TIGER address ranges'
             WHEN k.basis_rank = 3 THEN 'Kiro knowledge' END AS zip_basis
 FROM ip2city_dbiplite_probe_tbl p
 LEFT JOIN s6_zipkind_tmp k ON k.zip = left(btrim(p.zip), 5)
+LEFT JOIN s6_fallback_tmp f ON f.zip = left(btrim(p.zip), 5)
 WHERE p.mobile_transit = 'f' AND p.lat IS NOT NULL AND p.lon IS NOT NULL;
 CREATE INDEX ON s6_range_tmp (network);
 ANALYZE s6_range_tmp;
@@ -337,6 +364,7 @@ SELECT r.network, r.isp, r.org, r.asn, r.zip, r.zip_class, r.zip_basis, r.lat, r
        CASE WHEN nr.network IS NULL THEN 'no node of the carrier within 25 km'
             WHEN nr.placed_pids IS NULL THEN 'no node of the carrier within building_max_km()'
             WHEN cardinality(nr.placed_pids) > 1 THEN 'nodes of several carriers within building_max_km()'
+            WHEN r.location = 'ip-api, a fallback building ZIP' THEN 'not placed, its building ZIP is an ip-api fallback'
             WHEN r.zip_class = 'not a building ZIP' THEN 'not placed, its ip-api ZIP is not a building ZIP'
             ELSE 'placed' END AS outcome,
        CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class IN ('building ZIP', 'no ZIP') THEN nr.placed_pids[1] END AS provider_id,
@@ -463,35 +491,53 @@ FROM ip_node_range_tbl GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 \echo
 SELECT left(btrim(zip), 5) AS zip, count(*) AS ranges,
        count(DISTINCT (round(lat::numeric, 3), round(lon::numeric, 3))) AS distinct_points,
-       round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon
+       round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon,
+       coalesce(min(zip_basis), '') AS kind
 FROM ip_node_range_tbl WHERE zip_class = 'not a building ZIP'
 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30;
 
 \echo
-\echo The 30 single-building ZIPs holding the most ranges, each range moved to
-\echo the building before anything else. ipapi_km is how far ip-api had put
-\echo them, on average; distinct_ipapi_points how many points it used.
+\echo The 30 single-building ZIPs holding the most ranges. verdict: moved, every
+\echo range moved to the building; fallback, more than half of them ip-api puts
+\echo over building_max_km() from it, so none is moved or placed (boris
+\echo 2026-12-05). pct_far is that share; ipapi_km the mean distance;
 \echo isps and commonest_isp say whose ranges they are.
 \echo
 WITH m AS (
-    SELECT left(btrim(zip), 5) AS z, isp, street_address, outcome, lat, lon, ipapi_lat, ipapi_lon
-    FROM ip_node_range_tbl WHERE location = 'moved to its building ZIP'),
+    SELECT left(btrim(r.zip), 5) AS z, r.isp, r.outcome, r.location,
+           6371 * sqrt(pow(radians(r.ipapi_lat - b.lat), 2) +
+             pow(radians(((r.ipapi_lon - b.lon + 540) - floor((r.ipapi_lon - b.lon + 540) / 360) * 360) - 180)
+                 * cos(radians((r.ipapi_lat + b.lat) / 2)), 2)) AS km,
+           b.street_address
+    FROM ip_node_range_tbl r
+    JOIN zip_building_address_tmp b ON b.zip = left(btrim(r.zip), 5)
+    WHERE r.location IN ('moved to its building ZIP', 'ip-api, a fallback building ZIP')),
 per_isp AS (
     SELECT DISTINCT ON (z) z, isp, count(*) OVER (PARTITION BY z, isp) AS n
     FROM m ORDER BY z, count(*) OVER (PARTITION BY z, isp) DESC, isp),
 per_zip AS (
-    SELECT z, min(street_address) AS street_address, count(*) AS ranges,
-           count(DISTINCT (round(ipapi_lat::numeric, 3), round(ipapi_lon::numeric, 3))) AS distinct_ipapi_points,
-           round(avg(6371 * sqrt(pow(radians(ipapi_lat - lat), 2) +
-                 pow(radians(((ipapi_lon - lon + 540) - floor((ipapi_lon - lon + 540) / 360) * 360) - 180)
-                     * cos(radians((ipapi_lat + lat) / 2)), 2)))::numeric, 1) AS ipapi_km,
+    SELECT z, min(street_address) AS street_address,
+           CASE WHEN min(location) = 'moved to its building ZIP' THEN 'moved' ELSE 'fallback' END AS verdict,
+           count(*) AS ranges,
+           round(100.0 * count(*) FILTER (WHERE km > building_max_km()) / count(*), 0) AS pct_far,
+           round(avg(km)::numeric, 1) AS ipapi_km,
            count(*) FILTER (WHERE outcome = 'placed') AS placed,
            count(DISTINCT isp) AS isps
     FROM m GROUP BY z)
-SELECT g.z AS zip, g.street_address, g.ranges, g.distinct_ipapi_points, g.ipapi_km, g.placed,
+SELECT g.z AS zip, g.street_address, g.verdict, g.ranges, g.pct_far, g.ipapi_km, g.placed,
        g.isps, i.isp AS commonest_isp, i.n AS commonest_isp_ranges
 FROM per_zip g LEFT JOIN per_isp i ON i.z = g.z
 ORDER BY g.ranges DESC, g.z LIMIT 30;
+
+\echo
+\echo Single-building ZIPs by verdict, over the ranges in scope.
+\echo
+SELECT CASE WHEN location = 'moved to its building ZIP' THEN 'moved' ELSE 'fallback' END AS verdict,
+       count(DISTINCT left(btrim(zip), 5)) AS zips, count(*) AS ranges,
+       count(*) FILTER (WHERE outcome = 'placed') AS placed
+FROM ip_node_range_tbl
+WHERE location IN ('moved to its building ZIP', 'ip-api, a fallback building ZIP')
+GROUP BY 1 ORDER BY 1;
 
 \echo
 \echo Distance to the nearest node of the carrier, any group. The limit is

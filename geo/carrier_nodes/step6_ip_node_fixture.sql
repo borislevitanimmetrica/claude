@@ -39,8 +39,15 @@
 --                is infrastructure, and its tract has no other node in range
 --   10.1.16.0/24 Testco Fiber at node 20, at the White House,   placed, node 20, basis
 --                ZIP 20500, no ZCTA but on TIGER ranges         TIGER address ranges
---   10.1.18.0/24 Testco Fiber, ip-api in Colorado, ZIP 10118,   moved to 350-356 5th Ave
---                the Empire State Building                      first, placed at node 21 there
+--   10.1.18.0/24 Testco Fiber, ip-api in Colorado near node 2,  not placed: the only range
+--                ZIP 10118, the Empire State Building           of 10118 is far from it, so
+--                                                               10118 is an ip-api fallback;
+--                                                               counts as not a building ZIP
+--                                                               for node 2 (ruling 3)
+--   10.1.19.0/24 Testco Fiber, ip-api in Colorado, ZIP 20500    moved to the White House and
+--                                                               placed at node 20: 1 of the 2
+--                                                               ranges of 20500 is far, not
+--                                                               more than half
 --   10.1.17.0/24 Testco Fiber near node 2, ZIP 10151-0001, on   placed, node 2, basis
 --                neither, in zip_building_knowledge.sql, and    Kiro knowledge, not moved
 --                with no address, so not moved
@@ -91,6 +98,7 @@ INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_
  ('10.1.15.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -100.0000, '02238'),
  ('10.1.16.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 38.8986, -77.0366, '20500'),
  ('10.1.18.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10118'),
+('10.1.19.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '20500'),
  ('10.1.17.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10151-0001');
 
 -- INTERCONNECT, option c as revised: node 6 has one device with a known

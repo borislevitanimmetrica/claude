@@ -465,7 +465,7 @@ elif fresh_db; then
     step "fixture, one ip-api range per step 6 outcome" geo/carrier_nodes/step6_ip_node_fixture.sql
     step "step 6, ranges to nodes" geo/carrier_nodes/step6_ip_node.sql
     step "step 6, ranges to nodes AGAIN" geo/carrier_nodes/step6_ip_node.sql
-    if grep -qE '^ +17 [|] +1 [|] +4 [|] +12$' "$log" \
+    if grep -qE '^ +18 [|] +1 [|] +4 [|] +13$' "$log" \
        && grep -qE '^ a. ip-api ZIP among them +[|] +2$' "$log" \
        && grep -qE '^ b. ip-api ZIP not among them +[|] +1$' "$log" \
        && grep -qE '^ d. its nodes serve no ZCTA +[|] +2$' "$log" \
@@ -473,23 +473,28 @@ elif fresh_db; then
        && grep -qE '^ placed +[|] +6$' "$log" \
        && grep -qE '^ not placed, its ip-api ZIP is not a building ZIP +[|] +3$' "$log" \
        && grep -qE '^ building ZIP +[|] ZCTA +[|] ip-api +[|] +3 [|] +2$' "$log" \
-       && grep -qE '^ building ZIP +[|] TIGER address ranges +[|] moved to its building ZIP +[|] +2 [|] +2$' "$log" \
+       && grep -qE '^ building ZIP +[|] TIGER address ranges +[|] moved to its building ZIP +[|] +2 [|] +1$' "$log" \
+       && grep -qE '^ not a building ZIP +[|] ip-api fallback +[|] ip-api, a fallback building ZIP +[|] +1 [|] +1$' "$log" \
+       && grep -qE '^ not placed, its building ZIP is an ip-api fallback +[|] +1$' "$log" \
+       && grep -qE '^ 10118 +[|] +1 [|] +1 [|] +39.0000 [|] -103.7971 [|] ip-api fallback$' "$log" \
+       && grep -qE '^ fallback +[|] +1 [|] +1 [|] +0$' "$log" \
+       && grep -qE '^ moved +[|] +1 [|] +2 [|] +2$' "$log" \
        && grep -qE '^ building ZIP +[|] Kiro knowledge +[|] ip-api +[|] +1 [|] +1$' "$log" \
        && grep -qE '^ not a building ZIP +[|] +[|] ip-api +[|] +3 [|] +2$' "$log" \
        && grep -qE '^ 02238 +[|] +3 [|] +3 [|]' "$log" \
-       && grep -qE '^ 10118 +[|] 350-356 5th Ave +[|] +1 [|] +1 [|] +2551.4 [|] +1 [|] +1 [|] Testco Fiber +[|] +1$' "$log" \
-       && grep -qE '^ 20500 +[|] 1600-1698 Pennsylvania Ave NW +[|] +1 [|] +1 [|] +0.0 [|] +1 [|] +1 [|] Testco Fiber +[|] +1$' "$log" \
-       && grep -qE '^ broadband +[|] customer proximate +[|] +4 [|] +5 [|] +1 [|] +0 [|] +1 [|] +0 [|] +3 [|] +0$' "$log" \
+       && grep -qE '^ 10118 +[|] 350-356 5th Ave +[|] fallback +[|] +1 [|] +100 [|] +2551.4 [|] +0 [|] +1 [|] Testco Fiber +[|] +1$' "$log" \
+       && grep -qE '^ 20500 +[|] 1600-1698 Pennsylvania Ave NW +[|] moved +[|] +2 [|] +50 [|] +1157.1 [|] +2 [|] +1 [|] Testco Fiber +[|] +2$' "$log" \
+       && grep -qE '^ broadband +[|] customer proximate +[|] +3 [|] +5 [|] +2 [|] +0 [|] +1 [|] +0 [|] +2 [|] +0$' "$log" \
        && grep -qE '^ broadband +[|] infrastructure +[|] +2 [|] +0 [|] +2 [|] +1 [|] +1 [|] +0 [|] +1 [|] +1$' "$log" \
-       && grep -qE '^ broadband +[|] no evidence +[|] +1 [|] +0 [|] +0 [|] +0 [|] +1 [|] +0 [|] +0 [|] +0$' "$log" \
+       && grep -qE '^ broadband +[|] no evidence +[|] +2 [|] +0 [|] +0 [|] +0 [|] +1 [|] +0 [|] +1 [|] +0$' "$log" \
        && grep -qE '^ c. ip-api gave no ZIP +[|] +1$' "$log" \
        && grep -qE '^ b. 1 +[|] +2$' "$log" \
        && grep -qE '^ c. 2 to 3 +[|] +2$' "$log" \
        && grep -qE '^ broadband and dsl +[|] +1$' "$log" \
        && grep -qE '^ Testco Fiber +[|] Testco Holdings +[|] +900001 [|] Testco +[|] +1$' "$log" \
        && ! grep -q "Some University\|Unmapped ISP\|Some Host\|Acme" "$log" \
-       && grep -qE '^ success +[|] f +[|] +17 [|] +17$' "$log"; then
-        echo "  ok   step 6 report: scope keeps only ranges whose AS, isp and org are carriers, building ZIPs by ZCTA, TIGER range or knowledge, a P.O. box ZIP not placed, a building ZIP range ip-api put in Colorado moved to 350-356 5th Ave, a dropped device read for one node, ZCTAs per range, both groups"
+       && grep -qE '^ success +[|] f +[|] +18 [|] +18$' "$log"; then
+        echo "  ok   step 6 report: scope keeps only ranges whose AS, isp and org are carriers, building ZIPs by ZCTA, TIGER range or knowledge, a P.O. box ZIP not placed, 10118, whose only range ip-api puts in Colorado, a fallback and not placed, 20500 with 1 of 2 ranges far still moved to the White House, a dropped device read for one node, ZCTAs per range, both groups"
     else
         echo "  FAIL step 6 report"
         tail -40 "$log" | sed 's/^/        /'
@@ -619,7 +624,7 @@ elif fresh_db; then
         P -P pager=off -f geo/carrier_nodes/node_role_measure.sql >"$log" 2>&1
         if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
            && grep -qE '^ broadband +[|] infrastructure +[|] +2 [|] +0 [|] +0 [|] +2 [|] +2 [|] +2$' "$log" \
-           && grep -qE '^ broadband +[|] customer proximate +[|] +4 [|] +0 [|] +5 [|] +1 [|]' "$log" \
+           && grep -qE '^ broadband +[|] customer proximate +[|] +3 [|] +0 [|] +5 [|] +2 [|]' "$log" \
            && grep -qE '^ broadband +[|] +2 [|] +1 [|] +1 [|] +155.5$' "$log" \
            && grep -qE '^ broadband +[|] +0$' "$log" \
            && grep -qE '^ +3 [|] +900001 [|] Testco +[|] broadband +[|] +1 [|] +1 [|] +1 [|]' "$log" \
@@ -664,7 +669,7 @@ elif fresh_db; then
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "these tables exist and were not built by step6_ip_node.sql: ip_node_tbl. NOTHING WAS DROPPED" "$log" \
        && [ "$(P -At -c "SELECT x FROM ip_node_tbl")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 12 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 13 ]; then
         echo "  ok   step 6, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL step 6, a table of the same name it did not build"
@@ -675,7 +680,7 @@ elif fresh_db; then
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "1 networks appear more than once among the fixed ranges with a location" "$log" \
        && [ "$(P -At -c "SELECT to_regclass('ip_node_tbl') IS NULL")" = t ] \
-       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 12 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 13 ]; then
         echo "  ok   step 6, a network twice in the probe table: stops, and builds nothing"
     else
         echo "  FAIL step 6, a network twice in the probe table"
@@ -1478,9 +1483,9 @@ if fresh_db; then
     for pass in first again; do
         P -P pager=off -f geo/carrier_nodes/itdk_lasthop_member.sql >"$log" 2>&1
         if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && grep -q "ITDK LASTHOP MEMBERS DONE" "$log" \
-           && [ "$(P -At -c "$lmq")" = "N1:1:broadband:-:c,N10:1:broadband:-:g,N11:1:broadband:-:g,N12:1:broadband:-:g,N14:1:broadband:-:g,N15:1:broadband:-:g,N16:1:broadband:-:g,N17:1:broadband:-:g,N4:1:broadband:3:a,N5:1:broadband:-:d,N6:1:broadband:-:e,N7:2:broadband:-:b,N9:1:broadband:-:g" ] \
+           && [ "$(P -At -c "$lmq")" = "N1:1:broadband:-:c,N10:1:broadband:-:g,N11:1:broadband:-:g,N12:1:broadband:-:g,N14:1:broadband:3:a,N15:1:broadband:3:a,N16:1:broadband:3:a,N17:1:broadband:3:a,N4:1:broadband:3:a,N5:1:broadband:-:d,N6:1:broadband:-:e,N7:2:broadband:-:b,N9:1:broadband:-:g" ] \
            && [ "$(P -At -c "SELECT count(*) FROM headend_node_member_tbl")" = "$members_before" ]; then
-            echo "  ok   lasthop members, $pass run: a mid-path router joins the nearest building node; already a device, destination only, no flags, no building within the limit, a shared city point with two buildings near, one with a single building 1.7 km away (boris: avoid city centroids), and a non-carrier AS each kept out; the merge tables unchanged"
+            echo "  ok   lasthop members, $pass run: a mid-path router joins the nearest building node; already a device, destination only, no flags, no building within the limit, a shared city point with two buildings near and a non-carrier AS kept out; a shared city point with a single building 1.7 km away joins it (boris 2026-12-05); the merge tables unchanged"
         else
             echo "  FAIL lasthop members, $pass run: got $(P -At -c "$lmq")"
             grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
