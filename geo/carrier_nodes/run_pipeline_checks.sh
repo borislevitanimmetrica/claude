@@ -477,8 +477,8 @@ elif fresh_db; then
        && grep -qE '^ building ZIP +[|] Kiro knowledge +[|] ip-api +[|] +1 [|] +1$' "$log" \
        && grep -qE '^ not a building ZIP +[|] +[|] ip-api +[|] +3 [|] +2$' "$log" \
        && grep -qE '^ 02238 +[|] +3 [|] +3 [|]' "$log" \
-       && grep -qE '^ 10118 +[|] 350-356 5th Ave +[|] +1 [|] +1 [|] +2551.4 [|] +1$' "$log" \
-       && grep -qE '^ 20500 +[|] 1600-1698 Pennsylvania Ave NW +[|] +1 [|] +1 [|] +0.0 [|] +1$' "$log" \
+       && grep -qE '^ 10118 +[|] 350-356 5th Ave +[|] +1 [|] +1 [|] +2551.4 [|] +1 [|] +1 [|] Testco Fiber +[|] +1$' "$log" \
+       && grep -qE '^ 20500 +[|] 1600-1698 Pennsylvania Ave NW +[|] +1 [|] +1 [|] +0.0 [|] +1 [|] +1 [|] Testco Fiber +[|] +1$' "$log" \
        && grep -qE '^ broadband +[|] customer proximate +[|] +4 [|] +5 [|] +1 [|] +0 [|] +1 [|] +0 [|] +3 [|] +0$' "$log" \
        && grep -qE '^ broadband +[|] infrastructure +[|] +2 [|] +0 [|] +2 [|] +1 [|] +1 [|] +0 [|] +1 [|] +1$' "$log" \
        && grep -qE '^ broadband +[|] no evidence +[|] +1 [|] +0 [|] +0 [|] +0 [|] +1 [|] +0 [|] +0 [|] +0$' "$log" \

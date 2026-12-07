@@ -116,7 +116,9 @@ INSERT INTO headend_node_device_tbl VALUES
 -- measured grade 0.5 km from node 4, marks node 4; 10.0.9.7 the same but a
 -- city centroid, so it does not mark node 1; 10.0.9.8 measured but 3 km
 -- from any node, so it marks nothing.
-CREATE TABLE headend_node_excluded_tbl (provider_id integer, merge_group text, node_ip inet,
+-- node_ip is text, as carrier_node_merge.py declares it; inet here hid a
+-- type mismatch that stopped boris's run of 2026-12-05.
+CREATE TABLE headend_node_excluded_tbl (provider_id integer, merge_group text, node_ip text,
     lat double precision, lon double precision, city text, grade text, reason text, technologies smallint[]);
 INSERT INTO headend_node_excluded_tbl VALUES
  (900001, 'broadband', '10.0.9.6', 39.0, -103.4942, '', 'site_subcity', 'two or more links above the ITDK lasthop routers', '{50}'),

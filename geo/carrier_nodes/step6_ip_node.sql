@@ -366,6 +366,9 @@ ALTER TABLE ip_node_tbl ADD PRIMARY KEY (network, merge_group);
 CREATE INDEX ip_node_node_ix ON ip_node_tbl (node_id);
 COMMENT ON TABLE ip_node_tbl IS
 'Step 6: each placed range and the nearest node of its carrier within building_max_km() in each merge group; a range near nodes of both groups has both rows (boris ruling 3). Built by step6_ip_node.sql.';
+-- headend_node_excluded_tbl.node_ip is text, written by carrier_node_merge.py
+-- in host() form; headend_node_device_tbl.node_ip is inet, so the device
+-- side is compared through host(), as the member join does.
 -- The interconnect mark per node, in one grouped pass; the first version
 -- searched the member table once per node, and that table is not keyed on
 -- node_id.
@@ -397,7 +400,7 @@ FROM (SELECT m.node_id, d.other_carrier_neighbour, false AS dropped
       SELECT r.node_id, d.other_carrier_neighbour, true
       FROM s6_dropped_tmp r
       JOIN (SELECT DISTINCT node_ip, provider_id, other_carrier_neighbour FROM headend_node_device_tbl) d
-        ON d.node_ip = r.node_ip AND d.provider_id = r.provider_id
+        ON host(d.node_ip) = r.node_ip AND d.provider_id = r.provider_id
       WHERE d.other_carrier_neighbour IS NOT NULL) u
 GROUP BY node_id;
 ALTER TABLE s6_icx_tmp ADD PRIMARY KEY (node_id);
@@ -468,15 +471,27 @@ GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30;
 \echo The 30 single-building ZIPs holding the most ranges, each range moved to
 \echo the building before anything else. ipapi_km is how far ip-api had put
 \echo them, on average; distinct_ipapi_points how many points it used.
+\echo isps and commonest_isp say whose ranges they are.
 \echo
-SELECT left(btrim(zip), 5) AS zip, min(street_address) AS street_address, count(*) AS ranges,
-       count(DISTINCT (round(ipapi_lat::numeric, 3), round(ipapi_lon::numeric, 3))) AS distinct_ipapi_points,
-       round(avg(6371 * sqrt(pow(radians(ipapi_lat - lat), 2) +
-             pow(radians(((ipapi_lon - lon + 540) - floor((ipapi_lon - lon + 540) / 360) * 360) - 180)
-                 * cos(radians((ipapi_lat + lat) / 2)), 2)))::numeric, 1) AS ipapi_km,
-       count(*) FILTER (WHERE outcome = 'placed') AS placed
-FROM ip_node_range_tbl WHERE location = 'moved to its building ZIP'
-GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT 30;
+WITH m AS (
+    SELECT left(btrim(zip), 5) AS z, isp, street_address, outcome, lat, lon, ipapi_lat, ipapi_lon
+    FROM ip_node_range_tbl WHERE location = 'moved to its building ZIP'),
+per_isp AS (
+    SELECT DISTINCT ON (z) z, isp, count(*) OVER (PARTITION BY z, isp) AS n
+    FROM m ORDER BY z, count(*) OVER (PARTITION BY z, isp) DESC, isp),
+per_zip AS (
+    SELECT z, min(street_address) AS street_address, count(*) AS ranges,
+           count(DISTINCT (round(ipapi_lat::numeric, 3), round(ipapi_lon::numeric, 3))) AS distinct_ipapi_points,
+           round(avg(6371 * sqrt(pow(radians(ipapi_lat - lat), 2) +
+                 pow(radians(((ipapi_lon - lon + 540) - floor((ipapi_lon - lon + 540) / 360) * 360) - 180)
+                     * cos(radians((ipapi_lat + lat) / 2)), 2)))::numeric, 1) AS ipapi_km,
+           count(*) FILTER (WHERE outcome = 'placed') AS placed,
+           count(DISTINCT isp) AS isps
+    FROM m GROUP BY z)
+SELECT g.z AS zip, g.street_address, g.ranges, g.distinct_ipapi_points, g.ipapi_km, g.placed,
+       g.isps, i.isp AS commonest_isp, i.n AS commonest_isp_ranges
+FROM per_zip g LEFT JOIN per_isp i ON i.z = g.z
+ORDER BY g.ranges DESC, g.z LIMIT 30;
 
 \echo
 \echo Distance to the nearest node of the carrier, any group. The limit is
