@@ -34,9 +34,11 @@
 -- not use a ZCTA presence test as it would omit single buildings in
 -- scope. Use your own knowledge or USPS or Census Bureau information to
 -- identify ZIPs for single buildings and include them. Exclude ZIPs that
--- do not correspond to buildings." A range whose ip-api ZIP is not a
--- building ZIP is NOT placed. A ZIP is a building ZIP, column zip_basis,
--- when any of these holds, tried in this order:
+-- do not correspond to buildings." CLASSES, boris 2026-12-05: a ZIP with
+-- street addresses is a 'street ZIP'; one without is a 'P.O. box ZIP', a
+-- transit node and out of scope for ITDK-BDC. A range at a P.O. box ZIP is
+-- NOT placed. A ZIP is a street ZIP, column zip_basis, when any of these
+-- holds, tried in this order:
 --   ZCTA                  it has a 2020 ZCTA in tract_zcta_tbl: the Census
 --                         found addresses with it in census blocks
 --   TIGER address ranges  the Census assigns it to a street address range
@@ -47,12 +49,12 @@
 --   Kiro knowledge        zip_building_knowledge.sql, a short list of
 --                         single-building ZIPs on neither, each with its
 --                         evidence
--- Anything else, P.O. box and military ZIPs above all, is 'not a building
--- ZIP'. No free USPS list of ZIP types exists: the USPS classification is
+-- Anything else is a 'P.O. box ZIP': P.O. box and military ZIPs above all,
+-- and the few non-US postal codes ip-api gives (M5A, Toronto). No free USPS list of ZIP types exists: the USPS classification is
 -- licensed, and the USPS lookup site refuses scripts. MEASURED LIMIT: of
 -- 54 P.O. box ZIPs named from memory, 9 are on 1 to 16 TIGER ranges, so a
 -- P.O. box ZIP whose post office has a street address can pass as a
--- building ZIP; 02238, 02112, 10008 and most others do not. A range with
+-- street ZIP; 02238, 02112, 10008 and most others do not. A range with
 -- no ZIP at all is not covered by the ruling and is placed as before.
 --
 -- A RANGE AT A SINGLE-BUILDING ZIP IS MOVED TO THE BUILDING FIRST. boris
@@ -66,13 +68,13 @@
 -- its street address is recorded, before scope, placement or role. The
 -- ip-api point is kept in ipapi_lat and ipapi_lon; location says which.
 --
--- NODE ROLE, boris ruling 3: a node is infrastructure when EVERY range of
--- its carrier that ip-api puts within building_max_km() of it, and that it
--- would hold were the ZIP ignored, is at a ZIP that is not a building ZIP.
--- Ranges with no ZIP count neither way; a node with none at all has no
--- evidence. Device addresses do not count (ruling 1, boris 2026-12-04).
--- Written to node_role_tbl; nothing is yet removed for it, that awaits a
--- ruling.
+-- NODE ROLE, boris 2026-12-03, the 100 pct rule: a node is infrastructure
+-- when EVERY range of its carrier that ip-api puts within building_max_km()
+-- of it, and that it would hold were the ZIP ignored, is at a P.O. box ZIP.
+-- Ranges with no ZIP, and ranges at a fallback single-building ZIP (boris
+-- 2026-12-05), count neither way; a node with none at all has no evidence.
+-- Device addresses do not count (ruling 1, boris 2026-12-04). Written to
+-- node_role_tbl; node_infra_decision.sql acts on it.
 --
 -- INTERCONNECT, boris option c, revised 2026-12-04: a carrier node that
 -- links to other carriers also links to its own nodes elsewhere, as
@@ -81,8 +83,8 @@
 -- when a device of the node has a known ITDK neighbour in an AS mapped to
 -- another carrier and not to its own (headend_node_device_tbl
 -- .other_carrier_neighbour); false when its devices have known neighbours
--- and none is; NULL when none has a known neighbour. The proviso is ruling 2 above: its ranges at a ZIP
--- that is not a building ZIP, a P.O. box ZIP above all, are not placed.
+-- and none is; NULL when none has a known neighbour. The proviso is ruling 2 above: its ranges at a
+-- P.O. box ZIP are not placed.
 -- A mark only; nothing is removed for it.
 -- DROPPED DEVICES ARE READ TOO, boris 2026-12-04: ruling a leaves out
 -- devices two or more links above the lasthop routers, so a building whose
@@ -96,7 +98,7 @@
 -- WHICH NODE. In each merge group, broadband and dsl, the nearest node of
 -- the carrier within building_max_km(), 2 km (boris: 2 km throughout). A
 -- range within the limit of a node in BOTH groups goes to both (boris
--- ruling 3, 2026-12-01: both). Nearest nodes out to 25 km are measured for
+-- 2026-12-01, both groups). Nearest nodes out to 25 km are measured for
 -- the report only, so the cost of the limit can be seen.
 --
 -- WHAT IT WRITES, both derived, replaced in one transaction:
@@ -232,8 +234,8 @@ ANALYZE s6_zipkind_tmp;
 -- Hall. Such a ZIP says nothing about the building. A single-building ZIP is
 -- a FALLBACK when more than half of the fixed ranges ip-api gives it lie over
 -- building_max_km() from the building (the majority test is my choice). Its
--- ranges keep their ip-api point and are treated as at a ZIP that is not a
--- building ZIP: not placed, and evidence for ruling 3. Every other
+-- ranges keep their ip-api point, zip_class 'fallback ZIP': not placed,
+-- and no evidence either way for the node role (boris 2026-12-05). Every other
 -- single-building ZIP moves all its ranges to the building, the far ones too.
 CREATE TEMP TABLE s6_fallback_tmp AS
 SELECT k.zip, count(*) AS ranges,
@@ -255,15 +257,16 @@ SELECT p.network,
        CASE WHEN f.zip IS NULL THEN coalesce(k.building_lat, p.lat::double precision) ELSE p.lat::double precision END AS lat,
        CASE WHEN f.zip IS NULL THEN coalesce(k.building_lon, p.lon::double precision) ELSE p.lon::double precision END AS lon,
        p.lat::double precision AS ipapi_lat, p.lon::double precision AS ipapi_lon,
-       CASE WHEN f.zip IS NOT NULL THEN 'ip-api, a fallback building ZIP'
-            WHEN k.building_lat IS NOT NULL THEN 'moved to its building ZIP' ELSE 'ip-api' END AS location,
+       CASE WHEN f.zip IS NOT NULL THEN 'ip-api, a fallback single-building ZIP'
+            WHEN k.building_lat IS NOT NULL THEN 'moved to its single-building ZIP' ELSE 'ip-api' END AS location,
        k.street_address,
        p.isp, p.org, p.zip,
        CASE WHEN p."as" ~ '^AS[0-9]+' THEN substring(p."as" FROM '^AS([0-9]+)')::bigint END AS asn,
        btrim(regexp_replace(coalesce(p."as", ''), '^AS[0-9]+', '')) AS as_name,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN 'no ZIP'
-            WHEN k.zip IS NULL OR f.zip IS NOT NULL THEN 'not a building ZIP'
-            ELSE 'building ZIP' END AS zip_class,
+            WHEN f.zip IS NOT NULL THEN 'fallback ZIP'
+            WHEN k.zip IS NULL THEN 'P.O. box ZIP'
+            ELSE 'street ZIP' END AS zip_class,
        CASE WHEN coalesce(left(btrim(p.zip), 5), '') = '' THEN NULL
             WHEN f.zip IS NOT NULL THEN 'ip-api fallback'
             WHEN k.basis_rank = 1 THEN 'ZCTA'
@@ -361,13 +364,17 @@ cr AS (
     FROM s6_cand_tmp GROUP BY network)
 SELECT r.network, r.isp, r.org, r.asn, r.zip, r.zip_class, r.zip_basis, r.lat, r.lon,
        r.ipapi_lat, r.ipapi_lon, r.location, r.street_address, cr.carriers, nr.nearest_km,
-       CASE WHEN nr.network IS NULL THEN 'no node of the carrier within 25 km'
+       -- The ZIP kind is decided first: a P.O. box ZIP is out of scope and a
+       -- fallback single-building ZIP says only the city, whatever node is
+       -- near. Until 2026-12-05 the distance came first, so such ranges far
+       -- from a node were counted as having no node within the limit.
+       CASE WHEN r.zip_class = 'P.O. box ZIP' THEN 'not placed, its ip-api ZIP is a P.O. box ZIP, transit'
+            WHEN r.zip_class = 'fallback ZIP' THEN 'not placed, its single-building ZIP is an ip-api fallback'
+            WHEN nr.network IS NULL THEN 'no node of the carrier within 25 km'
             WHEN nr.placed_pids IS NULL THEN 'no node of the carrier within building_max_km()'
             WHEN cardinality(nr.placed_pids) > 1 THEN 'nodes of several carriers within building_max_km()'
-            WHEN r.location = 'ip-api, a fallback building ZIP' THEN 'not placed, its building ZIP is an ip-api fallback'
-            WHEN r.zip_class = 'not a building ZIP' THEN 'not placed, its ip-api ZIP is not a building ZIP'
             ELSE 'placed' END AS outcome,
-       CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class IN ('building ZIP', 'no ZIP') THEN nr.placed_pids[1] END AS provider_id,
+       CASE WHEN cardinality(nr.placed_pids) = 1 AND r.zip_class IN ('street ZIP', 'no ZIP') THEN nr.placed_pids[1] END AS provider_id,
        CASE WHEN cardinality(nr.placed_pids) = 1 THEN nr.placed_pids[1] END AS near_provider_id
 FROM s6_range_tmp r
 JOIN cr ON cr.network = r.network
@@ -393,7 +400,7 @@ WHERE s.outcome = 'placed' AND n.km <= building_max_km();
 ALTER TABLE ip_node_tbl ADD PRIMARY KEY (network, merge_group);
 CREATE INDEX ip_node_node_ix ON ip_node_tbl (node_id);
 COMMENT ON TABLE ip_node_tbl IS
-'Step 6: each placed range and the nearest node of its carrier within building_max_km() in each merge group; a range near nodes of both groups has both rows (boris ruling 3). Built by step6_ip_node.sql.';
+'Step 6: each placed range and the nearest node of its carrier within building_max_km() in each merge group; a range near nodes of both groups has both rows (boris 2026-12-01). Built by step6_ip_node.sql.';
 -- headend_node_excluded_tbl.node_ip is text, written by carrier_node_merge.py
 -- in host() form; headend_node_device_tbl.node_ip is inet, so the device
 -- side is compared through host(), as the member join does.
@@ -440,11 +447,12 @@ WITH near AS (
     JOIN s6_near_tmp n ON n.network = s.network AND n.provider_id = s.near_provider_id
     WHERE n.km <= building_max_km())
 SELECT h.node_id, h.provider_id, h.merge_group,
-       count(*) FILTER (WHERE x.zip_class = 'building ZIP')::integer AS ranges_building_zip,
-       count(*) FILTER (WHERE x.zip_class = 'not a building ZIP')::integer AS ranges_not_building_zip,
+       count(*) FILTER (WHERE x.zip_class = 'street ZIP')::integer AS ranges_street_zip,
+       count(*) FILTER (WHERE x.zip_class = 'P.O. box ZIP')::integer AS ranges_po_box_zip,
+       count(*) FILTER (WHERE x.zip_class = 'fallback ZIP')::integer AS ranges_fallback_zip,
        count(*) FILTER (WHERE x.zip_class = 'no ZIP')::integer AS ranges_no_zip,
-       CASE WHEN count(*) FILTER (WHERE x.zip_class = 'building ZIP') > 0 THEN 'customer proximate'
-            WHEN count(*) FILTER (WHERE x.zip_class = 'not a building ZIP') > 0 THEN 'infrastructure'
+       CASE WHEN count(*) FILTER (WHERE x.zip_class = 'street ZIP') > 0 THEN 'customer proximate'
+            WHEN count(*) FILTER (WHERE x.zip_class = 'P.O. box ZIP') > 0 THEN 'infrastructure'
             ELSE 'no evidence' END AS role,
        c.interconnect, coalesce(c.dropped_devices_read, 0)::integer AS dropped_devices_read
 FROM headend_node_tbl h
@@ -453,7 +461,7 @@ LEFT JOIN s6_icx_tmp c ON c.node_id = h.node_id
 GROUP BY h.node_id, h.provider_id, h.merge_group, c.interconnect, c.dropped_devices_read;
 ALTER TABLE node_role_tbl ADD PRIMARY KEY (node_id);
 COMMENT ON TABLE node_role_tbl IS
-'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by whether their ip-api ZIP is a building ZIP: a ZCTA, on a TIGER address range, or a known single building. infrastructure: every such range with a ZIP is at a ZIP that is not a building ZIP, such as a P.O. box ZIP (boris ruling 3, only at 100 pct). Ranges with no ZIP count neither way. interconnect (boris option c, revised): a device of the node has a known ITDK neighbour in an AS of another carrier and not of its own; NULL when none has a known neighbour. Devices left out by ruling a, of a measured grade, count for the nearest measured node of their carrier within building_max_km() (dropped_devices_read). Built by step6_ip_node.sql.';
+'Each node and the ranges of its carrier that ip-api puts within building_max_km() of it, by the kind of their ip-api ZIP: a street ZIP (a ZCTA, on a TIGER address range, or a known single building), a P.O. box ZIP, or a fallback single-building ZIP. infrastructure: every such range with a ZIP is at a P.O. box ZIP (boris 2026-12-03, only at 100 pct). Ranges with no ZIP or at a fallback ZIP count neither way (boris 2026-12-05). interconnect (boris option c, revised): a device of the node has a known ITDK neighbour in an AS of another carrier and not of its own; NULL when none has a known neighbour. Devices left out by ruling a, of a measured grade, count for the nearest measured node of their carrier within building_max_km() (dropped_devices_read). Built by step6_ip_node.sql.';
 COMMIT;
 ANALYZE ip_node_range_tbl;
 ANALYZE ip_node_tbl;
@@ -468,11 +476,12 @@ SELECT outcome, count(*) AS ranges
 FROM ip_node_range_tbl GROUP BY 1 ORDER BY 1;
 
 \echo
-\echo NODE ROLES, boris ruling 3: infrastructure when every range near it with
-\echo a ZIP is at a ZIP that is not a building ZIP.
+\echo NODE ROLES, boris 2026-12-03: infrastructure when every range near it
+\echo with a ZIP is at a P.O. box ZIP. Fallback ZIPs count neither way.
 \echo
-SELECT merge_group, role, count(*) AS nodes, sum(ranges_building_zip) AS ranges_building_zip,
-       sum(ranges_not_building_zip) AS ranges_not_building_zip, sum(ranges_no_zip) AS ranges_no_zip,
+SELECT merge_group, role, count(*) AS nodes, sum(ranges_street_zip) AS ranges_street_zip,
+       sum(ranges_po_box_zip) AS ranges_po_box_zip, sum(ranges_fallback_zip) AS ranges_fallback_zip,
+       sum(ranges_no_zip) AS ranges_no_zip,
        count(*) FILTER (WHERE interconnect) AS interconnect,
        count(*) FILTER (WHERE interconnect IS FALSE) AS not_interconnect,
        count(*) FILTER (WHERE interconnect IS NULL) AS interconnect_unknown,
@@ -486,14 +495,14 @@ SELECT zip_class, coalesce(zip_basis, '') AS zip_basis, location, count(*) AS ra
 FROM ip_node_range_tbl GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 
 \echo
-\echo The 30 ZIPs that are not building ZIPs holding the most ranges. Their
-\echo ranges are not placed. Check for single buildings the Census misses.
+\echo The 30 P.O. box and fallback ZIPs holding the most ranges. Their ranges
+\echo are not placed. Check for single buildings the Census misses.
 \echo
 SELECT left(btrim(zip), 5) AS zip, count(*) AS ranges,
        count(DISTINCT (round(lat::numeric, 3), round(lon::numeric, 3))) AS distinct_points,
        round(avg(lat)::numeric, 4) AS lat, round(avg(lon)::numeric, 4) AS lon,
        coalesce(min(zip_basis), '') AS kind
-FROM ip_node_range_tbl WHERE zip_class = 'not a building ZIP'
+FROM ip_node_range_tbl WHERE zip_class IN ('P.O. box ZIP', 'fallback ZIP')
 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30;
 
 \echo
@@ -511,13 +520,13 @@ WITH m AS (
            b.street_address
     FROM ip_node_range_tbl r
     JOIN zip_building_address_tmp b ON b.zip = left(btrim(r.zip), 5)
-    WHERE r.location IN ('moved to its building ZIP', 'ip-api, a fallback building ZIP')),
+    WHERE r.location IN ('moved to its single-building ZIP', 'ip-api, a fallback single-building ZIP')),
 per_isp AS (
     SELECT DISTINCT ON (z) z, isp, count(*) OVER (PARTITION BY z, isp) AS n
     FROM m ORDER BY z, count(*) OVER (PARTITION BY z, isp) DESC, isp),
 per_zip AS (
     SELECT z, min(street_address) AS street_address,
-           CASE WHEN min(location) = 'moved to its building ZIP' THEN 'moved' ELSE 'fallback' END AS verdict,
+           CASE WHEN min(location) = 'moved to its single-building ZIP' THEN 'moved' ELSE 'fallback' END AS verdict,
            count(*) AS ranges,
            round(100.0 * count(*) FILTER (WHERE km > building_max_km()) / count(*), 0) AS pct_far,
            round(avg(km)::numeric, 1) AS ipapi_km,
@@ -532,11 +541,27 @@ ORDER BY g.ranges DESC, g.z LIMIT 30;
 \echo
 \echo Single-building ZIPs by verdict, over the ranges in scope.
 \echo
-SELECT CASE WHEN location = 'moved to its building ZIP' THEN 'moved' ELSE 'fallback' END AS verdict,
+SELECT CASE WHEN location = 'moved to its single-building ZIP' THEN 'moved' ELSE 'fallback' END AS verdict,
        count(DISTINCT left(btrim(zip), 5)) AS zips, count(*) AS ranges,
        count(*) FILTER (WHERE outcome = 'placed') AS placed
 FROM ip_node_range_tbl
-WHERE location IN ('moved to its building ZIP', 'ip-api, a fallback building ZIP')
+WHERE location IN ('moved to its single-building ZIP', 'ip-api, a fallback single-building ZIP')
+GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo Ranges with no node of their carrier within building_max_km(), by how
+\echo many ranges of the same carriers ip-api puts at the same point, to 4
+\echo decimals. A point holding many ranges is a city default, not a site.
+\echo
+WITH pt AS (
+    SELECT carriers, round(lat::numeric, 4) AS la, round(lon::numeric, 4) AS lo, count(*) AS n
+    FROM ip_node_range_tbl GROUP BY 1, 2, 3)
+SELECT CASE WHEN p.n = 1 THEN 'a. alone' WHEN p.n < 10 THEN 'b. 2 to 9'
+            WHEN p.n < 100 THEN 'c. 10 to 99' ELSE 'd. 100 or more' END AS ranges_at_the_point,
+       count(*) AS ranges, count(DISTINCT (p.carriers, p.la, p.lo)) AS points
+FROM ip_node_range_tbl r
+JOIN pt p ON p.carriers = r.carriers AND p.la = round(r.lat::numeric, 4) AND p.lo = round(r.lon::numeric, 4)
+WHERE r.outcome = 'no node of the carrier within building_max_km()'
 GROUP BY 1 ORDER BY 1;
 
 \echo
@@ -555,7 +580,7 @@ FROM ip_node_range_tbl
 GROUP BY 1 ORDER BY 1;
 
 \echo
-\echo Placed ranges by the merge groups of their nodes (ruling 3: both).
+\echo Placed ranges by the merge groups of their nodes (boris 2026-12-01: both).
 \echo
 SELECT groups, count(*) AS ranges
 FROM (SELECT network, string_agg(merge_group, ' and ' ORDER BY merge_group) AS groups
@@ -590,7 +615,7 @@ SELECT to_regclass('node_zip_tbl') IS NOT NULL AS has_zctas \gset
 \echo PLACED RANGES AND THE ZIP CODES THEIR NODES SERVE, from step 7.
 \echo ===========================================================
 \echo
-\echo How many ZIPs, ZCTAs and building ZIPs, a placed range targets, over
+\echo How many ZIPs, ZCTAs and single-building ZIPs, a placed range targets, over
 \echo all its nodes.
 \echo
 WITH t AS (

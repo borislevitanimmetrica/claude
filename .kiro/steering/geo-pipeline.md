@@ -396,6 +396,16 @@ section uses only columns already proven to exist by a successful run.
   building ZIP (ruling 3) and are not placed (outcome 'not placed, its
   building ZIP is an ip-api fallback'). Otherwise every range of the ZIP,
   the far ones too, moves to the building.
+- NAMES, boris 2026-12-05. zip_class 'street ZIP' (a ZCTA, a TIGER address
+  range, or a known building), 'P.O. box ZIP' (neither: P.O. box, military
+  and the few non-US codes; transit nodes, OUT OF SCOPE for ITDK-BDC),
+  'fallback ZIP' (a fallback single-building ZIP), 'no ZIP'. Never say
+  "building ZIP" for a street ZIP; "single-building ZIP" means one building.
+  Fallback ranges count NEITHER way for the 100 pct infrastructure rule
+  (boris 2026-12-05). Step 6 decides the ZIP kind before the distance to a
+  node, so P.O. box and fallback ranges are never counted as "no node within
+  the limit". The two rulings once both called ruling 3 are named by date:
+  2026-12-01 both groups; 2026-12-03 the 100 pct infrastructure rule.
 - Bent Street after the run: Verizon, Xfinity and Astound nodes hold the
   two 185 Bent Street objects; AT&T holds 250 Bent Street.
 - itdk_lasthop_member.sql (boris: mid-path lasthop routers join the

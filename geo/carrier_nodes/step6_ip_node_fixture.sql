@@ -42,8 +42,17 @@
 --   10.1.18.0/24 Testco Fiber, ip-api in Colorado near node 2,  not placed: the only range
 --                ZIP 10118, the Empire State Building           of 10118 is far from it, so
 --                                                               10118 is an ip-api fallback;
---                                                               counts as not a building ZIP
+--                                                               counts neither way
 --                                                               for node 2 (ruling 3)
+--   10.1.20.0/24 Testco Fiber, far west, ZIP 02238             not placed, P.O. box: the ZIP
+--                                                               kind is decided before the
+--                                                               distance to a node
+--   10.1.21.0/24 and 10.1.22.0/24, Testco Fiber, one point     no node within the limit;
+--                5.2 km from node 2                             the city-point measure
+--                                                               counts 2 at one point
+--   10.1.23.0/24 Testco Fiber at City Hall, node 22, ZIP 10123 10123 a fallback, 4 km from
+--                                                               450 7th Ave; node 22 has no
+--                                                               other range, so no evidence
 --   10.1.19.0/24 Testco Fiber, ip-api in Colorado, ZIP 20500    moved to the White House and
 --                                                               placed at node 20: 1 of the 2
 --                                                               ranges of 20500 is far, not
@@ -64,6 +73,7 @@ $guard$;
 INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis) VALUES
  (20, 900001, 'broadband', 38.89864, -77.03653, 'devices'),
  (21, 900001, 'broadband', 40.748554, -73.98588, 'devices'),
+ (22, 900001, 'broadband', 40.7128, -74.0060, 'devices'),
  (5, 900001, 'dsl', 39.0, -104.0907, 'devices'),
  (6, 900002, 'broadband', 39.0, -99.9942, 'devices');
 INSERT INTO bdc_carrier_tbl (frn, provider_id, brand_name) VALUES ('0002', 900002, 'Otherco');
@@ -99,6 +109,10 @@ INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_
  ('10.1.16.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 38.8986, -77.0366, '20500'),
  ('10.1.18.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10118'),
 ('10.1.19.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '20500'),
+('10.1.20.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -110.0000, '02238'),
+('10.1.21.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7400, '80001'),
+('10.1.22.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7400, '80001'),
+('10.1.23.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 40.7128, -74.0060, '10123'),
  ('10.1.17.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10151-0001');
 
 -- INTERCONNECT, option c as revised: node 6 has one device with a known

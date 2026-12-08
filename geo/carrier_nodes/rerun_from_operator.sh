@@ -33,7 +33,7 @@
 #   14. step7_node_zcta.sql, on the second pass. Step 6 is not run again:
 #       its placement of ranges does not depend on steps 4, 5 and 7.
 #   then the Bent Street nodes and their roles. Step 6 itself reports the
-#   ZIPs that are not building ZIPs, which it does not place (ruling 2).
+#   P.O. box and fallback ZIPs, which it does not place (ruling 2).
 #   Then itdk_lasthop_member.sql, which writes only itdk_lasthop_member_tbl,
 #   a mark that changes no node or ZIP, and three read-only measures,
 #   itdk_topology_measure.sql, itdk_lasthop_measure.sql and
@@ -165,7 +165,7 @@ echo "    Expected from the BDC filers there: Verizon, Xfinity and Astound."
 psql -X -P pager=off -c "
 SELECT n.node_id, n.provider_id, array_to_string(n.brands, ' / ') AS brands,
        n.merge_group, n.basis, n.street_line, n.buildings, n.devices,
-       r.role, r.ranges_building_zip, r.ranges_not_building_zip,
+       r.role, r.ranges_street_zip, r.ranges_po_box_zip,
        string_agg(m.member_id, ' ' ORDER BY m.member_id) AS bent_members
 FROM headend_node_member_tbl m
 JOIN headend_node_tbl n ON n.node_id = m.node_id
@@ -173,7 +173,7 @@ LEFT JOIN node_role_tbl r ON r.node_id = n.node_id
 WHERE m.member_kind = 'building'
   AND m.member_id IN ('w29869997', 'w1138416245', 'w29719593')
 GROUP BY n.node_id, n.provider_id, n.brands, n.merge_group, n.basis, n.street_line,
-         n.buildings, n.devices, r.role, r.ranges_building_zip, r.ranges_not_building_zip
+         n.buildings, n.devices, r.role, r.ranges_street_zip, r.ranges_po_box_zip
 ORDER BY n.provider_id, n.merge_group"
 
 echo

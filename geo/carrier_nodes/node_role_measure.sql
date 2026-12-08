@@ -3,8 +3,8 @@
 -- READ ONLY: temporary tables only.
 --
 -- boris ruling 3, 2026-12-03: a node is infrastructure only when EVERY range
--- near it is at a ZIP that is not a building ZIP, a P.O. box ZIP above all
--- (step6_ip_node.sql says how a building ZIP is told). step6_ip_node.sql
+-- near it is at a P.O. box ZIP (step6_ip_node.sql says how a street ZIP
+-- and a P.O. box ZIP are told; fallback ZIPs count neither way). step6_ip_node.sql
 -- writes that to node_role_tbl, from the ranges alone: ruling 1, boris
 -- 2026-12-04, device addresses do not count.
 --
@@ -60,7 +60,7 @@ CREATE TEMP TABLE nm_zctas_tmp AS
 SELECT node_id, count(*) AS zctas FROM node_zcta_tbl GROUP BY 1;
 SELECT r.merge_group, r.role, count(*) AS nodes,
        count(*) FILTER (WHERE n.basis = 'building') AS building_nodes,
-       sum(r.ranges_building_zip) AS ranges_building_zip, sum(r.ranges_not_building_zip) AS ranges_not_building_zip,
+       sum(r.ranges_street_zip) AS ranges_street_zip, sum(r.ranges_po_box_zip) AS ranges_po_box_zip,
        coalesce(sum(p.pairs), 0) AS tract_pairs,
        coalesce(sum(z.zctas), 0) AS node_zctas
 FROM node_role_tbl r JOIN headend_node_tbl n ON n.node_id = r.node_id
@@ -68,15 +68,6 @@ LEFT JOIN nm_pairs_tmp p ON p.node_id = r.node_id
 LEFT JOIN nm_zctas_tmp z ON z.node_id = r.node_id
 GROUP BY 1, 2 ORDER BY 1, 2;
 
-\echo
-\echo The Boston nodes tested by ip-api on 2026-12-02. Node ids change when
-\echo the merge is rerun; these are the ids of the run they were tested on.
-\echo
-SELECT r.node_id, r.role, r.ranges_building_zip, r.ranges_not_building_zip, r.ranges_no_zip,
-       round(n.lat::numeric, 5) AS lat, round(n.lon::numeric, 5) AS lon,
-       coalesce(nullif(n.street_line, ''), 'no street address') AS street_line
-FROM node_role_tbl r JOIN headend_node_tbl n ON n.node_id = r.node_id
-WHERE r.node_id IN (9634, 9636, 9637) ORDER BY 1;
 
 CREATE TEMP TABLE nm_pair_tmp AS
 SELECT s.provider_id, s.technology, s.tract_geoid, s.node_id, s.merge_group, t.lat, t.lon
@@ -136,14 +127,14 @@ FROM cz GROUP BY 1 ORDER BY 1;
 \echo
 SELECT p.node_id, p.provider_id,
        (SELECT min(b.brand_name) FROM bdc_carrier_tbl b WHERE b.provider_id = p.provider_id) AS a_brand,
-       p.merge_group, r.ranges_not_building_zip, count(*) AS pairs,
+       p.merge_group, r.ranges_po_box_zip, count(*) AS pairs,
        count(*) FILTER (WHERE p.new_node_id IS NULL) AS would_be_unplaced,
        round(n.lat::numeric, 5) AS lat, round(n.lon::numeric, 5) AS lon,
        coalesce(nullif(n.street_line, ''), 'no street address') AS street_line
 FROM nm_move_tmp p
 JOIN node_role_tbl r ON r.node_id = p.node_id
 JOIN headend_node_tbl n ON n.node_id = p.node_id
-GROUP BY p.node_id, p.provider_id, p.merge_group, r.ranges_not_building_zip, n.lat, n.lon, n.street_line
+GROUP BY p.node_id, p.provider_id, p.merge_group, r.ranges_po_box_zip, n.lat, n.lon, n.street_line
 ORDER BY count(*) DESC, p.node_id LIMIT 15;
 
 \echo

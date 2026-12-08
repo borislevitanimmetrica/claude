@@ -24,7 +24,7 @@
 --
 --   node_zip_tbl    one row per node and ZIP it serves: every row of
 --                   node_zcta_tbl as zip_kind 'ZCTA', and the building ZIPs
---                   with no ZCTA as zip_kind 'building ZIP'. This is the
+--                   with no ZCTA as zip_kind 'single-building ZIP'. This is the
 --                   ZIP set of a node; node_zcta_tbl is kept as it was for
 --                   the files that read ZCTAs.
 --
@@ -93,7 +93,7 @@ CREATE TABLE node_zip_tbl AS
 SELECT node_id, provider_id, merge_group, zcta AS zip, 'ZCTA'::text AS zip_kind, technologies, tracts
 FROM node_zcta_tbl
 UNION ALL
-SELECT s.node_id, n.provider_id, n.merge_group, b.zip, 'building ZIP',
+SELECT s.node_id, n.provider_id, n.merge_group, b.zip, 'single-building ZIP',
        array_agg(DISTINCT s.technology ORDER BY s.technology),
        count(DISTINCT s.tract_geoid)::integer
 FROM step5_node_site_tbl s
@@ -105,7 +105,7 @@ GROUP BY s.node_id, n.provider_id, n.merge_group, b.zip;
 ALTER TABLE node_zip_tbl ADD PRIMARY KEY (node_id, zip);
 CREATE INDEX node_zip_zip_ix ON node_zip_tbl (zip);
 COMMENT ON TABLE node_zip_tbl IS
-'The set of ZIP codes each headend or CO node serves: its ZCTAs from node_zcta_tbl, and the building ZIPs with no ZCTA whose TIGER address ranges lie in a tract assigned to the node in step 5 (zip_kind). No shares. Built by step7_node_zcta.sql.';
+'The set of ZIP codes each headend or CO node serves: its ZCTAs from node_zcta_tbl, and the single-building ZIPs with no ZCTA whose TIGER address ranges lie in a tract assigned to the node in step 5 (zip_kind). No shares. Built by step7_node_zcta.sql.';
 COMMIT;
 ANALYZE node_zcta_tbl;
 ANALYZE node_zip_tbl;
@@ -118,17 +118,17 @@ ANALYZE node_zip_tbl;
 SELECT (SELECT count(DISTINCT zip) FROM zip_building_tract_tmp) AS building_zips_located,
        (SELECT count(DISTINCT b.zip) FROM zip_building_tract_tmp b
         WHERE NOT EXISTS (SELECT 1 FROM tract_zcta_tbl t WHERE t.tract_geoid = b.tract_geoid)) AS in_a_tract_unknown_here,
-       (SELECT count(DISTINCT zip) FROM node_zip_tbl WHERE zip_kind = 'building ZIP') AS served_by_a_node,
-       (SELECT count(*) FROM node_zip_tbl WHERE zip_kind = 'building ZIP') AS node_rows,
+       (SELECT count(DISTINCT zip) FROM node_zip_tbl WHERE zip_kind = 'single-building ZIP') AS served_by_a_node,
+       (SELECT count(*) FROM node_zip_tbl WHERE zip_kind = 'single-building ZIP') AS node_rows,
        (SELECT count(*) FROM zip_building_knowledge_tmp k
         WHERE NOT EXISTS (SELECT 1 FROM zip_building_tract_tmp b WHERE b.zip = k.zip)) AS known_buildings_without_a_tract;
 
 \echo
-\echo The 20 building ZIPs served by the most nodes, with their carriers.
+\echo The 20 single-building ZIPs served by the most nodes, with their carriers.
 \echo
 SELECT zip, count(*) AS nodes, count(DISTINCT provider_id) AS carriers,
        string_agg(DISTINCT merge_group, ', ') AS groups
-FROM node_zip_tbl WHERE zip_kind = 'building ZIP'
+FROM node_zip_tbl WHERE zip_kind = 'single-building ZIP'
 GROUP BY zip ORDER BY 2 DESC, 1 LIMIT 20;
 
 \echo
