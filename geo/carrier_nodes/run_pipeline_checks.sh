@@ -504,6 +504,43 @@ elif fresh_db; then
         status=1
     fi
     step "assertions, every step 6 outcome, both groups, the nearest distance" geo/carrier_nodes/step6_ip_node_assert.sql
+    P -f geo/carrier_nodes/city_point_verify.sql >"$log" 2>&1
+    if grep -q "ip2city_dbiplite_probe_tbl has no column city, state_code. Nothing was measured." "$log" && ! grep -q "CITY POINT VERIFY DONE" "$log"; then
+        echo "  ok   city point verify, the probe table without city and state_code: stops and names them"
+    else
+        echo "  FAIL city point verify, the probe table without city and state_code"
+        tail -3 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    cvnets="'10.1.90.0/24', '10.1.91.0/24', '10.1.92.0/24', '10.1.93.0/24', '10.1.94.0/24', '10.1.97.0/24', '10.1.98.0/24', '10.1.99.0/24'"
+    P -q -c "ALTER TABLE ip2city_dbiplite_probe_tbl ADD COLUMN city text, ADD COLUMN state_code text" \
+         -c "UPDATE ip2city_dbiplite_probe_tbl SET city = 'Limon', state_code = 'CO' WHERE network IN ('10.1.21.0/24', '10.1.22.0/24', '10.1.0.0/24')" \
+         -c "UPDATE ip2city_dbiplite_probe_tbl SET city = 'Nowhere', state_code = 'CO' WHERE network = '10.1.2.0/24'" \
+         -c "INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, status, mobile_transit, lat, lon, city, state_code) SELECT ('10.1.' || g || '.0/24')::cidr, 'Testco Fiber', 'success', 'f', 39.0, -103.70, 'Hugo', 'co' FROM generate_series(90, 94) g" \
+         -c "INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, status, mobile_transit, lat, lon, city, state_code) VALUES ('10.1.97.0/24', 'Testco Fiber', 'success', 'f', 39.1300, -103.4700, 'Hugo', 'MN'), ('10.1.98.0/24', 'Testco Fiber', 'success', 'f', 39.1361, -103.46994, ' Hugo', 'CO'), ('10.1.99.0/24', 'Otherco', 'success', 'f', 39.0, -103.74, 'Limon', 'CO')" \
+         -c "INSERT INTO ip_node_range_tbl (network, carriers, outcome, lat, lon) SELECT ('10.1.' || g || '.0/24')::cidr, '{900001}', 'no node of the carrier within building_max_km()', 39.0, -103.70 FROM generate_series(90, 94) g" \
+         -c "INSERT INTO ip_node_range_tbl (network, carriers, outcome, lat, lon) VALUES ('10.1.97.0/24', '{900001}', 'no node of the carrier within building_max_km()', 39.1300, -103.4700), ('10.1.98.0/24', '{900001}', 'no node of the carrier within building_max_km()', 39.1361, -103.46994), ('10.1.99.0/24', '{900002}', 'no node of the carrier within building_max_km()', 39.0, -103.74)" >/dev/null 2>&1
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/city_point_verify.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && grep -q "CITY POINT VERIFY DONE" "$log" \
+           && grep -qE '^ a. alone +[|] +4 [|] +4 [|] +25.0 [|] +100.0 [|] +25.0 [|] +25.0 [|] +25.0 [|] +29.63$' "$log" \
+           && grep -qE '^ b. 2 to 4 +[|] +2 [|] +1 [|] +100.0 [|] +100.0 [|] +0.0 [|] +0.0 [|] +0.0 [|] +29.63$' "$log" \
+           && grep -qE '^ c. 5 to 9 +[|] +5 [|] +1 [|] +0.0 [|] +100.0 [|] +0.0 [|] +0.0 [|] +0.0 [|] +24.97$' "$log" \
+           && grep -qE '^ a. alone +[|] +2 [|] +2 [|] +0.0 [|] +50.0 [|] +0.0 [|] +0.0 [|] +50.0 [|] +30.63$' "$log" \
+           && grep -qE '^ b. 2 to 4 +[|] +4 [|] +3 [|] +0.0 [|] +0.0 [|] +0.0 [|] +0.0 [|] +100.0 [|] +$' "$log" \
+           && grep -qE '^ +5 [|] +5 [|] +6$' "$log" && grep -qE '^ +10 [|] +0 [|] +11$' "$log" && grep -qE '^ +20 [|] +0 [|] +11$' "$log" \
+           && grep -qE '^ 39.1300 [|] -103.4700 [|] +1 [|] +1 [|] hugo +[|] MN +[|] +1 [|] +1093.46$' "$log" \
+           && grep -qE '^ 39.1361 [|] -103.4699 [|] +1 [|] +1 [|] hugo +[|] CO +[|] +1 [|] +0.00$' "$log" \
+           && grep -qE '^ 39.0000 [|] -103.7400 [|] +3 [|] +2 [|] limon +[|] CO +[|] +1 [|] +29.63$' "$log"; then
+            echo "  ok   city point verify, $pass run: bands by ranges of the same carriers at a point, another carrier at the point, one city, the GeoNames distance in the same state only, with case and spaces folded, an unlisted city, the placed control, thresholds 5, 10 and 20"
+        else
+            echo "  FAIL city point verify, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            sed -n '/^1. RANGES/,$p' "$log" | head -45 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "DELETE FROM ip_node_range_tbl WHERE network IN ($cvnets)" -c "DELETE FROM ip2city_dbiplite_probe_tbl WHERE network IN ($cvnets)" >/dev/null 2>&1
     zchk=$(P -q -At -f geo/carrier_nodes/zip_tiger_addr_2025.sql -f geo/carrier_nodes/zip_building_tract_2025.sql -c "SELECT string_agg(z || '=' || (z IN (SELECT zip FROM zip_tiger_addr_tmp))::text || '/' || (z IN (SELECT zip FROM zip_building_tract_tmp))::text, ',' ORDER BY z) FROM unnest(ARRAY['10118', '10123', '11111', '77001', '99999']) z" 2>&1)
     if [ "$zchk" = "10118=true/true,10123=true/true,11111=false/false,77001=false/false,99999=false/false" ]; then
         echo "  ok   building ZIP data: 10118 and 10123 kept, the spread-out 99999, 11111 and the Houston P.O. box 77001 left out of both files"
