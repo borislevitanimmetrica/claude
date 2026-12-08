@@ -1492,6 +1492,45 @@ if fresh_db; then
             status=1
         fi
     done
+    P -q -c "CREATE TABLE step5_node_site_tbl (provider_id integer, technology smallint, tract_geoid text, node_id integer, km double precision)" \
+         -c "COMMENT ON TABLE step5_node_site_tbl IS 'fixture. Built by step5_node_assign.py.'" \
+         -c "INSERT INTO step5_node_site_tbl VALUES (1, 50, '25017000001', 7, 3.5), (1, 50, '25017000002', 7, 6.0), (1, 40, '25017000002', 7, 6.0), (1, 50, '25013000001', 1, 4.0), (1, 50, '25017000003', 3, 1.0), (1, 50, '25017000004', NULL, NULL)" \
+         -c "CREATE TABLE node_zcta_tbl (node_id integer, provider_id integer, merge_group text, zcta text, technologies smallint[], tracts integer)" \
+         -c "COMMENT ON TABLE node_zcta_tbl IS 'fixture. Built by step7_node_zcta.sql.'" \
+         -c "INSERT INTO node_zcta_tbl VALUES (7, 1, 'broadband', '01730', '{50}', 1), (7, 1, 'broadband', '01742', '{40,50}', 1), (1, 1, 'broadband', '01103', '{50}', 1)" \
+         -c "CREATE TABLE ip_node_range_tbl (network cidr, isp text, zip text, lat double precision, lon double precision, carriers integer[], outcome text, nearest_km double precision)" \
+         -c "COMMENT ON TABLE ip_node_range_tbl IS 'fixture. Built by step6_ip_node.sql.'" \
+         -c "INSERT INTO ip_node_range_tbl VALUES ('198.51.200.0/24', 'P1 Fiber', '02466', 42.35, -71.24, '{1}', 'no node of the carrier within building_max_km()', 2.9), ('198.51.201.0/24', 'P2 Cable', '02134-0001', 42.30, -71.10, '{2}', 'no node of the carrier within building_max_km()', 9.9), ('198.51.202.0/24', 'P1 Fiber', '02466', 42.35, -71.24, '{1}', 'placed', 0.1), ('198.51.203.0/24', 'P1 P2', '02466', 42.35, -71.24, '{1,2}', 'no node of the carrier within building_max_km()', 2.9)" >/dev/null 2>&1
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/decision_examples.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && grep -q "DECISION EXAMPLES DONE" "$log" \
+           && grep -qE '^ +7 [|] P1 Cable +[|] broadband +[|] 42.41350 [|] -71.29470 [|] +3 [|] +3.5 [|] +6.0 [|] +6.0 [|] +2 [|] 01730 01742$' "$log" \
+           && grep -qE '^ +1 [|] P1 Cable, P1 Fiber [|] broadband +[|] 42.10150 [|] -72.58980 [|] +1 [|] +4.0 [|]' "$log" \
+           && grep -qE '^ +7 [|] 10.0.0.21 [|] Lexington +[|] MA +[|] city_fallback +[|]' "$log" \
+           && grep -qE '^ +7 [|] +5 [|] devices [|] +1.5 [|]' "$log" \
+           && grep -qE '^ +1 [|] +16 [|] devices [|] 89.8 [|]' "$log" \
+           && grep -qE '^ +1 [|] P1 Cable [|] +1 [|] +2.9 [|] +0$' "$log" \
+           && grep -qE '^ +1 [|] 198.51.200.0/24 [|] P1 Fiber [|] 02466 [|] 42.3500 [|] -71.2400 [|] +3 [|] building [|] 2.9 [|] 1 Washington Street [|] +5 [|] +4$' "$log" \
+           && grep -qE '^ +2 [|] 198.51.201.0/24 [|] P2 Cable [|] 02134 [|] 42.3000 [|] -71.1000 [|] +23 [|] building [|] 9.9 [|]' "$log" \
+           && ! grep -qE '198.51.20[23].0/24' "$log"; then
+            echo "  ok   decision examples, $pass run: the two city centroid nodes with most tract pairs, their devices and nearest other node; ranges with no node within the limit, placed and two-carrier ranges left out, with 5 lasthop routers within 2 km, 4 at a shared point"
+        else
+            echo "  FAIL decision examples, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            tail -30 "$log" | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "DROP TABLE step5_node_site_tbl" >/dev/null 2>&1
+    P -f geo/carrier_nodes/decision_examples.sql >"$log" 2>&1
+    if grep -q "these are missing or were not built by the file named: step5_node_site_tbl (step5_node_assign.py)" "$log" && ! grep -q "DECISION EXAMPLES DONE" "$log"; then
+        echo "  ok   decision examples without step5_node_site_tbl: stops and names it"
+    else
+        echo "  FAIL decision examples without step5_node_site_tbl"
+        tail -3 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE node_zcta_tbl, ip_node_range_tbl" >/dev/null 2>&1
     P -q -c "DELETE FROM itdk_lasthop_iface_tbl WHERE node_id IN ('N9', 'N10', 'N11', 'N12', 'N13', 'N14', 'N15', 'N16', 'N17')" -c "DELETE FROM itdk_lasthop_node_tbl WHERE node_id IN ('N9', 'N10', 'N11', 'N12', 'N13', 'N14', 'N15', 'N16', 'N17')" >/dev/null 2>&1
     rm -rf "$ldir2"
     for pass in first again; do
