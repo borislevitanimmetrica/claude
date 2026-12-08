@@ -1,5 +1,5 @@
 """A stand in for the ip-api.com batch endpoint, for the checks of
-ipapi_router_test.py only. Serves on 127.0.0.1 at the port given as the
+ipapi_router_test.py and ipapi_hosting_sample.py only. Serves on 127.0.0.1 at the port given as the
 first argument. The first request is refused with HTTP 429 and X-Ttl 1, so
 the retry is exercised; later ones are answered from the table below.
 """
@@ -36,6 +36,10 @@ class H(BaseHTTPRequestHandler):
         out = []
         for ip in ips:
             a = ANSWERS.get(ip)
+            if a is None and ip.startswith("10.1.") and ip.endswith(".128"):
+                # for ipapi_hosting_sample.py, the middle address of a 10.1 range:
+                # hosting when the third octet is odd
+                a = {"hosting": int(ip.split(".")[2]) % 2 == 1, "proxy": False, "mobile": False}
             if a:
                 g = dict(a, status="success", query=ip)
             else:

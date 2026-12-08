@@ -334,6 +334,8 @@ FROM s6_range_tmp r;
 
 \echo
 \echo The nearest node of each carrier found, in each merge group, out to 25 km.
+\echo City centroid nodes are not searched (boris 2026-12-05): a range at a city
+\echo point near a node at a city point matches two city locations, not a site.
 \echo
 CREATE TEMP TABLE s6_near_tmp AS
 SELECT c.network, c.provider_id, g.merge_group, q.node_id, q.km
@@ -348,7 +350,7 @@ JOIN LATERAL (
                    floor((n.lon - r.lon + 540) / 360) * 360) - 180)
                  * cos(radians((n.lat + r.lat) / 2)), 2)) AS km
         FROM headend_node_tbl n
-        WHERE n.provider_id = c.provider_id AND n.merge_group = g.merge_group
+        WHERE n.provider_id = c.provider_id AND n.merge_group = g.merge_group AND n.basis <> 'city centroid'
           AND n.lat BETWEEN r.lat - 0.2249 AND r.lat + 0.2249) x
     ORDER BY x.km, x.node_id LIMIT 1) q ON q.km <= 25;
 
@@ -546,22 +548,6 @@ SELECT CASE WHEN location = 'moved to its single-building ZIP' THEN 'moved' ELSE
        count(*) FILTER (WHERE outcome = 'placed') AS placed
 FROM ip_node_range_tbl
 WHERE location IN ('moved to its single-building ZIP', 'ip-api, a fallback single-building ZIP')
-GROUP BY 1 ORDER BY 1;
-
-\echo
-\echo Ranges with no node of their carrier within building_max_km(), by how
-\echo many ranges of the same carriers ip-api puts at the same point, to 4
-\echo decimals. A point holding many ranges is a city default, not a site.
-\echo
-WITH pt AS (
-    SELECT carriers, round(lat::numeric, 4) AS la, round(lon::numeric, 4) AS lo, count(*) AS n
-    FROM ip_node_range_tbl GROUP BY 1, 2, 3)
-SELECT CASE WHEN p.n = 1 THEN 'a. alone' WHEN p.n < 10 THEN 'b. 2 to 9'
-            WHEN p.n < 100 THEN 'c. 10 to 99' ELSE 'd. 100 or more' END AS ranges_at_the_point,
-       count(*) AS ranges, count(DISTINCT (p.carriers, p.la, p.lo)) AS points
-FROM ip_node_range_tbl r
-JOIN pt p ON p.carriers = r.carriers AND p.la = round(r.lat::numeric, 4) AND p.lo = round(r.lon::numeric, 4)
-WHERE r.outcome = 'no node of the carrier within building_max_km()'
 GROUP BY 1 ORDER BY 1;
 
 \echo

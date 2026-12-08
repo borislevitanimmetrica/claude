@@ -24,7 +24,8 @@ BEGIN
         '10.1.20.0/24:not placed, its ip-api ZIP is a P.O. box ZIP, transit:900001:-:P.O. box ZIP:-,'
         '10.1.21.0/24:no node of the carrier within building_max_km():900001:-:street ZIP:ZCTA,'
         '10.1.22.0/24:no node of the carrier within building_max_km():900001:-:street ZIP:ZCTA,'
-        '10.1.23.0/24:not placed, its single-building ZIP is an ip-api fallback:900001:-:fallback ZIP:ip-api fallback' THEN
+        '10.1.23.0/24:not placed, its single-building ZIP is an ip-api fallback:900001:-:fallback ZIP:ip-api fallback,'
+        '10.1.24.0/24:no node of the carrier within 25 km:900001:-:street ZIP:ZCTA' THEN
         RAISE EXCEPTION 'step 6 outcomes gave %', got;
     END IF;
     SELECT string_agg(network || ':' || merge_group || ':' || node_id || ':' || round(km::numeric, 1),
@@ -43,13 +44,13 @@ BEGIN
     SELECT string_agg(node_id || ':' || role || ':' || ranges_street_zip || '/' || ranges_po_box_zip || '/' || ranges_fallback_zip || '/' || ranges_no_zip, ',' ORDER BY node_id)
       INTO got FROM node_role_tbl;
     IF got IS DISTINCT FROM '1:customer proximate:1/0/0/0,2:customer proximate:2/1/1/0,3:infrastructure:0/1/0/0,'
-        '4:infrastructure:0/1/0/1,5:customer proximate:1/0/0/0,6:no evidence:0/0/0/0,20:customer proximate:2/0/0/0,21:no evidence:0/0/0/0,22:no evidence:0/0/1/0' THEN
+        '4:infrastructure:0/1/0/1,5:customer proximate:1/0/0/0,6:no evidence:0/0/0/0,20:customer proximate:2/0/0/0,21:no evidence:0/0/0/0,22:no evidence:0/0/1/0,23:no evidence:0/0/0/0' THEN
         RAISE EXCEPTION 'node roles gave %', got;
     END IF;
     SELECT string_agg(node_id || ':' || coalesce(interconnect::text, '-'), ',' ORDER BY node_id)
            || '|' || (SELECT string_agg(node_id || '=' || dropped_devices_read, ',' ORDER BY node_id) FROM node_role_tbl WHERE dropped_devices_read > 0)
       INTO got FROM node_role_tbl;
-    IF got IS DISTINCT FROM '1:-,2:true,3:-,4:true,5:false,6:true,20:-,21:-,22:-|4=1' THEN
+    IF got IS DISTINCT FROM '1:-,2:true,3:-,4:true,5:false,6:true,20:-,21:-,22:-,23:-|4=1' THEN
         RAISE EXCEPTION 'interconnect marks gave %', got;
     END IF;
     SELECT string_agg(network || ':' || location || ':' || coalesce(street_address, '-') || ':' || round(lat::numeric, 4) || ':' || round(ipapi_lat::numeric, 4), ',' ORDER BY network)

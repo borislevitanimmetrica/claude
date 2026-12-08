@@ -48,11 +48,13 @@
 --                                                               kind is decided before the
 --                                                               distance to a node
 --   10.1.21.0/24 and 10.1.22.0/24, Testco Fiber, one point     no node within the limit;
---                5.2 km from node 2                             the city-point measure
+--                5.2 km from node 2                             city_point_verify.sql
 --                                                               counts 2 at one point
 --   10.1.23.0/24 Testco Fiber at City Hall, node 22, ZIP 10123 10123 a fallback, 4 km from
 --                                                               450 7th Ave; node 22 has no
 --                                                               other range, so no evidence
+--   10.1.24.0/24 Testco Fiber at node 23, a city centroid node   no node within 25 km: city
+--                                                               centroid nodes are not searched
 --   10.1.19.0/24 Testco Fiber, ip-api in Colorado, ZIP 20500    moved to the White House and
 --                                                               placed at node 20: 1 of the 2
 --                                                               ranges of 20500 is far, not
@@ -74,6 +76,7 @@ INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis
  (20, 900001, 'broadband', 38.89864, -77.03653, 'devices'),
  (21, 900001, 'broadband', 40.748554, -73.98588, 'devices'),
  (22, 900001, 'broadband', 40.7128, -74.0060, 'devices'),
+ (23, 900001, 'broadband', 39.0, -108.0, 'city centroid'),
  (5, 900001, 'dsl', 39.0, -104.0907, 'devices'),
  (6, 900002, 'broadband', 39.0, -99.9942, 'devices');
 INSERT INTO bdc_carrier_tbl (frn, provider_id, brand_name) VALUES ('0002', 900002, 'Otherco');
@@ -113,6 +116,7 @@ INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_
 ('10.1.21.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7400, '80001'),
 ('10.1.22.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7400, '80001'),
 ('10.1.23.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 40.7128, -74.0060, '10123'),
+('10.1.24.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -108.0, '80001'),
  ('10.1.17.0/24', 'Testco Fiber', NULL, 'AS64501 Testco', 'success', 'f', 39.0, -103.7971, '10151-0001');
 
 -- INTERCONNECT, option c as revised: node 6 has one device with a known
@@ -123,6 +127,7 @@ INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, org, "as", status, mobile_
 -- known neighbour, so it stays unknown.
 CREATE TABLE headend_node_member_tbl (node_id integer, provider_id integer, merge_group text,
                                       member_kind text, member_id text);
+COMMENT ON TABLE headend_node_member_tbl IS 'fixture. Built by carrier_node_merge.py.';
 CREATE TABLE headend_node_device_tbl (node_ip inet, provider_id integer, other_carrier_neighbour boolean);
 INSERT INTO headend_node_member_tbl VALUES
  (6, 900002, 'broadband', 'device', '10.0.9.1'),

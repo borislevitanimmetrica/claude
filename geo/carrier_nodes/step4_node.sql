@@ -15,7 +15,8 @@
 -- comparable and the step 5 prechecks recompute it exactly.
 --
 -- INFRASTRUCTURE NODES, boris 2026-12-04: with -v exclude_infrastructure=1
--- the nodes node_infra_decision.sql marks excluded are not searched; those
+-- the nodes node_infra_decision.sql marks excluded, infrastructure and city
+-- centroid nodes (boris 2026-12-05), are not searched; those
 -- it keeps, the only node for some carrier ZCTA, are. It stops if that
 -- table is from another merge. Without the variable every node is searched,
 -- as the first pass of rerun_from_operator.sh needs.
@@ -62,7 +63,7 @@ BEGIN
                                       ',' ORDER BY n.node_id)) FROM headend_node_tbl n)) THEN
         RAISE EXCEPTION 'node_infra_decision_tbl was built on another merge. Run steps 4, 5, 7 and 6 and node_infra_decision.sql again. Nothing was built.';
     END IF;
-    RAISE NOTICE 'infrastructure nodes excluded: %, kept: %',
+    RAISE NOTICE 'infrastructure and city centroid nodes excluded: %, kept: %',
         (SELECT count(*) FROM node_infra_decision_tbl WHERE decision = 'excluded'),
         (SELECT count(*) FROM node_infra_decision_tbl WHERE decision = 'kept');
 END

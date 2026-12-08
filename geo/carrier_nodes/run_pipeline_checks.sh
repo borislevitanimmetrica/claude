@@ -92,7 +92,23 @@ lap() {
     echo "  (gate time so far $(($(date +%s) - T0))s)"
 }
 
+# FIXTURE TYPES. boris's run of 2026-12-05 stopped on inet = text because a
+# fixture declared headend_node_excluded_tbl.node_ip inet where the merge
+# makes it text. snap records the column types of every table now in the
+# database, as made by a producer (a table comment naming "Built by" and not
+# beginning "fixture") or by a fixture. At the end, a fixture column whose
+# type differs from the type its producer gives the same column fails.
+typelog=$(mktemp)
+snap() {
+    P -At -F '|' -c "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod),
+        CASE WHEN coalesce(obj_description(c.oid, 'pg_class'), '') LIKE '%Built by %'
+              AND coalesce(obj_description(c.oid, 'pg_class'), '') !~* '^(fixture|synthetic)' THEN 'producer' ELSE 'fixture' END
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped" >>"$typelog" 2>/dev/null
+}
+
 fresh_db() {
+    snap
     PQ -c "DROP DATABASE IF EXISTS $PGDB" >/dev/null 2>&1
     PQ -c "CREATE DATABASE $PGDB" >/dev/null 2>&1
     P -q -f geo/sessions/validation_schema.sql >"$log" 2>&1
@@ -114,6 +130,7 @@ step() {
         status=1
         return 1
     fi
+    snap
     pass=$(grep -c 'NOTICE:.*assertions pass\|NOTICE:.*assertion passes' "$log")
     if [ "$pass" -gt 0 ]; then
         echo "  ok   $label"
@@ -465,17 +482,15 @@ elif fresh_db; then
     step "fixture, one ip-api range per step 6 outcome" geo/carrier_nodes/step6_ip_node_fixture.sql
     step "step 6, ranges to nodes" geo/carrier_nodes/step6_ip_node.sql
     step "step 6, ranges to nodes AGAIN" geo/carrier_nodes/step6_ip_node.sql
-    if grep -qE '^ +22 [|] +1 [|] +4 [|] +17$' "$log" \
+    if grep -qE '^ +23 [|] +1 [|] +4 [|] +18$' "$log" \
        && grep -qE '^ a. ip-api ZIP among them +[|] +2$' "$log" \
        && grep -qE '^ b. ip-api ZIP not among them +[|] +1$' "$log" \
        && grep -qE '^ d. its nodes serve no ZCTA +[|] +2$' "$log" \
        && ! grep -q "ip-api puts it away\|ip-api elsewhere" "$log" \
        && grep -qE '^ placed +[|] +6$' "$log" \
        && grep -qE '^ not placed, its ip-api ZIP is a P.O. box ZIP, transit +[|] +4$' "$log" \
-       && grep -qE '^ no node of the carrier within building_max_km\(\) +[|] +3$' "$log" \
-       && grep -qE '^ a. alone +[|] +1 [|] +1$' "$log" \
-       && grep -qE '^ b. 2 to 9 +[|] +2 [|] +1$' "$log" \
-       && grep -qE '^ street ZIP +[|] ZCTA +[|] ip-api +[|] +5 [|] +2$' "$log" \
+       && grep -qE '^ no node of the carrier within building_max_km\(\) +[|] +3$' "$log" "$log" \
+       && grep -qE '^ street ZIP +[|] ZCTA +[|] ip-api +[|] +6 [|] +2$' "$log" \
        && grep -qE '^ street ZIP +[|] TIGER address ranges +[|] moved to its single-building ZIP +[|] +2 [|] +1$' "$log" \
        && grep -qE '^ fallback ZIP +[|] ip-api fallback +[|] ip-api, a fallback single-building ZIP +[|] +2 [|] +2$' "$log" \
        && grep -qE '^ not placed, its single-building ZIP is an ip-api fallback +[|] +2$' "$log" \
@@ -489,15 +504,16 @@ elif fresh_db; then
        && grep -qE '^ 20500 +[|] 1600-1698 Pennsylvania Ave NW +[|] moved +[|] +2 [|] +50 [|] +1157.1 [|] +2 [|] +1 [|] Testco Fiber +[|] +2$' "$log" \
        && grep -qE '^ broadband +[|] customer proximate +[|] +3 [|] +5 [|] +1 [|] +1 [|] +0 [|] +1 [|] +0 [|] +2 [|] +0$' "$log" \
        && grep -qE '^ broadband +[|] infrastructure +[|] +2 [|] +0 [|] +2 [|] +0 [|] +1 [|] +1 [|] +0 [|] +1 [|] +1$' "$log" \
-       && grep -qE '^ broadband +[|] no evidence +[|] +3 [|] +0 [|] +0 [|] +1 [|] +0 [|] +1 [|] +0 [|] +2 [|] +0$' "$log" \
+       && grep -qE '^ broadband +[|] no evidence +[|] +4 [|] +0 [|] +0 [|] +1 [|] +0 [|] +1 [|] +0 [|] +3 [|] +0$' "$log" \
+       && grep -qE '^ no node of the carrier within 25 km +[|] +2$' "$log" \
        && grep -qE '^ c. ip-api gave no ZIP +[|] +1$' "$log" \
        && grep -qE '^ b. 1 +[|] +2$' "$log" \
        && grep -qE '^ c. 2 to 3 +[|] +2$' "$log" \
        && grep -qE '^ broadband and dsl +[|] +1$' "$log" \
        && grep -qE '^ Testco Fiber +[|] Testco Holdings +[|] +900001 [|] Testco +[|] +1$' "$log" \
        && ! grep -q "Some University\|Unmapped ISP\|Some Host\|Acme" "$log" \
-       && grep -qE '^ success +[|] f +[|] +22 [|] +22$' "$log"; then
-        echo "  ok   step 6 report: scope keeps only ranges whose AS, isp and org are carriers; street ZIPs by ZCTA, TIGER range or knowledge; P.O. box ZIPs not placed, the ZIP kind decided before distance; 10118 and 10123, fallbacks, not placed, and node 22 near only the 10123 range has no evidence; 20500 with 1 of 2 ranges far still moved to the White House; ranges beyond the limit by ranges at their point; both groups"
+       && grep -qE '^ success +[|] f +[|] +23 [|] +23$' "$log"; then
+        echo "  ok   step 6 report: scope keeps only ranges whose AS, isp and org are carriers; street ZIPs by ZCTA, TIGER range or knowledge; P.O. box ZIPs not placed, the ZIP kind decided before distance; 10118 and 10123, fallbacks, not placed, and node 22 near only the 10123 range has no evidence; 20500 with 1 of 2 ranges far still moved to the White House; a city centroid node not searched; both groups"
     else
         echo "  FAIL step 6 report"
         tail -40 "$log" | sed 's/^/        /'
@@ -541,6 +557,33 @@ elif fresh_db; then
         fi
     done
     P -q -c "DELETE FROM ip_node_range_tbl WHERE network IN ($cvnets)" -c "DELETE FROM ip2city_dbiplite_probe_tbl WHERE network IN ($cvnets)" >/dev/null 2>&1
+    python3 geo/carrier_nodes/ipapi_mock.py 18772 &
+    hmock=$!
+    sleep 1
+    hs() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" IPAPI_URL=http://127.0.0.1:18772 \
+           python3 geo/carrier_nodes/ipapi_hosting_sample.py "$@" 2>&1; }
+    out=$(hs)
+    if echo "$out" | grep -q "^HOSTING SAMPLE DONE: 9 ranges sampled, 9 addresses answered$" \
+       && echo "$out" | grep -qE '^placed +[|] a. alone +[|] +2 [|] +2 [|] +1 [|] +50.0 [|]' \
+       && echo "$out" | grep -qE '^placed +[|] b. 2 to 4 +[|] +4 [|] +4 [|] +3 [|] +75.0 [|]' \
+       && echo "$out" | grep -qE '^no node within the limit +[|] a. alone +[|] +1 [|] +1 [|] +0 [|] +0.0 [|]' \
+       && echo "$out" | grep -qE '^no node within the limit +[|] all +[|] +3 [|] +3 [|] +1 [|] +33.3 [|]' \
+       && ! echo "$out" | grep -q "not placed\|fallback"; then
+        echo "  ok   hosting sample: placed and beyond-the-limit ranges by band, the middle address of each asked, hosting counted, the P.O. box and fallback ranges left out"
+    else
+        echo "  FAIL hosting sample"
+        echo "$out" | tail -14 | sed 's/^/        /'
+        status=1
+    fi
+    out=$(hs --per-band 1)
+    if echo "$out" | grep -q "^HOSTING SAMPLE DONE: 4 ranges sampled, 4 addresses answered$"; then
+        echo "  ok   hosting sample, --per-band 1: one range per group and band"
+    else
+        echo "  FAIL hosting sample, --per-band 1"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    kill $hmock 2>/dev/null
     zchk=$(P -q -At -f geo/carrier_nodes/zip_tiger_addr_2025.sql -f geo/carrier_nodes/zip_building_tract_2025.sql -c "SELECT string_agg(z || '=' || (z IN (SELECT zip FROM zip_tiger_addr_tmp))::text || '/' || (z IN (SELECT zip FROM zip_building_tract_tmp))::text, ',' ORDER BY z) FROM unnest(ARRAY['10118', '10123', '11111', '77001', '99999']) z" 2>&1)
     if [ "$zchk" = "10118=true/true,10123=true/true,11111=false/false,77001=false/false,99999=false/false" ]; then
         echo "  ok   building ZIP data: 10118 and 10123 kept, the spread-out 99999, 11111 and the Houston P.O. box 77001 left out of both files"
@@ -562,10 +605,12 @@ elif fresh_db; then
     for pass in first again; do
         P -P pager=off -f geo/carrier_nodes/node_infra_decision.sql >"$log" 2>&1
         dq=$(P -At -c "SELECT string_agg(node_id || ':' || decision || ':' || carrier_zctas_it_alone_serves, ',' ORDER BY node_id) FROM node_infra_decision_tbl")
-        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && [ "$dq" = "3:kept:1,4:excluded:0" ] \
-           && grep -qE '^ broadband +[|] +1 [|] +1$' "$log" \
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && [ "$dq" = "3:kept:1,4:excluded:0,23:excluded:0" ] \
+           && grep -qE '^ broadband +[|] city centroid +[|] excluded +[|] +1 [|] +0 [|] +0$' "$log" \
+           && grep -qE '^ broadband +[|] infrastructure +[|] excluded +[|] +1 [|] +0 [|] +1$' "$log" \
+           && grep -qE '^ broadband +[|] infrastructure +[|] kept +[|] +1 [|] +1 [|] +1$' "$log" \
            && grep -q "NODE INFRA DECISION DONE" "$log"; then
-            echo "  ok   infrastructure decision, $pass run: node 3, the only node for ZCTA 80006, kept; node 4, whose tract moves to node 2, excluded, with its 1 placed range"
+            echo "  ok   infrastructure decision, $pass run: node 3, the only node for ZCTA 80006, kept; node 4, whose tract moves to node 2, excluded; city centroid node 23 excluded"
         else
             echo "  FAIL infrastructure decision, $pass run: got $dq"
             grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
@@ -576,7 +621,7 @@ elif fresh_db; then
         P -v exclude_infrastructure=1 -f geo/carrier_nodes/step4_node.sql >"$log" 2>&1
         if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
            && [ "$(P -At -c "$s4q")" = "0:1/2,1:2/1,2:2/1,3:2/-,4:1/2,5:1/2,6:3/-,7:-/-" ] \
-           && grep -q "infrastructure nodes excluded: 1, kept: 1" "$log" \
+           && grep -q "infrastructure and city centroid nodes excluded: 2, kept: 1" "$log" \
            && [ "$(P -At -c "SELECT obj_description('step4_node_tbl'::regclass) LIKE '%Infrastructure nodes excluded.%'")" = t ]; then
             echo "  ok   step 4 excluding, $pass run: tract 3 goes from excluded node 4 to node 2, tract 6 stays at kept node 3"
         else
@@ -608,7 +653,7 @@ elif fresh_db; then
     done
     P -f geo/carrier_nodes/node_infra_decision.sql >"$log" 2>&1
     if grep -q "step5_node_site_tbl was built with the infrastructure nodes excluded" "$log" \
-       && [ "$(P -At -c "SELECT count(*) FROM node_infra_decision_tbl")" = 2 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM node_infra_decision_tbl")" = 3 ]; then
         echo "  ok   infrastructure decision on a step 5 built excluding: stops, the decision kept"
     else
         echo "  FAIL infrastructure decision on a step 5 built excluding"
@@ -643,7 +688,7 @@ elif fresh_db; then
     P -v exclude_infrastructure=1 -f geo/carrier_nodes/step4_node.sql >>"$log" 2>&1
     out=$(s5 --exclude-infrastructure 2>&1)
     if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && echo "$out" | grep -q "^STEP 5 NODES DONE: 8 pairs" \
-       && [ "$(P -At -c "SELECT string_agg(node_id || ':' || decision, ',' ORDER BY node_id) FROM node_infra_decision_tbl")" = "2:excluded,3:excluded,4:excluded" ] \
+       && [ "$(P -At -c "SELECT string_agg(node_id || ':' || decision, ',' ORDER BY node_id) FROM node_infra_decision_tbl")" = "2:excluded,3:excluded,4:excluded,23:excluded" ] \
        && [ "$(P -At -c "$s5q")" = "0:1,1:1,2:1,3:-,4:1,5:1,6:-,7:-" ]; then
         echo "  ok   step 5 excluding, an excluded node a tract connects to: tract 0 stays at node 1, not moved to node 2 at 17 km"
     else
@@ -660,6 +705,95 @@ elif fresh_db; then
         echo "  FAIL restoring the first pass: got $(P -At -c "$s5q")"
         status=1
     fi
+    s8() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" NODE_ZCTA_CACHE="$s8cache" GEOCODER_RETRY_SECONDS=0 "$@" python3 geo/carrier_nodes/step8_ip_zip.py; }
+    s8cache=$(mktemp -u)
+    s8calls=$(mktemp)
+    s8q="SELECT string_agg(network || ':' || node_id || ':' || zip || ':' || zip_kind, ',' ORDER BY network, node_id, zip) FROM ip_zip_tbl"
+    s8want="10.1.0.0/24:2:80001:ZCTA,10.1.0.0/24:2:80002:ZCTA,10.1.0.0/24:2:80009:ZCTA,10.1.1.0/24:1:80009:ZCTA,10.1.7.0/24:4:80009:ZCTA,10.1.16.0/24:20:20004:ZCTA the node sits in,10.1.17.0/24:2:80001:ZCTA,10.1.17.0/24:2:80002:ZCTA,10.1.17.0/24:2:80009:ZCTA,10.1.19.0/24:20:20004:ZCTA the node sits in"
+    out=$(s8 CENSUS_GEOCODER_URL=http://127.0.0.1:9 2>&1)
+    if echo "$out" | grep -q "^STEP 8 NOT DONE: the Census geocoder did not answer for 38.898640, -77.036530" \
+       && [ "$(P -At -c "SELECT to_regclass('ip_zip_tbl') IS NULL")" = t ]; then
+        echo "  ok   step 8, the geocoder unreachable: stops, builds nothing"
+    else
+        echo "  FAIL step 8, the geocoder unreachable"
+        echo "$out" | tail -3 | sed 's/^/        /'
+        status=1
+    fi
+    python3 geo/carrier_nodes/census_geocoder_mock.py 18771 "$s8calls" &
+    gmock=$!
+    sleep 1
+    for pass in first again; do
+        out=$(s8 CENSUS_GEOCODER_URL=http://127.0.0.1:18771 2>&1)
+        if [ "$pass" = first ]; then asked=2; else asked=0; fi
+        if echo "$out" | grep -q "^STEP 8 DONE: 6 placed ranges, 6 with a ZIP, 10 rows in ip_zip_tbl$" \
+           && echo "$out" | grep -q "^2 nodes holding placed ranges serve no tract; $((2 - asked)) of their points already answered in .*, $asked to ask$" \
+           && echo "$out" | grep -qE '^ a. the ZIPs its nodes serve +[|] +4$' && echo "$out" | grep -qE '^ b. the ZCTA its node sits in +[|] +2$' \
+           && [ "$(P -At -c "$s8q")" = "$s8want" ] && [ "$(wc -l < "$s8calls")" = 2 ]; then
+            echo "  ok   step 8, $pass run: ranges get the ZIPs of their nodes, both groups; node 20, serving no tract, gives the ZCTA it sits in; node 5 in no ZCTA gives none; answers kept, asked once"
+        else
+            echo "  FAIL step 8, $pass run: got $(P -At -c "$s8q")"
+            echo "$out" | tail -6 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    kill $gmock 2>/dev/null
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/pipeline_result_checks.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && grep -q "^RESULT CHECKS: 5 PASS, 0 FAIL, 1 SKIP$" "$log" \
+           && grep -q "^PASS  C1  3 carrier ZCTAs in the first pass, 3 in the second, 0 lost$" "$log" \
+           && grep -q "^SKIP  C2  " "$log" && grep -q "^PASS  C3  6 placed ranges, 6 in ip_zip_tbl, 0 with no ZIP" "$log" \
+           && grep -q "^PASS  C4  18 ranges in scope; 0 with no outcome" "$log" && grep -q "^PASS  C5  " "$log" && grep -q "^PASS  C6  " "$log" \
+           && ! grep -q "Output format" "$log"; then
+            echo "  ok   result checks, $pass run: all pass, Bent Street skipped where its buildings are absent"
+        else
+            echo "  FAIL result checks, $pass run"
+            tail -12 "$log" | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "INSERT INTO headend_node_member_tbl VALUES (2, 900001, 'broadband', 'building', 'w29869997')" \
+         -c "UPDATE headend_node_tbl SET basis = 'city centroid' WHERE node_id = 20" \
+         -c "DELETE FROM node_zcta_tbl WHERE zcta = '80001'" -c "DELETE FROM node_zip_tbl WHERE node_id = 2 AND zip = '80002'" >/dev/null 2>&1
+    P -P pager=off -f geo/carrier_nodes/pipeline_result_checks.sql >"$log" 2>&1
+    rc=$?
+    if [ "$rc" != 0 ] && grep -q "RESULT CHECKS FAILED: C1, C2, C5, C6" "$log" && grep -q "^RESULT CHECKS: 2 PASS, 4 FAIL, 0 SKIP$" "$log" \
+       && grep -q "^FAIL  C1  3 carrier ZCTAs in the first pass, 2 in the second, 1 lost$" "$log" \
+       && grep -q "^FAIL  C2  185 Bent Street in nodes of 900001, 250 Bent Street in nodes of none$" "$log" \
+       && grep -q "^FAIL  C5  2 ranges placed at a city centroid node$" "$log" \
+       && grep -q "^FAIL  C6  2 rows of ip_zip_tbl give a ZIP no longer in the ZIP set of their node$" "$log"; then
+        echo "  ok   result checks, broken data: a lost carrier ZCTA, a wrong carrier at Bent Street, ranges at a city centroid node and a stale ZIP each fail, and the file stops"
+    else
+        echo "  FAIL result checks, broken data"
+        tail -12 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DELETE FROM headend_node_member_tbl WHERE member_id = 'w29869997'" -c "UPDATE headend_node_tbl SET basis = 'devices' WHERE node_id = 20" >/dev/null 2>&1
+    P -f geo/carrier_nodes/step7_node_zcta.sql >"$log" 2>&1
+    printf 'lat,lon,zcta,answered_at\n38.898640,-77.036530,,2026-12-08 00:00:00\n39.000000,-104.090700,,2026-12-08 00:00:00\n' > "$s8cache"
+    out=$(s8 CENSUS_GEOCODER_URL=http://127.0.0.1:9 2>&1)
+    P -P pager=off -f geo/carrier_nodes/pipeline_result_checks.sql >"$log" 2>&1
+    if echo "$out" | grep -q "^STEP 8 DONE: 6 placed ranges, 4 with a ZIP, 8 rows in ip_zip_tbl$" \
+       && echo "$out" | grep -qE '^ c. no ZIP: its nodes serve no tract and sit in no ZCTA +[|] +2$' \
+       && grep -q "^PASS  C3  6 placed ranges, 4 in ip_zip_tbl, 2 with no ZIP because their nodes serve no tract and sit in no ZCTA; 0 missing, 0 not placed$" "$log"; then
+        echo "  ok   step 8, node 20 in no ZCTA by the kept answers, nothing asked: its 2 ranges have no ZIP and are counted, and C3 passes"
+    else
+        echo "  FAIL step 8, a node in no ZCTA"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        tail -8 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "CREATE TABLE ip_zip_x (x integer)" -c "DROP TABLE ip_zip_tbl" -c "ALTER TABLE ip_zip_x RENAME TO ip_zip_tbl" >/dev/null 2>&1
+    out=$(s8 CENSUS_GEOCODER_URL=http://127.0.0.1:9 2>&1)
+    if echo "$out" | grep -q "^STEP 8 NOT DONE: ip_zip_tbl exists and was not built by step8_ip_zip.py. NOTHING WAS DROPPED" \
+       && [ "$(P -At -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'ip_zip_tbl' AND column_name = 'x'")" = 1 ]; then
+        echo "  ok   step 8, a table of the same name it did not build: stops, drops nothing"
+    else
+        echo "  FAIL step 8, a table of the same name it did not build"
+        echo "$out" | tail -3 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE ip_zip_tbl" >/dev/null 2>&1
+    rm -f "$s8cache" "$s8calls"
     for pass in first again; do
         P -P pager=off -f geo/carrier_nodes/node_role_measure.sql >"$log" 2>&1
         if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" \
@@ -679,7 +813,7 @@ elif fresh_db; then
             status=1
         fi
     done
-    P -q -c "DELETE FROM ip_node_tbl WHERE node_id IN (20, 21, 22)" -c "DELETE FROM headend_node_tbl WHERE node_id IN (20, 21, 22)" >/dev/null 2>&1
+    P -q -c "DELETE FROM ip_node_tbl WHERE node_id IN (20, 21, 22, 23)" -c "DELETE FROM headend_node_tbl WHERE node_id IN (20, 21, 22, 23)" >/dev/null 2>&1
     P -q -c "INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis) VALUES (7, 900001, 'broadband', 39.0, -104.0884, 'devices'), (8, 900001, 'broadband', 39.0, -103.7653, 'devices'), (9, 900001, 'broadband', 39.0, -103.70, 'devices'), (10, 900002, 'broadband', 39.0, -99.9826, 'devices')" \
          -c "INSERT INTO node_zcta_tbl (node_id, provider_id, merge_group, zcta, technologies, tracts) VALUES (8, 900001, 'broadband', '80001', '{50}', 1), (9, 900001, 'broadband', '80001', '{50}', 1)" \
          -c "INSERT INTO ip_node_tbl (network, provider_id, merge_group, node_id, km) VALUES ('10.2.0.0/24', 900001, 'broadband', 7, 0.1), ('10.2.1.0/24', 900001, 'broadband', 7, 0.2)" >/dev/null 2>&1
@@ -709,7 +843,7 @@ elif fresh_db; then
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "these tables exist and were not built by step6_ip_node.sql: ip_node_tbl. NOTHING WAS DROPPED" "$log" \
        && [ "$(P -At -c "SELECT x FROM ip_node_tbl")" = 7 ] \
-       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 17 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 18 ]; then
         echo "  ok   step 6, a table of the same name it did not build: stops, and drops nothing"
     else
         echo "  FAIL step 6, a table of the same name it did not build"
@@ -720,7 +854,7 @@ elif fresh_db; then
     P -f geo/carrier_nodes/step6_ip_node.sql >"$log" 2>&1
     if grep -q "1 networks appear more than once among the fixed ranges with a location" "$log" \
        && [ "$(P -At -c "SELECT to_regclass('ip_node_tbl') IS NULL")" = t ] \
-       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 17 ]; then
+       && [ "$(P -At -c "SELECT count(*) FROM ip_node_range_tbl")" = 18 ]; then
         echo "  ok   step 6, a network twice in the probe table: stops, and builds nothing"
     else
         echo "  FAIL step 6, a network twice in the probe table"
@@ -1783,12 +1917,12 @@ rm -f "$rdir/calls"
 out=$(env PATH="$rdir:$PATH" PY="$rdir/py" LOGDIR="$rdir/logs" FAIL_AT=nothing-fails sh geo/carrier_nodes/rerun_from_operator.sh 2>&1)
 rc=$?
 order=$(grep 'carrier_nodes/' "$rdir/calls" | sed -e 's/.*carrier_nodes.//' -e 's/ .*//' | tr '\n' ',')
-if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 14 completed.$" \
-   && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,fcc_earth_station_attr.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql,node_infra_decision.sql,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,itdk_lasthop_member.sql,itdk_topology_measure.sql,itdk_lasthop_measure.sql,node_role_measure.sql," ] \
+if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 15 completed.$" \
+   && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,fcc_earth_station_attr.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql,node_infra_decision.sql,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step8_ip_zip.py,itdk_lasthop_member.sql,itdk_topology_measure.sql,itdk_lasthop_measure.sql,node_role_measure.sql,pipeline_result_checks.sql," ] \
    && grep -q "exclude_infrastructure=1 -f .*step4_node.sql" "$rdir/calls" && grep -q "step5_node_assign.py --exclude-infrastructure" "$rdir/calls" \
    && grep -q "osm_exchange_operator.py --chunk 50" "$rdir/calls" && grep -q "carrier_node_merge.py --devices edge" "$rdir/calls" \
    && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ] && grep -q "ranges_po_box_zip" "$rdir/calls"; then
-    echo "  ok   rerun, every step succeeding: all 14 in order, the second pass of steps 4, 5 and 7 without the excluded infrastructure nodes, with --chunk 50 and --devices edge, then the Bent Street query"
+    echo "  ok   rerun, every step succeeding: all 15 in order, the second pass of steps 4, 5 and 7 without the excluded nodes, step 8, the result checks last, with --chunk 50 and --devices edge, then the Bent Street query"
 else
     echo "  FAIL rerun, every step succeeding"
     echo "order: $order" | sed 's/^/        /'
@@ -1820,6 +1954,21 @@ else
     status=1
 fi
 rm -rf "$rdir"
+
+echo
+echo "FIXTURE TYPES against the types their producers give"
+mism=$(awk -F'|' 'NF == 4 { k = $1 "." $2; if ($4 == "producer") p[k] = p[k] "," $3 ","; else f[k] = f[k] "," $3 "," }
+    END { for (k in f) if (k in p) { n = split(f[k], t, ","); for (i = 1; i <= n; i++)
+        if (t[i] != "" && index(p[k], "," t[i] ",") == 0) print k ": fixture " t[i] ", producer " p[k] } }' "$typelog" | sort -u)
+checked=$(awk -F'|' 'NF == 4 { k = $1 "." $2; if ($4 == "producer") p[k] = 1; else f[k] = 1 } END { n = 0; for (k in f) if (k in p) n++; print n }' "$typelog")
+if [ -z "$mism" ] && [ "$checked" -gt 0 ]; then
+    echo "  ok   fixture types: $checked fixture columns checked against their producers, none differs"
+else
+    echo "  FAIL fixture types, $checked columns checked:"
+    echo "$mism" | sed 's/^/        /'
+    status=1
+fi
+rm -f "$typelog"
 
 lap
 echo

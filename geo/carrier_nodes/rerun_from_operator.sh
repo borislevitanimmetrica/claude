@@ -25,20 +25,26 @@
 #   8. step5_node_assign.py
 #   9. step7_node_zcta.sql
 #   10. step6_ip_node.sql
-#   11. node_infra_decision.sql: the infrastructure nodes of step 6 are
-#       excluded from steps 4 and 5, except those that alone serve a
-#       carrier ZCTA (boris 2026-12-04)
+#   11. node_infra_decision.sql: the infrastructure nodes of step 6 and the
+#       city centroid nodes of the merge are excluded from steps 4 and 5,
+#       except those that alone serve a carrier ZCTA (boris 2026-12-04,
+#       2026-12-05)
 #   12. step4_node.sql -v exclude_infrastructure=1
 #   13. step5_node_assign.py --exclude-infrastructure
 #   14. step7_node_zcta.sql, on the second pass. Step 6 is not run again:
 #       its placement of ranges does not depend on steps 4, 5 and 7.
+#   15. step8_ip_zip.py, the deliverable ip_zip_tbl: each placed range and
+#       the ZIPs it targets; a node serving no tract gives the ZCTA it sits
+#       in, asked of the Census geocoder and kept in
+#       /home/boris/geo/node_point_zcta.csv
 #   then the Bent Street nodes and their roles. Step 6 itself reports the
 #   P.O. box and fallback ZIPs, which it does not place (ruling 2).
 #   Then itdk_lasthop_member.sql, which writes only itdk_lasthop_member_tbl,
 #   a mark that changes no node or ZIP, and three read-only measures,
 #   itdk_topology_measure.sql, itdk_lasthop_measure.sql and
 #   node_role_measure.sql; one that fails is named at the end and does not
-#   stop the others.
+#   stop the others. Last, pipeline_result_checks.sql prints PASS or FAIL
+#   for each check of the result; any FAIL is named at the end.
 #
 # LLM KEYS are read from the shell or from
 # /home/boris/.config/trugeo/llm.env (see llm_chain.py). Only the names of
@@ -103,7 +109,7 @@ run() {
     log="$LOGDIR/rerun_${step}.log"
     rcfile="$LOGDIR/rerun_${step}.rc"
     echo
-    echo "=== STEP $step of 14: $label"
+    echo "=== STEP $step of 15: $label"
     echo "    log: $log"
     t0=$(date +%s)
     beat "$step" "$t0" &
@@ -154,10 +160,11 @@ run "step 4, tracts to nodes" psql_file "$HERE/step4_node.sql"
 run "step 5, node assignment" "$PY" -u "$HERE/step5_node_assign.py"
 run "step 7, ZCTAs to nodes" psql_file "$HERE/step7_node_zcta.sql"
 run "step 6, ip-api ranges to nodes" psql_file "$HERE/step6_ip_node.sql"
-run "which infrastructure nodes steps 4 and 5 may still use" psql_file "$HERE/node_infra_decision.sql"
-run "step 4 again, without the excluded infrastructure nodes" psql_file_excluding "$HERE/step4_node.sql"
-run "step 5 again, without the excluded infrastructure nodes" "$PY" -u "$HERE/step5_node_assign.py" --exclude-infrastructure
+run "which infrastructure and city centroid nodes steps 4 and 5 may still use" psql_file "$HERE/node_infra_decision.sql"
+run "step 4 again, without the excluded nodes" psql_file_excluding "$HERE/step4_node.sql"
+run "step 5 again, without the excluded nodes" "$PY" -u "$HERE/step5_node_assign.py" --exclude-infrastructure
 run "step 7 again, ZCTAs to the nodes of the second pass" psql_file "$HERE/step7_node_zcta.sql"
+run "step 8, the deliverable: ranges to ZIP codes" "$PY" -u "$HERE/step8_ip_zip.py"
 
 echo
 echo "=== BENT STREET: the nodes holding w29869997, w1138416245 or w29719593"
@@ -196,9 +203,10 @@ measure itdk_lasthop_member.sql
 measure itdk_topology_measure.sql
 measure itdk_lasthop_measure.sql
 measure node_role_measure.sql
+measure pipeline_result_checks.sql
 
 echo
 if [ -n "$failed_measures" ]; then
     echo "MEASURES THAT FAILED:$failed_measures"
 fi
-echo "RERUN DONE: steps 1 to 14 completed."
+echo "RERUN DONE: steps 1 to 15 completed."

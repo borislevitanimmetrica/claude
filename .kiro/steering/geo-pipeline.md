@@ -448,5 +448,20 @@ section uses only columns already proven to exist by a successful run.
   step 5 stops unless step 4 was built the same way (table comments
   'Infrastructure nodes excluded.'); node_infra_decision.sql stops on a
   step 5 built with the exclusion.
-- Open: the merge's 1,076 city-centroid nodes (ruling 2b) are unchanged;
-  whether "avoid city centroids" applies to them is asked.
+- City centroid nodes (ruling 2b), boris 2026-12-05: treated as
+  infrastructure nodes are, excluded from steps 4 and 5 unless they alone
+  serve a carrier ZCTA (node_infra_decision_tbl.kind), and step 6 searches
+  no city centroid node. Points holding many ranges are NOT ip-api city
+  defaults: city_point_verify.sql on boris's data, 2026-12-05, found them
+  further from GeoNames city points the denser they are, and the placed
+  ranges cluster the same way; boris: largely cloud datacentres. So no
+  "city only" label; such ranges are "no node within 2 km".
+- THE DELIVERABLE, step8_ip_zip.py, ip_zip_tbl (network, provider_id,
+  merge_group, node_id, zip, zip_kind): every ZIP the range's node serves;
+  a node that serves no tract gives the ZCTA it sits in (boris answer b),
+  by the Census geocoder coordinates endpoint, cached in
+  /home/boris/geo/node_point_zcta.csv. pipeline_result_checks.sql ends the
+  rerun with PASS/FAIL checks C1 to C6. ipapi_hosting_sample.py asks ip-api
+  for the hosting flag on a banded sample (hosting is out of scope).
+- The gate compares every fixture column type with the type its producer
+  gives (snap in run_pipeline_checks.sh), after the inet/text failure.
