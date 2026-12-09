@@ -705,6 +705,44 @@ elif fresh_db; then
         echo "  FAIL restoring the first pass: got $(P -At -c "$s5q")"
         status=1
     fi
+    P -q -c "UPDATE tract_zcta_tbl SET zcta = '80012' WHERE tract_geoid = '08001000002'" \
+         -c "UPDATE tract_zcta_tbl SET zcta = '80013' WHERE tract_geoid = '08001000003'" \
+         -c "UPDATE tract_zcta_tbl SET zcta = '80015' WHERE tract_geoid = '08001000005'" \
+         -c "UPDATE census_tract_tbl SET aland_sqmi = 500 WHERE tract_geoid = '08001000003'" \
+         -c "INSERT INTO step5_node_site_tbl (provider_id, technology, tract_geoid, state_usps, footprint_source, merge_group, nearest_node_id, nearest_km, node_id, km, basis) VALUES (900002, 50, '08001000002', 'CO', 'native', 'broadband', 6, 3.0, 6, 3.0, 'nearest connected node')" >/dev/null 2>&1
+    for pass in first again; do
+        P -P pager=off -f geo/carrier_nodes/coverage_connected_measure.sql >"$log" 2>&1
+        if ! grep -qE '^psql:.*(ERROR|FATAL)' "$log" && grep -q "COVERAGE CONNECTED MEASURE DONE" "$log" \
+           && grep -qE '^ a. connected, the same node either way +[|] +5 [|] +5 [|] +3.0$' "$log" \
+           && grep -qE '^ b. connected only beyond the limit: moves to its nearest connected node [|] +1 [|] +1 [|] +2.6$' "$log" \
+           && grep -qE '^ c. connects to no node: served now, unserved under connected +[|] +2 [|] +2 [|]' "$log" \
+           && grep -qE '^ d. unplaced either way +[|] +1 [|] +1 [|] +$' "$log" \
+           && grep -qE '^ d. 100 to 1000 +[|] +1 [|] +1 [|] +100.0$' "$log" \
+           && grep -qE '^ carrier ZCTAs +[|] +7 [|] +5 [|] +2$' "$log" \
+           && grep -qE '^ ZCTAs, any carrier +[|] +6 [|] +5 [|] +1$' "$log" \
+           && grep -qE '^ 80013 +[|] +1 [|] +129.6 [|] +129.6 [|] CO$' "$log" \
+           && ! grep -qE '^ 80012 +[|]' "$log" \
+           && grep -qE '^ +900001 [|] Testco [|] broadband +[|] +2 [|] +6$' "$log"; then
+            echo "  ok   connected-only measure, $pass run: a tract connected beyond the limit keeps a node, unconnected tracts lose theirs; 80015, served only by it, kept; 80012 lost by one carrier but kept by another, 80013 lost outright"
+        else
+            echo "  FAIL connected-only measure, $pass run"
+            grep -E '^psql:.*(ERROR|FATAL)' "$log" | head -3 | sed 's/^/        /'
+            sed -n '/^1. TRACT/,$p' "$log" | head -40 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    P -q -c "ALTER TABLE census_tract_tbl RENAME COLUMN aland_sqmi TO aland_x" >/dev/null 2>&1
+    P -f geo/carrier_nodes/coverage_connected_measure.sql >"$log" 2>&1
+    if grep -q "census_tract_tbl has no column aland_sqmi. Nothing was measured." "$log"; then
+        echo "  ok   connected-only measure, census_tract_tbl without aland_sqmi: stops and names it"
+    else
+        echo "  FAIL connected-only measure, census_tract_tbl without aland_sqmi"
+        tail -3 "$log" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "ALTER TABLE census_tract_tbl RENAME COLUMN aland_x TO aland_sqmi" >/dev/null 2>&1
+    P -q -c "DELETE FROM step5_node_site_tbl WHERE provider_id = 900002" -c "UPDATE tract_zcta_tbl SET zcta = '80009' WHERE tract_geoid IN ('08001000002', '08001000003', '08001000005')" \
+         -c "UPDATE census_tract_tbl SET aland_sqmi = 0.284 WHERE tract_geoid = '08001000003'" >/dev/null 2>&1
     s8() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" NODE_ZCTA_CACHE="$s8cache" GEOCODER_RETRY_SECONDS=0 "$@" python3 geo/carrier_nodes/step8_ip_zip.py; }
     s8cache=$(mktemp -u)
     s8calls=$(mktemp)
