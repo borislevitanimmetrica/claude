@@ -743,6 +743,55 @@ elif fresh_db; then
     P -q -c "ALTER TABLE census_tract_tbl RENAME COLUMN aland_x TO aland_sqmi" >/dev/null 2>&1
     P -q -c "DELETE FROM step5_node_site_tbl WHERE provider_id = 900002" -c "UPDATE tract_zcta_tbl SET zcta = '80009' WHERE tract_geoid IN ('08001000002', '08001000003', '08001000005')" \
          -c "UPDATE census_tract_tbl SET aland_sqmi = 0.284 WHERE tract_geoid = '08001000003'" >/dev/null 2>&1
+    cd5() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" "$H3_PY" geo/carrier_nodes/step5_connect_diagnose.py "$@" 2>&1; }
+    P -q -c "INSERT INTO headend_node_tbl (node_id, provider_id, merge_group, lat, lon, basis) VALUES (31, 900003, 'broadband', 39.49919, -104.29616, 'devices'), (32, 900004, 'broadband', 39.5016, -104.91317, 'devices'), (33, 900005, 'broadband', 39.69878, -104.94765, 'devices')" \
+         -c "INSERT INTO census_tract_tbl (tract_geoid, county_geoid, state_usps, aland_sqmi, lat, lon) VALUES ('08001000031', '08001', 'CO', 1, 39.50112, -104.49045), ('08001000032', '08001', 'CO', 1, 39.50371, -104.98778), ('08001000034', '08001', 'CO', 1, 39.70328, -104.9884)" \
+         -c "INSERT INTO carrier_hex_tract_tbl (provider_id, technology, h3_res8_id, tract_geoid, locations, n_files, footprint_source) SELECT 900003, 50, c, '08001000031', 1, 1, 'native' FROM unnest(ARRAY['88268c1215fffff', '88268c1211fffff', '88268c121bfffff', '88268c8d27fffff']) c" \
+         -c "INSERT INTO carrier_hex_tract_tbl (provider_id, technology, h3_res8_id, tract_geoid, locations, n_files, footprint_source) SELECT 900004, 50, c, '08001000032', 1, 1, 'native' FROM unnest(ARRAY['88268ccd45fffff', '88268ccd41fffff', '88268ccd4bfffff', '88268ccf37fffff']) c" \
+         -c "INSERT INTO carrier_hex_tract_tbl (provider_id, technology, h3_res8_id, tract_geoid, locations, n_files, footprint_source) SELECT 900004, 50, c, '08001000033', 1, 1, 'native' FROM unnest(ARRAY['88268ccc61fffff', '88268ccc6bfffff', '88268ccc47fffff', '88268ccc43fffff', '88268ccc5dfffff']) c" \
+         -c "INSERT INTO carrier_hex_tract_tbl (provider_id, technology, h3_res8_id, tract_geoid, locations, n_files, footprint_source) SELECT 900005, 50, c, '08001000034', 1, 1, 'native' FROM unnest(ARRAY['88268cd8ddfffff', '88268cd8d9fffff', '88268cc365fffff', '88268cc361fffff']) c" \
+         -c "INSERT INTO step5_node_site_tbl (provider_id, technology, tract_geoid, state_usps, footprint_source, merge_group, nearest_node_id, nearest_km, node_id, km, basis, tract_hexes) VALUES (900003, 50, '08001000031', 'CO', 'native', 'broadband', 31, 16.7, 31, 16.7, 'nearest node, none connected', 4), (900004, 50, '08001000032', 'CO', 'native', 'broadband', 32, 6.4, 32, 6.4, 'nearest node, none connected', 4), (900005, 50, '08001000034', 'CO', 'native', 'broadband', 33, 3.5, 33, 3.5, 'nearest node, none connected', 4)" \
+         -c "INSERT INTO tract_zcta_tbl (tract_geoid, zcta, arealand_part, share) VALUES ('08001000031', '80031', 100, 1), ('08001000032', '80032', 100, 1)" >/dev/null 2>&1
+    for pass in first again; do
+        out=$(cd5 --zctas 80031,80032,80009)
+        if echo "$out" | grep -q "^STEP 5 CONNECT DIAGNOSE DONE: 5 pairs" \
+           && echo "$out" | grep -qE '^ a. the tract has no served cell of the carrier +[|] +1$' \
+           && echo "$out" | grep -qE '^ b. no node in range has a served cell at or next to it [|] +2$' \
+           && echo "$out" | grep -qE '^ c. connects with gaps of up to 2 cells +[|] +1$' \
+           && echo "$out" | grep -qE '^ d. still separate with gaps of 10 cells +[|] +1$' \
+           && echo "$out" | grep -qE '^ devices +[|] 1 +[|] +2$' && echo "$out" | grep -qE '^ devices +[|] over 10 +[|] +1$' && echo "$out" | grep -qE '^ devices +[|] 2 +[|] +1$' \
+           && echo "$out" | grep -qE '^ 80031 [|] +900003 [|] +50 [|] 08001000031 [|] +4 [|] +31 [|] devices +[|] 16.7 +[|] over 10 +[|] b. ' \
+           && echo "$out" | grep -qE '^ 80032 [|] +900004 [|] +50 [|] 08001000032 [|] +4 [|] +32 [|] devices +[|] 6.4 +[|] 1 +[|] c. connects with gaps of up to 2 cells' \
+           && echo "$out" | grep -qE '^ 80009 [|] +900001 [|] +50 [|] 08001000002 [|] +0 [|] +2 [|] devices +[|] 0.0 +[|] 1 +[|] a. ' \
+           && echo "$out" | grep -qE '^ 80009 [|] +900001 [|] +50 [|] 08001000003 [|] +7 [|] +4 [|] devices +[|] 129.6 [|] 1 +[|] d. '; then
+            echo "  ok   step 5 connect diagnose, $pass run: no served cell in the tract, a node 16 cells and one 2 cells from coverage, a 2-cell gap, and a tract apart beyond 10 cells each named; the example ZCTAs listed"
+        else
+            echo "  FAIL step 5 connect diagnose, $pass run"
+            echo "$out" | tail -25 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    out=$(cd5 --zctas 6650)
+    if echo "$out" | grep -q "^STEP 5 CONNECT DIAGNOSE NOT DONE: --zctas takes five-digit ZCTAs"; then
+        echo "  ok   step 5 connect diagnose, a malformed ZCTA: stops"
+    else
+        echo "  FAIL step 5 connect diagnose, a malformed ZCTA"
+        echo "$out" | tail -3 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "ALTER TABLE carrier_hex_tract_tbl RENAME TO carrier_hex_tract_x" >/dev/null 2>&1
+    out=$(cd5)
+    P -q -c "ALTER TABLE carrier_hex_tract_x RENAME TO carrier_hex_tract_tbl" >/dev/null 2>&1
+    if echo "$out" | grep -q "^STEP 5 CONNECT DIAGNOSE NOT DONE: these are missing: carrier_hex_tract_tbl"; then
+        echo "  ok   step 5 connect diagnose, carrier_hex_tract_tbl missing: stops and names it"
+    else
+        echo "  FAIL step 5 connect diagnose, carrier_hex_tract_tbl missing"
+        echo "$out" | tail -3 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DELETE FROM step5_node_site_tbl WHERE provider_id IN (900003, 900004, 900005)" -c "DELETE FROM carrier_hex_tract_tbl WHERE provider_id IN (900003, 900004, 900005)" \
+         -c "DELETE FROM tract_zcta_tbl WHERE tract_geoid IN ('08001000031', '08001000032')" -c "DELETE FROM census_tract_tbl WHERE tract_geoid IN ('08001000031', '08001000032', '08001000034')" \
+         -c "DELETE FROM headend_node_tbl WHERE node_id IN (31, 32, 33)" >/dev/null 2>&1
     s8() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" NODE_ZCTA_CACHE="$s8cache" GEOCODER_RETRY_SECONDS=0 "$@" python3 geo/carrier_nodes/step8_ip_zip.py; }
     s8cache=$(mktemp -u)
     s8calls=$(mktemp)
