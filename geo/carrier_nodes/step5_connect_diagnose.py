@@ -29,8 +29,8 @@ when step5_node_site_tbl was built with the infrastructure nodes excluded,
 the excluded nodes are left out here too.
 
 Usage:
-    /home/boris/geo/venv/bin/python3 /home/boris/geo/src/claude/geo/carrier_nodes/step5_connect_diagnose.py
-    /home/boris/geo/venv/bin/python3 /home/boris/geo/src/claude/geo/carrier_nodes/step5_connect_diagnose.py --zctas 66502,65401
+    python3 /home/boris/geo/src/claude/geo/carrier_nodes/step5_connect_diagnose.py
+    python3 /home/boris/geo/src/claude/geo/carrier_nodes/step5_connect_diagnose.py --zctas 66502,65401
 Ends in one line beginning STEP 5 CONNECT DIAGNOSE DONE or ... NOT DONE.
 """
 
