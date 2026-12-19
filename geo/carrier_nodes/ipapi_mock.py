@@ -1,5 +1,5 @@
 """A stand in for the ip-api.com batch endpoint, for the checks of
-ipapi_router_test.py and ipapi_hosting_sample.py only. Serves on 127.0.0.1 at the port given as the
+ipapi_router_test.py, ipapi_hosting_sample.py and zip_probe_validate.py only. Serves on 127.0.0.1 at the port given as the
 first argument. The first request is refused with HTTP 429 and X-Ttl 1, so
 the retry is exercised; later ones are answered from the table below.
 """
@@ -16,6 +16,11 @@ ANSWERS = {
     "198.18.7.170": {"city": "Brookline", "region": "MA", "zip": "02445", "lat": 42.3318, "lon": -71.1212, "as": "AS101 P1"},
     "198.18.8.0": {"city": "Nowhere", "region": "AK", "zip": "99999", "lat": 61.0, "lon": -150.0, "as": "AS101 P1"},
     "198.18.8.1": {"city": "Brookline", "region": "MA", "zip": "02445", "lat": 42.3318, "lon": -71.1212, "as": "AS101 P1"},
+    # for zip_probe_validate.py: in the set, not in it, a success with no ZIP
+    "10.30.0.128": {"city": "Springfield", "region": "IL", "zip": "62701", "lat": 39.80, "lon": -89.65, "as": "AS101 P1"},
+    "10.30.1.128": {"city": "Springfield", "region": "IL", "zip": "99999", "lat": 39.80, "lon": -89.65, "as": "AS101 P1"},
+    "10.30.2.128": {"city": "Springfield", "region": "IL", "zip": "", "lat": 39.80, "lon": -89.65, "as": "AS101 P1"},
+    "10.30.4.128": {"city": "Springfield", "region": "IL", "zip": "62701-0001", "lat": 39.80, "lon": -89.65, "as": "AS101 P1"},
 }
 STATE = {"calls": 0}
 

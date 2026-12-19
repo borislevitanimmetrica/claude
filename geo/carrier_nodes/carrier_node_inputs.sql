@@ -161,6 +161,29 @@ $lasthop$;
 CREATE INDEX ON headend_last_hop_tmp (ip);
 ANALYZE headend_last_hop_tmp;
 
+-- THE SITES STEP D ACCEPTED, headend_llm_find.py, when it has run. A table of
+-- that name it did not build stops the run; an absent one adds no buildings
+-- and says so.
+DROP TABLE IF EXISTS headend_llm_site_tmp;
+CREATE TEMP TABLE headend_llm_site_tmp (
+    site_id text, provider_id integer, technology smallint, lat double precision, lon double precision,
+    street_line text, locality text, state text, postcode text);
+DO $llm$
+BEGIN
+    IF to_regclass('headend_llm_site_tbl') IS NULL THEN
+        RAISE NOTICE 'headend_llm_site_tbl is absent, so no LLM headend sites are added; headend_llm_find.py builds it';
+    ELSIF coalesce(obj_description(to_regclass('headend_llm_site_tbl'), 'pg_class'), '') NOT LIKE '%Built by headend_llm_find.py.%' THEN
+        RAISE EXCEPTION 'headend_llm_site_tbl exists and was not built by headend_llm_find.py. Nothing was built.';
+    ELSE
+        EXECUTE $q$
+        INSERT INTO headend_llm_site_tmp
+        SELECT site_id, provider_id, technology, lat, lon, street_line, locality, state, postcode
+        FROM headend_llm_site_tbl$q$;
+        RAISE NOTICE 'LLM headend sites added from headend_llm_site_tbl';
+    END IF;
+END
+$llm$;
+
 BEGIN;
 DROP TABLE IF EXISTS headend_node_device_all_tmp;
 CREATE TEMP TABLE headend_node_device_all_tmp AS
@@ -334,7 +357,9 @@ DROP TABLE IF EXISTS headend_node_building_tbl;
 -- the technologies the carrier files around them. The fourth adds the FCC
 -- C-band earth station sites fcc_earth_station_attr.py attributed: a cable
 -- headend's satellite dishes, at their registered coordinates, under the
--- site id es:CALLSIGN@LAT,LON, with no street address.
+-- site id es:CALLSIGN@LAT,LON, with no street address. The fifth adds the
+-- sites step d accepted, headend_llm_find.py, under the site id
+-- llm:PROVIDER@LAT,LON, with the address the Census geocoder matched.
 CREATE TABLE headend_node_building_tbl AS
 WITH f AS (
     SELECT osm_id, min(nullif(btrim(locality), '')) AS locality
@@ -372,16 +397,29 @@ es AS (
                      AND b.technology = a.technology), 'provider ' || a.provider_id) AS brand_name,
            a.technology, s.lat, s.lon, 'fcc earth station'::text AS attribution
     FROM fcc_earth_station_attr_tbl a
-    JOIN fcc_earth_station_site_tbl s ON s.site_id = a.site_id)
+    JOIN fcc_earth_station_site_tbl s ON s.site_id = a.site_id),
+llm AS (
+    SELECT h.site_id AS osm_id, h.provider_id,
+           coalesce(b.brand_name, 'provider ' || h.provider_id) AS brand_name,
+           h.technology, h.lat, h.lon, 'llm headend'::text AS attribution
+    FROM headend_llm_site_tmp h
+    LEFT JOIN (SELECT provider_id, technology, min(brand_name) AS brand_name FROM brand_tech_tbl
+               GROUP BY 1, 2) b ON b.provider_id = h.provider_id AND b.technology = h.technology),
+llm_addr AS (
+    SELECT DISTINCT site_id, street_line, locality, state, postcode FROM headend_llm_site_tmp)
 SELECT u.osm_id, u.provider_id, u.brand_name, u.technology, u.lat, u.lon, u.attribution,
-       a.source AS addr_source, a.street_line, a.locality, a.state, a.postcode,
-       coalesce(nullif(btrim(a.locality), ''), f.locality) AS match_city
-FROM (SELECT * FROM named UNION ALL SELECT * FROM bdc UNION ALL SELECT * FROM op UNION ALL SELECT * FROM es) u
+       coalesce(a.source, CASE WHEN la.site_id IS NOT NULL THEN 'census geocoder' END) AS addr_source,
+       coalesce(a.street_line, la.street_line) AS street_line, coalesce(a.locality, la.locality) AS locality,
+       coalesce(a.state, la.state) AS state, coalesce(a.postcode, la.postcode) AS postcode,
+       coalesce(nullif(btrim(a.locality), ''), f.locality, la.locality) AS match_city
+FROM (SELECT * FROM named UNION ALL SELECT * FROM bdc UNION ALL SELECT * FROM op UNION ALL SELECT * FROM es
+      UNION ALL SELECT * FROM llm) u
 LEFT JOIN osm_building_addr_tbl a ON a.osm_id = u.osm_id
-LEFT JOIN f ON f.osm_id = u.osm_id;
+LEFT JOIN f ON f.osm_id = u.osm_id
+LEFT JOIN llm_addr la ON la.site_id = u.osm_id;
 
 COMMENT ON TABLE headend_node_building_tbl IS
-'One row per OSM exchange building, carrier, brand and wireline technology: as provider_tech_site_osm_tbl holds them, plus those attributed for DSL by the single BDC DSL filer around them, by the BDC broadband filers, Nominatim tags or an LLM, and FCC C-band earth station sites of the carriers; with the street address from osm_building_addr_tbl and match_city for city-centroid matching. Built by carrier_node_inputs.sql.';
+'One row per OSM exchange building, carrier, brand and wireline technology: as provider_tech_site_osm_tbl holds them, plus those attributed for DSL by the single BDC DSL filer around them, by the BDC broadband filers, Nominatim tags or an LLM, FCC C-band earth station sites of the carriers, and the sites step d accepted (headend_llm_find.py, attribution llm headend); with the street address from osm_building_addr_tbl and match_city for city-centroid matching. Built by carrier_node_inputs.sql.';
 COMMIT;
 
 \echo
