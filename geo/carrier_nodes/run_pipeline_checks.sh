@@ -1715,6 +1715,45 @@ if fresh_db; then
         echo "$out" | tail -6 | sed 's/^/        /'
         status=1
     fi
+    printf '%s\n' '{"domain": "verizon.example", "re": ["^[^.]+\\.([a-z]{6})[0-9][0-9]\\.verizon\\.example$"], "geohints": [{"code": "nwtnma", "type": "clli", "tp": 5}]}' '{"domain": "comcast.example", "re": ["^[^.]+\\.([a-z]+)\\.ma\\.comcast\\.example$"], "geohints": [{"code": "newton", "type": "place", "lat": 42.337, "lng": -71.209, "tp": 3, "location": {"place": "Newton", "st": "MA", "cc": "US"}}]}' > "$ldir2/midar-iff-snmp-tnt.geo-re.jsonl"
+    printf '# node2id: 1\n# node2as: 101\n10.0.0.1 ae1.nwtnma01.verizon.example\n192.0.2.10 xe1.newton.ma.comcast.example\n\n# node2id: 4\n# node2as: 102\n198.51.100.4 host.unknown.example\n198.51.100.99 extra.nwtnma01.verizon.example\n\n# node2id: 77\n# node2as: 101\n198.51.100.5 r1.bstnma02.verizon.example\n198.51.100.7\n' | bzip2 > "$ldir2/midar-iff-snmp-tnt.routers.bz2"
+    rn() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" python3 geo/carrier_nodes/itdk_router_names_load.py "$@" 2>&1; }
+    rnq="SELECT string_agg(host(address) || '=' || node_id || '=' || coalesce(hint_type, '-') || '=' || coalesce(code, '-') || '=' || status, ',' ORDER BY address) FROM itdk_lasthop_name_tbl"
+    rnwant="10.0.0.1=N1=clli=nwtnma=clli code, needs clli_resolve,192.0.2.10=N1=place=newton=located,198.51.100.4=N4=-=-=no rule for this domain,198.51.100.5=N5=-=bstnma=regex matched, code not in the ruleset hints"
+    for pass in first again; do
+        out=$(rn load --dir "$ldir2")
+        if echo "$out" | grep -q "^ITDK ROUTER NAMES DONE: 6 lines read, 4 named lasthop router addresses kept, 1 whose node2id differs" \
+           && [ "$(P -At -c "$rnq")" = "$rnwant" ] \
+           && [ "$(P -At -c "SELECT obj_description('itdk_lasthop_name_tbl'::regclass) LIKE '%INCOMPLETE%'")" = f ]; then
+            echo "  ok   router names, $pass run: a CLLI code, a place, a name with no rule and a code not in the ruleset decoded; an address of no lasthop router and an unnamed one left out; a node2id that disagrees counted"
+        else
+            echo "  FAIL router names, $pass run: got $(P -At -c "$rnq")"
+            echo "$out" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    rm -f "$ldir2/midar-iff-snmp-tnt.routers.bz2"
+    out=$(rn load --dir "$ldir2")
+    if echo "$out" | grep -q "^ITDK ROUTER NAMES NOT DONE: missing $ldir2/midar-iff-snmp-tnt.routers.bz2" \
+       && echo "$out" | grep -q "itdk_router_names_load.py fetch" && [ "$(P -At -c "SELECT count(*) FROM itdk_lasthop_name_tbl")" = 4 ]; then
+        echo "  ok   router names, no routers file: stops, names the fetch, keeps the table"
+    else
+        echo "  FAIL router names, no routers file"
+        echo "$out" | tail -3 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE itdk_lasthop_name_tbl" -c "CREATE TABLE itdk_lasthop_name_tbl (x integer)" >/dev/null 2>&1
+    printf '# node2id: 1\n10.0.0.1 ae1.nwtnma01.verizon.example\n' | bzip2 > "$ldir2/midar-iff-snmp-tnt.routers.bz2"
+    out=$(rn load --dir "$ldir2")
+    if echo "$out" | grep -q "^ITDK ROUTER NAMES NOT DONE: itdk_lasthop_name_tbl exists and was not built by this program. NOTHING WAS DROPPED" \
+       && [ "$(P -At -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'itdk_lasthop_name_tbl' AND column_name = 'x'")" = 1 ]; then
+        echo "  ok   router names, a table of the same name it did not build: stops, drops nothing"
+    else
+        echo "  FAIL router names, a table of the same name it did not build"
+        echo "$out" | tail -3 | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "DROP TABLE itdk_lasthop_name_tbl" >/dev/null 2>&1
     P -q -c "ALTER TABLE ip2city_dbiplite_probe_tbl ADD COLUMN IF NOT EXISTS lat double precision, ADD COLUMN IF NOT EXISTS lon double precision, ADD COLUMN IF NOT EXISTS mobile_transit varchar(1), ADD COLUMN IF NOT EXISTS status text, ADD COLUMN IF NOT EXISTS zip text, ADD COLUMN IF NOT EXISTS org text" \
          -c "INSERT INTO ip2city_dbiplite_probe_tbl (network, isp, \"as\", status, mobile_transit, lat, lon, zip) VALUES ('10.7.0.0/24', 'P2', 'AS201 P2', 'success', 'f', 42.3435, -71.1222, '02446'), ('10.7.1.0/24', 'P2', 'AS201 P2', 'success', 'f', 42.3435, -71.1222, '02446-1234'), ('10.7.2.0/24', 'P2', 'AS201 P2', 'success', 'f', 42.3480, -71.1300, '02446'), ('10.7.3.0/24', 'P2', 'AS201 P2', 'success', 'f', 42.3255, -71.1350, '02445'), ('10.7.4.0/24', 'P2', 'AS201 P2', 'success', 'm', 42.3435, -71.1222, '02446')" \
          -c "INSERT INTO itdk_lasthop_node_tbl (node_id, asn, country, city, lat, lon, method) VALUES ('N8', 201, 'US', 'Brookline', 42.3440, -71.1200, 'maxmind')" \
