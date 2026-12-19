@@ -47,8 +47,10 @@ the first test it fails:
   c. in the city and state asked: the city and state the geocoder gives
      (the postal city) fold to the ones asked
   d. within --near-km of the centre of the congregation's ranges, default
-     25 km, my proposal, the outer radius step 6 measures; a congregation
-     of routers alone has no centre and is judged by b, c and e
+     fibre_reach_max_km() of carrier_node_limits.sql, 80 km: boris
+     2026-12-08, the longest practical all-fibre access link (see there);
+     a congregation of routers alone has no centre and is judged by b, c
+     and e
   e. the carrier files wireline service, technology 10, 40 or 50, in the H3
      resolution 8 cell of the point or the six around it (carrier_hex_tbl),
      as fcc_earth_station_attr.py does
@@ -523,7 +525,7 @@ def congregations(mode, report):
 
 def main():
     args = sys.argv[1:]
-    mode, near, chunk, count_only, prompt_only, max_req = "named", 25.0, 25, False, False, 0
+    mode, near, chunk, count_only, prompt_only, max_req = "named", None, 25, False, False, 0
     while args:
         a = args.pop(0)
         if a == "--count":
@@ -543,6 +545,9 @@ def main():
                      "the arguments are --count, --prompt-only, --routers named, all or none, --near-km N "
                      "(above 0, at most 200), --chunk N (1 to 100) and --max-requests N (1 or more)")
 
+    reach.psql(["-f", os.path.join(HERE, "carrier_node_limits.sql")], what="defining the limits, carrier_node_limits.sql")
+    if near is None:
+        near = float(one("SELECT fibre_reach_max_km()", "reading fibre_reach_max_km()"))
     absent = one("SELECT string_agg(n, ', ') FROM (VALUES ('carrier_hex_tbl'), ('asn_bdc_brand_map_tbl'), "
                  "('bdc_carrier_tbl'), ('brand_tech_tbl')) AS v(n) WHERE to_regclass(v.n) IS NULL", "checking the tables")
     if absent:

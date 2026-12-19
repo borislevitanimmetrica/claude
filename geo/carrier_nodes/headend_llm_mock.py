@@ -6,7 +6,8 @@ The first request is refused with HTTP 429. Model fixture-down always gets
 HTTP 503. Answers depend on the city of each numbered line:
   Springfield, IL with the CLLI code spfdil   seven SITE lines, one a repeat,
                                               six distinct, one past the cap
-  Saint Louis, MO                             one SITE, as a markdown table row
+  Saint Louis, MO                             two SITE lines as markdown table rows,
+                                              one 45 km from the ranges
   Peoria, IL                                  two SITE lines
   anything else, or Springfield without spfdil  UNKNOWN
 """
@@ -69,6 +70,7 @@ class H(BaseHTTPRequestHandler):
                 out += [head + "|" + a for a in SPRINGFIELD]
             elif "City: Saint Louis, MO." in ln:
                 out.append("| **" + head + ".** | SITE | 700 Fiber Way, St. Louis, MO 63101 | headend | known |")
+                out.append("| **" + head + ".** | SITE | 750 Edge Rd, St. Louis, MO | hub | 45 km out |")
             elif "City: Peoria, IL." in ln:
                 out.append(head + "|SITE|600 Phone Ave, Peoria, IL|central office|known")
                 out.append(head + "|SITE|Main Street, Springfield, IL|hub|no house number")

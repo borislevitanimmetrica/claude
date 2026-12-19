@@ -1076,12 +1076,40 @@ if fresh_db; then
         echo "$out" | tail -12 | sed 's/^/        /'
         status=1
     fi
-    out=$(env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" \
-          LLM_API_URL= LLM_API_KEY= LLM_MODEL= LLM_ENV_FILE="$fill/none.env" "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1)
-    if echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: these environment variables are not set"; then
-        echo "  ok   LLM addresses, no settings: stops and calls nothing"
+    nokey() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" NOMINATIM_URL=http://127.0.0.1:18765 NOMINATIM_PAUSE=0.05 \
+              ADDR_LLM_CSV="$fill/llm.csv" LLM_RETRY_SLEEP=0.01 LLM_API_URL= LLM_API_KEY= LLM_MODEL= LLM_MODELS= \
+              GEMINI_API_KEY= GOOGLE_API_KEY= GEMINI_KEY= GOOGLE_GENAI_API_KEY= GOOGLE_AI_API_KEY= GOOGLE_GEMINI_API_KEY= GENAI_API_KEY= GROQ_API_KEY= OPENROUTER_API_KEY= ANTHROPIC_API_KEY= OPENAI_API_KEY= \
+              "$@" "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1; }
+    : > "$fill/log"
+    rows_before=$(wc -l < "$fill/llm.csv")
+    out=$(nokey LLM_ENV_FILE="$fill/none.env")
+    if echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: 1 buildings need an LLM answer and no model is configured, in the shell or in $fill/none.env$" \
+       && ! grep -q '^llm ' "$fill/log" && [ "$(wc -l < "$fill/llm.csv")" = "$rows_before" ]; then
+        echo "  ok   LLM addresses, a building left and no model in the shell or the key file: stops, names the file, calls nothing, writes nothing"
     else
-        echo "  FAIL LLM addresses, no settings"
+        echo "  FAIL LLM addresses, a building left and no model"
+        echo "$out" | tail -4 | sed 's/^/        /'
+        status=1
+    fi
+    printf 'LLM_API_URL=http://127.0.0.1:18765/v1/chat/completions\nLLM_API_KEY=fixture-key\nLLM_MODEL=fixture-model\n' > "$fill/keys.env"
+    out=$(nokey LLM_ENV_FILE="$fill/keys.env")
+    if echo "$out" | grep -q "LLM: LLM_API_URL, LLM_API_KEY, LLM_MODEL read from $fill/keys.env" \
+       && echo "$out" | grep -q "^asking about all 1 buildings in one request" && grep -q '^llm Bearer fixture-key' "$fill/log"; then
+        echo "  ok   LLM addresses, the settings only in the key file: read from it and the building asked (boris's rerun of 2026-12-08 stopped here)"
+    else
+        echo "  FAIL LLM addresses, the settings only in the key file"
+        echo "$out" | tail -6 | sed 's/^/        /'
+        status=1
+    fi
+    left_id=$(awk -F, 'NR > 1 { last[$1] = $2 } END { for (k in last) if (last[k] == "error") print k }' "$fill/llm.csv")
+    echo "$left_id,unknown,,fixture,,,,,f,fixture,2026-12-08T00:00:00+0000,2.0" >> "$fill/llm.csv"
+    : > "$fill/log"
+    out=$(nokey LLM_ENV_FILE="$fill/none.env")
+    if [ -n "$left_id" ] && echo "$out" | grep -q "^OSM ADDRESS LLM DONE: 4 buildings in osm_exchange_addr_llm_tbl" \
+       && ! grep -q '^llm ' "$fill/log"; then
+        echo "  ok   LLM addresses, nothing left to ask and no model: runs without one and ends DONE"
+    else
+        echo "  FAIL LLM addresses, nothing left to ask and no model (left $left_id)"
         echo "$out" | tail -4 | sed 's/^/        /'
         status=1
     fi
@@ -2059,7 +2087,7 @@ if fresh_db; then
           LLM_API_URL=http://127.0.0.1:18784/v1/chat/completions "${H3_PY:-python3}" geo/carrier_nodes/headend_llm_find.py --chunk 1 --max-requests 2 2>&1)
     kill "$hcmock" 2>/dev/null
     if echo "$out" | grep -q "^--max-requests 2: the 2 largest are asked this run, the 2 after them on later runs$" \
-       && echo "$out" | grep -q "^HEADEND LLM DONE, 2 CONGREGATIONS NOT YET ANSWERED: 2 sites accepted of 6 addresses; 0 not answered by a model, 2 beyond --max-requests" \
+       && echo "$out" | grep -q "^HEADEND LLM DONE, 2 CONGREGATIONS NOT YET ANSWERED: 3 sites accepted of 7 addresses; 0 not answered by a model, 2 beyond --max-requests" \
        && [ "$(cut -d, -f1 "$hd/cap_ask.csv" | sort -u | tr '\n' ' ')" = "1|SPRINGFIELD|IL 2|SAINT LOUIS|MO key " ] \
        && grep -q "^1. Key 2|SPRINGFIELD|IL. " "$hd/cap_pending.txt" && grep -q "^2. Key 2|PEORIA|IL. " "$hd/cap_pending.txt" \
        && [ "$(grep -c '^llm ' "$hd/cap_llm.log")" = 3 ]; then
@@ -2073,13 +2101,13 @@ if fresh_db; then
     : > "$hd/geo.log"
     haq="SELECT string_agg(key || '>' || address || '>' || left(outcome, 2) || coalesce(site_id, ''), ',' ORDER BY key, address) FROM headend_llm_answer_tbl"
     hsq="SELECT string_agg(site_id || ':' || technology || ':' || ring || ':' || street_line || ':' || locality, ',' ORDER BY site_id, technology) FROM headend_llm_site_tbl"
-    hawant="1|SPRINGFIELD|IL>100 Good St, Springfield, IL 62701>a.llm:1@39.8010,-89.6510,1|SPRINGFIELD|IL>200 Far Rd, Chatham, IL 62629>c.,1|SPRINGFIELD|IL>300 Nowhere Ln, Springfield, IL>b.,1|SPRINGFIELD|IL>400 Remote Rd, Springfield, IL>d.,1|SPRINGFIELD|IL>500 Bare St, Springfield, IL>e.,2|PEORIA|IL>600 Phone Ave, Peoria, IL>a.llm:2@40.6940,-89.5890,2|PEORIA|IL>Main Street, Springfield, IL>b.,2|SAINT LOUIS|MO>700 Fiber Way, St. Louis, MO 63101>a.llm:2@38.6310,-90.1930"
-    hswant="llm:1@39.8010,-89.6510:40:0:100 GOOD ST:SPRINGFIELD,llm:1@39.8010,-89.6510:50:0:100 GOOD ST:SPRINGFIELD,llm:2@38.6310,-90.1930:40:0:700 FIBER WAY:SAINT LOUIS,llm:2@40.6940,-89.5890:40:1:600 PHONE AVE:PEORIA"
+    hawant="1|SPRINGFIELD|IL>100 Good St, Springfield, IL 62701>a.llm:1@39.8010,-89.6510,1|SPRINGFIELD|IL>200 Far Rd, Chatham, IL 62629>c.,1|SPRINGFIELD|IL>300 Nowhere Ln, Springfield, IL>b.,1|SPRINGFIELD|IL>400 Remote Rd, Springfield, IL>d.,1|SPRINGFIELD|IL>500 Bare St, Springfield, IL>e.,2|PEORIA|IL>600 Phone Ave, Peoria, IL>a.llm:2@40.6940,-89.5890,2|PEORIA|IL>Main Street, Springfield, IL>b.,2|SAINT LOUIS|MO>700 Fiber Way, St. Louis, MO 63101>a.llm:2@38.6310,-90.1930,2|SAINT LOUIS|MO>750 Edge Rd, St. Louis, MO>a.llm:2@39.0300,-90.1930"
+    hswant="llm:1@39.8010,-89.6510:40:0:100 GOOD ST:SPRINGFIELD,llm:1@39.8010,-89.6510:50:0:100 GOOD ST:SPRINGFIELD,llm:2@38.6310,-90.1930:40:0:700 FIBER WAY:SAINT LOUIS,llm:2@39.0300,-90.1930:40:0:750 EDGE RD:SAINT LOUIS,llm:2@40.6940,-89.5890:40:1:600 PHONE AVE:PEORIA"
     for pass in first again; do
         out=$(hl)
-        if echo "$out" | grep -q "^HEADEND LLM DONE: 4 congregations, 3 sites accepted of 8 addresses, 0 geocodes to retry; sources: ranges yes, routers yes (named)$" \
+        if echo "$out" | grep -q "^HEADEND LLM DONE: 4 congregations, 4 sites accepted of 9 addresses, 0 geocodes to retry; sources: ranges yes, routers yes (named)$" \
            && [ "$(P -At -c "$haq")" = "$hawant" ] && [ "$(P -At -c "$hsq")" = "$hswant" ] \
-           && [ "$(grep -c '^llm ' "$hd/llm.log")" = 2 ] && [ "$(grep -c '^address ' "$hd/geo.log")" = 8 ] \
+           && [ "$(grep -c '^llm ' "$hd/llm.log")" = 2 ] && [ "$(grep -c '^address ' "$hd/geo.log")" = 9 ] \
            && [ "$(P -At -c "SELECT string_agg(key || ':' || asked, ',' ORDER BY key) FROM headend_llm_cong_tbl")" = "1|SPRINGFIELD|IL:answered,2|PEORIA|IL:answered,2|SAINT LOUIS|MO:answered,2|SPRINGFIELD|IL:answered" ]; then
             echo "  ok   step d, $pass run: one request after a 429, each check failed once, ring 1, a folded Saint Louis from a markdown reply, a repeat and a sixth address dropped; the second run asks and geocodes nothing"
         else
@@ -2092,18 +2120,33 @@ if fresh_db; then
     done
     out=$(merge16)
     hbq="SELECT string_agg(osm_id || ':' || technology || ':' || brand_name || ':' || addr_source || ':' || street_line || ':' || match_city, ',' ORDER BY osm_id, technology) FROM headend_node_building_tbl WHERE attribution = 'llm headend'"
-    if echo "$out" | grep -q "^NODE MERGE DONE: 25 nodes" \
-       && [ "$(P -At -c "SELECT string_agg(node_ip || ':' || reason, ',' ORDER BY node_ip COLLATE ucs_basic) FROM headend_node_excluded_tbl WHERE city = 'Springfield'")" = "10.0.0.18:city centroid, the sole building of this carrier in that city is over 2.0 km away,10.0.0.8:city centroid, the sole building of this carrier in that city is over 2.0 km away" ] \
-       && [ "$(P -At -c "$hbq")" = "llm:1@39.8010,-89.6510:40:P1 Cable:census geocoder:100 GOOD ST:SPRINGFIELD,llm:1@39.8010,-89.6510:50:P1 Fiber:census geocoder:100 GOOD ST:SPRINGFIELD,llm:2@38.6310,-90.1930:40:P2:census geocoder:700 FIBER WAY:SAINT LOUIS,llm:2@40.6940,-89.5890:40:P2:census geocoder:600 PHONE AVE:PEORIA" ]; then
-        echo "  ok   merge after step d: the accepted sites are buildings, attribution llm headend, with the brand of each technology and the geocoded address, 3 more nodes; the city centroid node of two devices in Springfield MA is gone, its devices excluded as 2 km from the sole building in Springfield, which is in IL: the merge matches a city by name without its state, a fault reported 2026-12-08 and not fixed"
+    sprq="SELECT string_agg(m.member_id || ':' || n.basis, ',' ORDER BY m.member_id COLLATE ucs_basic) FROM headend_node_member_tbl m JOIN headend_node_tbl n ON n.node_id = m.node_id WHERE m.member_id IN ('10.0.0.8', '10.0.0.18')"
+    if echo "$out" | grep -q "^NODE MERGE DONE: 27 nodes" \
+       && [ "$(P -At -c "$sprq")" = "10.0.0.18:city centroid,10.0.0.8:city centroid" ] \
+       && echo "$out" | grep -q "^city and state matching of centroid devices: building cities of a node with no known state, so matching no centroid device 0; centroid devices with a city and no known state 0$" \
+       && [ "$(P -At -c "$hbq")" = "llm:1@39.8010,-89.6510:40:P1 Cable:census geocoder:100 GOOD ST:SPRINGFIELD,llm:1@39.8010,-89.6510:50:P1 Fiber:census geocoder:100 GOOD ST:SPRINGFIELD,llm:2@38.6310,-90.1930:40:P2:census geocoder:700 FIBER WAY:SAINT LOUIS,llm:2@39.0300,-90.1930:40:P2:census geocoder:750 EDGE RD:SAINT LOUIS,llm:2@40.6940,-89.5890:40:P2:census geocoder:600 PHONE AVE:PEORIA" ]; then
+        echo "  ok   merge after step d: the accepted sites are buildings, attribution llm headend, with the brand of each technology and the geocoded address, 4 more nodes; the Springfield MA centroid devices keep their own node, since the new building in Springfield is in IL (city and state matched, boris 2026-12-08)"
     else
         echo "  FAIL merge after step d: got $(P -At -c "$hbq")"
         echo "$out" | tail -4 | sed 's/^/        /'
         status=1
     fi
+    P -q -c "UPDATE node_asn_wide_tbl SET region_eff = '' WHERE node_ip = '10.0.0.8'" -c "UPDATE osm_exchange_addr_fill_tbl SET state = NULL WHERE osm_id = 'w20'" >/dev/null 2>&1
+    out=$(merge16)
+    if echo "$out" | grep -q "^city and state matching of centroid devices: building cities of a node with no known state, so matching no centroid device 1; centroid devices with a city and no known state 1$" \
+       && [ "$(P -At -c "SELECT reason FROM headend_node_excluded_tbl WHERE node_ip = '10.0.0.8'")" = "city centroid, the device has no known state" ] \
+       && [ "$(P -At -c "SELECT n.basis FROM headend_node_member_tbl m JOIN headend_node_tbl n ON n.node_id = m.node_id WHERE m.member_id = '10.0.0.16'")" != "building" ]; then
+        echo "  ok   merge, a centroid device with no known state is left out with the reason, and a building with a city and no known state takes no centroid device; both counted"
+    else
+        echo "  FAIL merge, unknown states"
+        echo "$out" | grep "city and state" | sed 's/^/        /'
+        P -At -c "SELECT reason FROM headend_node_excluded_tbl WHERE node_ip IN ('10.0.0.8', '10.0.0.16')" | sed 's/^/        /'
+        status=1
+    fi
+    P -q -c "UPDATE node_asn_wide_tbl SET region_eff = 'MA' WHERE node_ip = '10.0.0.8'" -c "UPDATE osm_exchange_addr_fill_tbl SET state = 'Massachusetts' WHERE osm_id = 'w20'" >/dev/null 2>&1
     P -q -c "UPDATE ip_node_range_tbl SET outcome = 'placed' WHERE network <<= '10.20.0.0/16'" >/dev/null 2>&1
     out=$(hl)
-    if echo "$out" | grep -q "^HEADEND LLM DONE: 1 congregations, 3 sites accepted of 8 addresses" \
+    if echo "$out" | grep -q "^HEADEND LLM DONE: 1 congregations, 4 sites accepted of 9 addresses" \
        && [ "$(P -At -c "$hsq")" = "$hswant" ] && [ "$(grep -c '^llm ' "$hd/llm.log")" = 2 ]; then
         echo "  ok   step d, the ranges its sites placed and the buildings they became: those congregations end, and their sites are kept"
     else
@@ -2116,7 +2159,7 @@ if fresh_db; then
          -c "INSERT INTO ip_node_range_tbl VALUES ('10.22.0.0/24', '{1}', 'no node of the carrier within building_max_km()', 40.110, -88.207)" >/dev/null 2>&1
     out=$(hlv LLM_MODEL=fixture-down)
     rc=$?
-    if [ "$rc" = 0 ] && echo "$out" | grep -q "^HEADEND LLM DONE, 1 CONGREGATIONS NOT YET ANSWERED: 3 sites accepted of 8 addresses" \
+    if [ "$rc" = 0 ] && echo "$out" | grep -q "^HEADEND LLM DONE, 1 CONGREGATIONS NOT YET ANSWERED: 4 sites accepted of 9 addresses" \
        && grep -q "^1. Key 1|URBANA|IL. Carrier: P1 Cable / P1 DSL / P1 Fiber. City: Urbana, IL.$" "$hd/pending.txt" \
        && [ "$(P -At -c "SELECT asked FROM headend_llm_cong_tbl WHERE key = '1|URBANA|IL'")" = "not yet answered" ] \
        && [ "$(P -At -c "$hsq")" = "$hswant" ]; then
@@ -2132,7 +2175,7 @@ if fresh_db; then
         echo '9|NOWHERE|ZZ,unknown,,,not a congregation,kiro'
     } > "$hd/answers.csv"
     out=$(hlv LLM_API_URL= LLM_API_KEY= LLM_MODEL=)
-    if echo "$out" | grep -q "^HEADEND LLM DONE: 2 congregations, 4 sites accepted of 9 addresses" \
+    if echo "$out" | grep -q "^HEADEND LLM DONE: 2 congregations, 5 sites accepted of 10 addresses" \
        && echo "$out" | grep -q "^NOTE: 1 keys of $hd/answers.csv are not congregations still to answer this run and are not used: 9|NOWHERE|ZZ$" \
        && [ "$(P -At -c "SELECT site_id || ':' || technology FROM headend_llm_site_tbl WHERE locality = 'URBANA'")" = "llm:1@40.1110,-88.2070:10" ] \
        && grep -q "answers file, kiro" "$hd/ask.csv"; then
@@ -2155,7 +2198,7 @@ if fresh_db; then
     fi
     zs_s=$(P -At -c "SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'llm:1@39.8010,-89.6510'")
     zs_l=$(P -At -c "SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'llm:2@38.6310,-90.1930'")
-    zs_p=$(P -At -c "SELECT node_id FROM headend_node_member_tbl WHERE member_id = 'llm:2@40.6940,-89.5890'")
+    zs_p=$(P -At -c "SELECT node_id FROM headend_node_tbl WHERE provider_id = 2 AND merge_group = 'broadband' AND node_id <> $zs_l ORDER BY 6371 * sqrt(pow(radians(lat - 34.05), 2) + pow(radians(lon + 118.24) * cos(radians((lat + 34.05) / 2)), 2)) LIMIT 1")
     zs_d=$(P -At -c "SELECT node_id FROM headend_node_tbl WHERE provider_id = 1 AND merge_group = 'dsl' ORDER BY 6371 * sqrt(pow(radians(lat - 34.05), 2) + pow(radians(lon + 118.24) * cos(radians((lat + 34.05) / 2)), 2)) LIMIT 1")
     P -q -c "INSERT INTO census_tract_tbl (tract_geoid, county_geoid, state_usps, lat, lon) VALUES ('17167000100', '17167', 'IL', 39.80, -89.65), ('29095000100', '29095', 'MO', 39.10, -94.58), ('29510000100', '29510', 'MO', 38.63, -90.19), ('06037000100', '06037', 'CA', 34.05, -118.24) ON CONFLICT DO NOTHING" \
          -c "CREATE TABLE step5_node_site_tbl (provider_id integer NOT NULL, technology smallint NOT NULL, tract_geoid text NOT NULL, merge_group text, node_id integer)" \
@@ -2180,7 +2223,7 @@ if fresh_db; then
            && grep -qE '^ +3 [|] +7 [|] +3 [|] +4 [|] +42.9 [|] +5 [|] +3 [|] +2$' "$log" \
            && grep -qE '^ c. 250 to 500 km +[|] +1 [|] +1$' "$log" && grep -qE '^ d. over 500 km +[|] +2 [|] +2$' "$log" \
            && grep -qE '^ e. the carrier has no node in that merge group +[|] +1 [|] +1$' "$log" \
-           && [ "$(P -At -c "SELECT count(*) || ':' || min(served) || ':' || min(unserved) || ':' || min(llm_headend_sites) FROM zip_service_history_tbl")" = "$n_hist:3:4:4" ]; then
+           && [ "$(P -At -c "SELECT count(*) || ':' || min(served) || ':' || min(unserved) || ':' || min(llm_headend_sites) FROM zip_service_history_tbl")" = "$n_hist:3:4:5" ]; then
             echo "  ok   ZIP service report, $pass run: served and unserved carrier ZCTAs, two technologies of one tract once, land-less and non-wireline pairs left out, the nearest node of the right group with no limit, an excluded node not searched, a carrier with no node; one history row per run"
         else
             echo "  FAIL ZIP service report, $pass run: got $got"
@@ -2238,7 +2281,7 @@ if fresh_db; then
     out=$(hl)
     mout=$(merge16)
     if echo "$out" | grep -q "^HEADEND LLM NOT DONE: these tables exist and were not built by this program: headend_llm_site_tbl. NOTHING WAS DROPPED" \
-       && [ "$(P -At -c "SELECT count(*) FROM headend_llm_site_tbl")" = 5 ] \
+       && [ "$(P -At -c "SELECT count(*) FROM headend_llm_site_tbl")" = 6 ] \
        && echo "$mout" | grep -q "headend_llm_site_tbl exists and was not built by headend_llm_find.py"; then
         echo "  ok   step d and the merge, a headend_llm_site_tbl step d did not build: both stop, nothing dropped"
     else

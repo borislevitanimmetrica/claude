@@ -21,6 +21,9 @@ FILINGS, carrier_hex_tbl, at the points census_geocoder_mock.py gives:
   500 Bare St     carrier 2 only, 10: carrier 1 files nothing there
   600 Phone Ave   carrier 2, 40, one cell away only: ring 1
   700 Fiber Way   carrier 2, 40, its own cell
+  750 Edge Rd     carrier 2, 40, its own cell, 45 km from the St. Louis
+                  ranges: accepted under fibre_reach_max_km(), 80 km, and
+                  rejected under the 25 km first proposed
   800 Kiro St     carrier 1, 10, its own cell
 """
 
@@ -43,7 +46,8 @@ def cell(address):
 phone = sorted(h3.grid_ring(cell("600 PHONE AVE, PEORIA, IL"), 1))[0]
 hexes = [(1, 40, cell("100 GOOD ST, SPRINGFIELD, IL 62701")), (1, 50, cell("100 GOOD ST, SPRINGFIELD, IL 62701")),
          (2, 10, cell("500 BARE ST, SPRINGFIELD, IL")), (2, 40, phone),
-         (2, 40, cell("700 FIBER WAY, ST. LOUIS, MO 63101")), (1, 10, cell("800 KIRO ST, URBANA, IL 61801"))]
+         (2, 40, cell("700 FIBER WAY, ST. LOUIS, MO 63101")), (1, 10, cell("800 KIRO ST, URBANA, IL 61801")),
+         (2, 40, cell("750 EDGE RD, ST. LOUIS, MO"))]
 NO2 = "no node of the carrier within building_max_km()"
 NO25 = "no node of the carrier within 25 km"
 ranges = [("10.20.0.0/24", "{1}", NO2, 39.800, -89.650, "Springfield", "IL"),
