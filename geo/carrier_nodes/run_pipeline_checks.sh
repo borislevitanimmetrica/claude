@@ -1082,15 +1082,17 @@ if fresh_db; then
               "$@" "${H3_PY:-python3}" geo/carrier_nodes/osm_exchange_addr_llm.py 2>&1; }
     : > "$fill/log"
     rows_before=$(wc -l < "$fill/llm.csv")
+    for pass in first again; do
     out=$(nokey LLM_ENV_FILE="$fill/none.env")
     if echo "$out" | grep -q "^OSM ADDRESS LLM NOT DONE: 1 buildings need an LLM answer and no model is configured, in the shell or in $fill/none.env$" \
        && ! grep -q '^llm ' "$fill/log" && [ "$(wc -l < "$fill/llm.csv")" = "$rows_before" ]; then
-        echo "  ok   LLM addresses, a building left and no model in the shell or the key file: stops, names the file, calls nothing, writes nothing"
+        echo "  ok   LLM addresses, $pass run, a building left and no model in the shell or the key file: stops, names the file, calls nothing, writes nothing"
     else
-        echo "  FAIL LLM addresses, a building left and no model"
+        echo "  FAIL LLM addresses, $pass run, a building left and no model"
         echo "$out" | tail -4 | sed 's/^/        /'
         status=1
     fi
+    done
     printf 'LLM_API_URL=http://127.0.0.1:18765/v1/chat/completions\nLLM_API_KEY=fixture-key\nLLM_MODEL=fixture-model\n' > "$fill/keys.env"
     out=$(nokey LLM_ENV_FILE="$fill/keys.env")
     if echo "$out" | grep -q "LLM: LLM_API_URL, LLM_API_KEY, LLM_MODEL read from $fill/keys.env" \
@@ -1104,15 +1106,17 @@ if fresh_db; then
     left_id=$(awk -F, 'NR > 1 { last[$1] = $2 } END { for (k in last) if (last[k] == "error") print k }' "$fill/llm.csv")
     echo "$left_id,unknown,,fixture,,,,,f,fixture,2026-12-08T00:00:00+0000,2.0" >> "$fill/llm.csv"
     : > "$fill/log"
+    for pass in first again; do
     out=$(nokey LLM_ENV_FILE="$fill/none.env")
     if [ -n "$left_id" ] && echo "$out" | grep -q "^OSM ADDRESS LLM DONE: 4 buildings in osm_exchange_addr_llm_tbl" \
        && ! grep -q '^llm ' "$fill/log"; then
-        echo "  ok   LLM addresses, nothing left to ask and no model: runs without one and ends DONE"
+        echo "  ok   LLM addresses, $pass run, nothing left to ask and no model: runs without one and ends DONE"
     else
-        echo "  FAIL LLM addresses, nothing left to ask and no model (left $left_id)"
+        echo "  FAIL LLM addresses, $pass run, nothing left to ask and no model (left $left_id)"
         echo "$out" | tail -4 | sed 's/^/        /'
         status=1
     fi
+    done
     kill "$mock" 2>/dev/null
     wait "$mock" 2>/dev/null
     rm -rf "$fill"
@@ -2132,17 +2136,19 @@ if fresh_db; then
         status=1
     fi
     P -q -c "UPDATE node_asn_wide_tbl SET region_eff = '' WHERE node_ip = '10.0.0.8'" -c "UPDATE osm_exchange_addr_fill_tbl SET state = NULL WHERE osm_id = 'w20'" >/dev/null 2>&1
+    for pass in first again; do
     out=$(merge16)
     if echo "$out" | grep -q "^city and state matching of centroid devices: building cities of a node with no known state, so matching no centroid device 1; centroid devices with a city and no known state 1$" \
        && [ "$(P -At -c "SELECT reason FROM headend_node_excluded_tbl WHERE node_ip = '10.0.0.8'")" = "city centroid, the device has no known state" ] \
        && [ "$(P -At -c "SELECT n.basis FROM headend_node_member_tbl m JOIN headend_node_tbl n ON n.node_id = m.node_id WHERE m.member_id = '10.0.0.16'")" != "building" ]; then
-        echo "  ok   merge, a centroid device with no known state is left out with the reason, and a building with a city and no known state takes no centroid device; both counted"
+        echo "  ok   merge, $pass run, a centroid device with no known state is left out with the reason, and a building with a city and no known state takes no centroid device; both counted"
     else
-        echo "  FAIL merge, unknown states"
+        echo "  FAIL merge, $pass run, unknown states"
         echo "$out" | grep "city and state" | sed 's/^/        /'
         P -At -c "SELECT reason FROM headend_node_excluded_tbl WHERE node_ip IN ('10.0.0.8', '10.0.0.16')" | sed 's/^/        /'
         status=1
     fi
+    done
     P -q -c "UPDATE node_asn_wide_tbl SET region_eff = 'MA' WHERE node_ip = '10.0.0.8'" -c "UPDATE osm_exchange_addr_fill_tbl SET state = 'Massachusetts' WHERE osm_id = 'w20'" >/dev/null 2>&1
     P -q -c "UPDATE ip_node_range_tbl SET outcome = 'placed' WHERE network <<= '10.20.0.0/16'" >/dev/null 2>&1
     out=$(hl)
