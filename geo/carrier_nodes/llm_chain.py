@@ -257,10 +257,18 @@ def _call(provider, url, key, model, prompt, timeout):
         return json.loads(r.read().decode("utf-8"))["choices"][0]["message"]["content"]
 
 
-def ask(chain, prompt, timeout=300, log=print):
+def ask(chain, prompt, timeout=300, log=print, stats=None):
     """(reply text, 'wire:model' that answered, '') or (None, '', the last
     failure). Starts at chain[0]; a model that fails is moved to the end so
-    the next request starts with one that worked."""
+    the next request starts with one that worked.
+
+    A reply Gemini withholds with finishReason SAFETY is final for that
+    model: it goes to the next at once. boris's rerun of 2026-12-20 spent
+    about 12 minutes before the first answer, retrying three models that
+    returned SAFETY. When stats is a dict, stats['safety'] counts the models
+    that ended on SAFETY in this call, so a caller can split the prompt."""
+    if stats is not None:
+        stats["safety"] = 0
     try:
         attempts = max(1, int(os.environ.get("LLM_ATTEMPTS", "3")))
         pause = float(os.environ.get("LLM_RETRY_SLEEP", "15"))
@@ -282,6 +290,10 @@ def ask(chain, prompt, timeout=300, log=print):
                     break
             except Exception as e:
                 last = llm.one_line(name + " " + type(e).__name__ + ": " + str(e))[:200]
+                if "finishReason SAFETY" in str(e):
+                    if stats is not None:
+                        stats["safety"] += 1
+                    break
             if attempt < attempts:
                 wait = pause * attempt
                 log("  the LLM request failed, %s; waiting %.0f s, attempt %d of %d"

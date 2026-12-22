@@ -24,7 +24,10 @@ For the nodes nearest to these pairs: how many cells from the node's cell to
 the nearest served cell of the carrier, by node basis. Then each pair of the
 ZCTAs named by --zctas, default those three.
 
-READ ONLY: nothing is written to the database. Same nodes as step 5 used:
+WRITES step5_connect_cause_tbl only, one row per pair with its cause and,
+for c, the gap in cells, then runs coverage_gap_tolerance.sql: the carrier
+ZCTAs and ZCTAs served if gaps of up to 1, 2, 3, 5 or 10 cells were allowed
+(boris 2026-12-20, to settle option 2 of answer 2). Same nodes as step 5 used:
 when step5_node_site_tbl was built with the infrastructure nodes excluded,
 the excluded nodes are left out here too.
 
@@ -35,8 +38,11 @@ Ends in one line beginning STEP 5 CONNECT DIAGNOSE DONE or ... NOT DONE.
 """
 
 import argparse
+import csv
 import os
+import shutil
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -95,6 +101,12 @@ def main():
         "WHERE to_regclass(v.n) IS NULL"], what="checking the tables").strip()
     if missing:
         not_done("these are missing: " + missing, "run h3_tract_coverage_build.sql")
+    clash = reach.psql(["-At", "-c", "SELECT 1 WHERE to_regclass('step5_connect_cause_tbl') IS NOT NULL AND "
+                        "coalesce(obj_description(to_regclass('step5_connect_cause_tbl'), 'pg_class'), '') "
+                        "NOT LIKE '%Built by step5_connect_diagnose.py.%'"], what="checking step5_connect_cause_tbl").strip()
+    if clash:
+        not_done("step5_connect_cause_tbl exists and was not built by this program. NOTHING WAS DROPPED",
+                 "tell me what it is before anything replaces it")
     excluded = reach.psql(["-At", "-c",
         "SELECT obj_description(to_regclass('step5_node_site_tbl'), 'pg_class') LIKE '%Infrastructure nodes excluded.%'"],
         what="reading how step 5 was built").strip() == "t"
@@ -176,6 +188,29 @@ def main():
     for key in sorted(set(groups) - seen):
         run(key, set(), {})
 
+    rows = []
+    for r in pairs:
+        k = (int(r[0]), int(r[1]), r[2])
+        c = cause.get(k, "")
+        gap = c.split("up to ")[1].split()[0] if "up to" in c else ""
+        rows.append([k[0], k[1], k[2], r[7], c, gap])
+    tmp = tempfile.mkdtemp(prefix="connect_")
+    try:
+        path = os.path.join(tmp, "c.csv")
+        with open(path, "w", newline="") as fh:
+            csv.writer(fh, lineterminator=chr(10)).writerows(rows)
+        reach.psql(["-1", "-c", "DROP TABLE IF EXISTS step5_connect_cause_tbl",
+                    "-c", "CREATE TABLE step5_connect_cause_tbl (provider_id integer NOT NULL, technology smallint NOT NULL, "
+                          "tract_geoid text NOT NULL, merge_group text, cause text NOT NULL, gap_cells smallint, "
+                          "PRIMARY KEY (provider_id, technology, tract_geoid))",
+                    "-c", "\\copy step5_connect_cause_tbl FROM '" + path + "' WITH (FORMAT csv, NULL '')",
+                    "-c", "COMMENT ON TABLE step5_connect_cause_tbl IS 'Each step 5 pair that connects to no node, "
+                          "with the first cause that holds; gap_cells for cause c, the widest unserved gap the pair "
+                          "needs to connect. From the step5_node_site_tbl of " + time.strftime("%Y-%m-%d %H:%M")
+                          + ". Built by step5_connect_diagnose.py.'"], what="saving step5_connect_cause_tbl")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     counts = {}
     for k, c in cause.items():
         counts[c] = counts.get(c, 0) + 1
@@ -216,6 +251,9 @@ def main():
                "km", "node_cells_to_coverage", "cause"], rows)
 
     print()
+    sys.stdout.write(reach.psql(["-P", "pager=off", "-f", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                     "coverage_gap_tolerance.sql")],
+                                what="the gap tolerance measure, coverage_gap_tolerance.sql"))
     print("STEP 5 CONNECT DIAGNOSE DONE: %d pairs, %.1f min" % (len(cause), (time.time() - t0) / 60.0))
 
 

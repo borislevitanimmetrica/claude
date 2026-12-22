@@ -410,7 +410,7 @@ llm AS (
 llm_addr AS (
     SELECT DISTINCT site_id, street_line, locality, state, postcode FROM headend_llm_site_tmp)
 SELECT u.osm_id, u.provider_id, u.brand_name, u.technology, u.lat, u.lon, u.attribution,
-       coalesce(a.source, CASE WHEN la.site_id IS NOT NULL THEN 'census geocoder' END) AS addr_source,
+       coalesce(a.source, CASE WHEN la.site_id IS NOT NULL THEN 'geocoded llm address' END) AS addr_source,
        coalesce(a.street_line, la.street_line) AS street_line, coalesce(a.locality, la.locality) AS locality,
        coalesce(a.state, la.state) AS state, coalesce(a.postcode, la.postcode) AS postcode,
        coalesce(nullif(btrim(a.locality), ''), f.locality, la.locality) AS match_city,

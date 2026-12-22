@@ -21,6 +21,17 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 ANSWERS = {
     "38.8986,-77.0365": "20004",
 }
+# point: state, for the States layer asked by carrier_node_merge.py
+STATE_ANSWERS = {
+    "42.6334,-71.3162": "MA",
+}
+# address: Nominatim search answer, for the /search path headend_llm_find.py
+# asks when the Census geocoder finds nothing
+NOMINATIM = {
+    "1010 PINE ST, ST. LOUIS, MO 63101": {"lat": "38.6282", "lon": "-90.1955", "display_name": "Southwestern Bell Building",
+        "address": {"house_number": "1010", "road": "Pine Street", "city": "Saint Louis", "state": "Missouri",
+                    "postcode": "63101"}},
+}
 LAYER = "2020 Census ZIP Code Tabulation Areas"
 
 # address: (lat, lon, matched address, city, state, zip)
@@ -52,6 +63,18 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
+        if u.path.endswith("/search"):
+            ad = q["q"][0]
+            with open(sys.argv[2], "a") as fh:
+                fh.write("search " + ad + "\n")
+            m = NOMINATIM.get(ad.upper())
+            data = json.dumps([m] if m else []).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if u.path.endswith("/locations/onelineaddress"):
             ad = q["address"][0]
             with open(sys.argv[2], "a") as fh:
@@ -66,6 +89,10 @@ class H(BaseHTTPRequestHandler):
         y, x = float(q["y"][0]), float(q["x"][0])
         with open(sys.argv[2], "a") as fh:
             fh.write("%.6f,%.6f\n" % (y, x))
+        if "States" in q.get("layers", [""])[0]:
+            st = STATE_ANSWERS.get("%.4f,%.4f" % (y, x))
+            self.send_json({"result": {"input": {}, "geographies": {"States": [{"STUSAB": st}] if st else []}}})
+            return
         z = ANSWERS.get("%.4f,%.4f" % (y, x))
         geo = {LAYER: [{"ZCTA5": z, "GEOID": z}] if z else []}
         self.send_json({"result": {"input": {}, "geographies": geo}})

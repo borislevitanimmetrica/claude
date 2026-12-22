@@ -21,6 +21,12 @@ addresses. One address per range, its middle one, as ipapi_hosting_sample.py
 takes it, asked in batches of 100, which the free service allows 15 times a
 minute.
 
+THE ADDRESS ASKED, boris 2026-12-20: the address the prober asked about,
+the query column of ip2city_dbiplite_probe_tbl, when that column exists and
+holds an IPv4 address inside the range; else the middle address. So a fresh
+ZIP that differs from the stored one is the effect of time, not of another
+address. address_source says which, and the report splits by it.
+
 PER ADDRESS: fresh in set, the fresh ZIP is in the range's ZIP set; stored
 in set, the stored ZIP is; fresh is stored, the two ZIPs are equal. An
 address ip-api does not answer, or answers with no ZIP, is counted apart.
@@ -65,6 +71,8 @@ SIZE = ("CASE WHEN s.n = 1 THEN 'a. 1' WHEN s.n <= 3 THEN 'b. 2 to 3' WHEN s.n <
 AGE = ("CASE WHEN p.ran_at IS NULL THEN 'e. unknown' WHEN p.ran_at > now() - interval '30 days' THEN 'a. under 30 days' "
        "WHEN p.ran_at > now() - interval '180 days' THEN 'b. 30 to 180 days' "
        "WHEN p.ran_at > now() - interval '365 days' THEN 'c. 180 to 365 days' ELSE 'd. over 365 days' END")
+STORED = ("(CASE WHEN p.query::text ~ '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$' THEN CASE WHEN "
+          "p.query::text::inet <<= s.network THEN host(p.query::text::inet) END END)")
 MIDDLE = ("host(CASE WHEN family(s.network) = 4 AND masklen(s.network) < 31 "
           "THEN s.network::inet + (2 ^ (32 - masklen(s.network)) / 2)::bigint "
           "WHEN family(s.network) = 6 AND masklen(s.network) < 127 THEN s.network::inet + 1 ELSE s.network::inet END)")
@@ -82,7 +90,8 @@ CREATE TABLE zip_probe_validate_tbl (
     fresh_zip    text,
     fresh_in_set boolean,
     stored_in_set boolean,
-    fresh_is_stored boolean);
+    fresh_is_stored boolean,
+    address_source text NOT NULL);
 COMMENT ON TABLE zip_probe_validate_tbl IS 'The validation probe: a sample of the ranges of ip_zip_tbl by ZIP set size and stored probe age, one address each asked of ip-api.com again, and whether the fresh ZIP, and the stored one, is in the range ZIP set. Built by zip_probe_validate.py.';
 """
 
@@ -122,6 +131,22 @@ def main():
                             "checking mobile_transit")
     if not has_tier:
         q = q.replace(" AND p.mobile_transit = 'f'", "")
+    has_query = rt.psql_rows("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+                             "AND table_name = 'ip2city_dbiplite_probe_tbl' AND column_name = 'query'",
+                             "checking the query column")
+    if has_query:
+        q = q.replace(MIDDLE + " AS address", "coalesce(" + STORED + ", " + MIDDLE + ") AS address, "
+                      "CASE WHEN " + STORED + " IS NOT NULL THEN 'the stored probe address' ELSE "
+                      "'the middle of the range' END AS address_source")
+    else:
+        print("NOTE: ip2city_dbiplite_probe_tbl has no query column, so the middle address of each range is asked",
+              flush=True)
+        q = q.replace(MIDDLE + " AS address", MIDDLE + " AS address, 'the middle of the range' AS address_source")
+    q = q.replace("SELECT network::text, address, size_band, age_band, n, coalesce(stored_zip, ''), zips FROM k",
+                  "SELECT network::text, address, size_band, age_band, n, coalesce(stored_zip, ''), zips, "
+                  "address_source FROM k")
+    if q.count("address_source") != 2:
+        not_done("the sample query could not be composed", "report this line; nothing was changed")
     sample = rt.psql_rows(q, "choosing the sample")
     if not sample:
         not_done("ip_zip_tbl holds no range", "run the rerun to step 8 first")
@@ -131,7 +156,7 @@ def main():
     got = rt.ipapi(addrs)
 
     rows = []
-    for net, addr, size, age, n, stored, zips in sample:
+    for net, addr, size, age, n, stored, zips, source in sample:
         zset = set(zips.split())
         g = got.get(addr, {})
         fz = (g.get("zip") or "").strip()[:5] if g.get("status") == "success" else ""
@@ -139,7 +164,7 @@ def main():
         rows.append([net, addr, size, age, n, stored or "", status, fz,
                      ("t" if fz in zset else "f") if fz else "",
                      ("t" if stored in zset else "f") if stored else "",
-                     ("t" if fz == stored else "f") if fz and stored else ""])
+                     ("t" if fz == stored else "f") if fz and stored else "", source])
     tmp = tempfile.mkdtemp(prefix="zip_probe_")
     try:
         path = os.path.join(tmp, "p.csv")
@@ -172,7 +197,7 @@ def main():
     print("FRESH ip-api ZIPs AGAINST THE ZIP SETS. pct_fresh: of the addresses with a fresh ZIP, the share in the")
     print("range's ZIP set; pct_stored: the same for the stored ZIP; pct_unchanged: fresh ZIP equals the stored one.")
     print("no_zip counts the addresses ip-api did not answer or answered with no ZIP.")
-    for title, col in (("BY ZIP SET SIZE", 2), ("BY STORED PROBE AGE", 3)):
+    for title, col in (("BY ZIP SET SIZE", 2), ("BY STORED PROBE AGE", 3), ("BY THE ADDRESS ASKED", 11)):
         print()
         print(title)
         print(head)

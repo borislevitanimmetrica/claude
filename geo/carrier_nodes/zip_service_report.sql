@@ -21,7 +21,11 @@
 --                 carrier in the matching merge group, without a distance
 --                 limit, from the centroid of its tract with most land in
 --                 the ZCTA; the nodes node_infra_decision.sql excluded are
---                 not searched, as in the second pass of step 4
+--                 not searched, as in the second pass of step 4. The
+--                 distance is step 4's, the longitude scaled by the cosine
+--                 of the tract latitude: with the mean latitude 7 carrier
+--                 ZCTAs at 160.7 to 160.9 km fell on the other side of the
+--                 160.9344 km limit (boris's run of 2026-12-19)
 -- Single-building ZIPs with no ZCTA are not counted: they are not
 -- residential by boris's definition.
 --
@@ -110,7 +114,7 @@ FROM (SELECT p.provider_id, p.zcta, q.node_id, q.km
           SELECT n.node_id,
                  6371 * sqrt(pow(radians(n.lat - p.lat), 2) +
                    pow(radians(((n.lon - p.lon + 540) - floor((n.lon - p.lon + 540) / 360) * 360) - 180)
-                       * cos(radians((n.lat + p.lat) / 2)), 2)) AS km
+                       * cos(radians(p.lat)), 2)) AS km
           FROM zs_node_tmp n
           WHERE n.provider_id = p.provider_id AND n.merge_group = p.merge_group
           ORDER BY 2, 1 LIMIT 1) q ON true) x

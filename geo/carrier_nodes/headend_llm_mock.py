@@ -10,6 +10,9 @@ HTTP 503. Answers depend on the city of each numbered line:
                                               one 45 km from the ranges
   Peoria, IL                                  two SITE lines
   anything else, or Springfield without spfdil  UNKNOWN
+A request on the Gemini path (.../models/MODEL:generateContent) gets the
+same lines in Gemini form, except that one naming Peoria, IL is withheld
+with finishReason SAFETY, as Gemini did on boris's run of 2026-12-20.
 """
 
 import json
@@ -51,9 +54,10 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(n).decode("utf-8"))
-        prompt = body["messages"][0]["content"]
+        gemini = ":generateContent" in self.path
+        prompt = body["contents"][0]["parts"][0]["text"] if gemini else body["messages"][0]["content"]
         POSTS[0] += 1
-        log("llm %d %s" % (POSTS[0], body.get("model")))
+        log("llm %d %s" % (POSTS[0], self.path.split("/")[-1] if gemini else body.get("model")))
         if body.get("model") == "fixture-down":
             self.send_json(503, {"error": "overloaded"})
             return
@@ -70,12 +74,20 @@ class H(BaseHTTPRequestHandler):
                 out += [head + "|" + a for a in SPRINGFIELD]
             elif "City: Saint Louis, MO." in ln:
                 out.append("| **" + head + ".** | SITE | 700 Fiber Way, St. Louis, MO 63101 | headend | known |")
+                out.append("| **" + head + ".** | SITE | 1010 Pine St, St. Louis, MO 63101 | central office | not on Census ranges |")
                 out.append("| **" + head + ".** | SITE | 750 Edge Rd, St. Louis, MO | hub | 45 km out |")
             elif "City: Peoria, IL." in ln:
                 out.append(head + "|SITE|600 Phone Ave, Peoria, IL|central office|known")
                 out.append(head + "|SITE|Main Street, Springfield, IL|hub|no house number")
             else:
                 out.append(head + "|UNKNOWN|not known")
+        if gemini:
+            if "City: Peoria, IL." in prompt:
+                self.send_json(200, {"candidates": [{"finishReason": "SAFETY", "content": {"parts": []}}]})
+            else:
+                self.send_json(200, {"candidates": [{"finishReason": "STOP",
+                                                     "content": {"parts": [{"text": chr(10).join(out)}]}}]})
+            return
         self.send_json(200, {"choices": [{"message": {"content": chr(10).join(out)}}]})
 
 

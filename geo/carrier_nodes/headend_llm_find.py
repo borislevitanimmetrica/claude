@@ -25,7 +25,9 @@ A CONGREGATION is one carrier in one city and state, from two sources:
            (itdk_lasthop_name_tbl) gives a hoiho place, IATA or facility
            hint with its place and state, or a CLLI code, whose state is
            its 5th and 6th letters and whose city is the nodes.geo city when
-           the nodes.geo region is that state. --routers all adds every
+           the nodes.geo region is that state, or, when the region is empty,
+           the rate centre clli_resolve.py found for the code in that state
+           (clli_site_tbl, boris 2026-12-20). --routers all adds every
            other lasthop router at its nodes.geo city and region (MaxMind's
            city name; its point is never used, boris: MaxMind positions are
            unreliable). --routers none uses no routers. A congregation of
@@ -43,7 +45,9 @@ THE CHECK. An address is ACCEPTED only when all hold, else it is kept with
 the first test it fails:
   b. the Census geocoder finds it (geocoding.geo.census.gov,
      locations/onelineaddress, benchmark Public_AR_Current), with a house
-     number
+     number; where it does not, Nominatim (boris 2026-12-20), one request
+     every 1.1 s, the answer rebuilt from its house number, road, city,
+     state and postcode
   c. in the city and state asked: the city and state the geocoder gives
      (the postal city) fold to the ones asked
   d. within --near-km of the centre of the congregation's ranges, default
@@ -64,6 +68,11 @@ the time it was asked, and every geocode to /home/boris/geo/headend_llm_geocode.
 A rerun asks only for congregations not yet answered, and judges every
 answer ever given, so a site that places its ranges, and so ends its own
 congregation, is kept. Delete the two files to start again.
+
+WITHHELD FOR SAFETY. Gemini sometimes withholds a reply, finishReason
+SAFETY. Such a request is asked again in two halves, down to one
+congregation, which is then recorded as withheld and not asked again; it
+waits in the pending prompt (boris 2026-12-20).
 
 WHEN NO MODEL ANSWERS, the congregations left are written as one prompt,
 with their keys, to /home/boris/geo/headend_llm_pending_prompt.txt, and
@@ -132,7 +141,13 @@ CHUNK_PAUSE = float(os.environ.get("LLM_CHUNK_PAUSE", "20"))
 NL = chr(10)
 ASK_COLS = ["key", "provider_id", "city", "state", "cong_lat", "cong_lon", "status", "address", "kind",
             "reason", "model", "fetched_at"]
-GEO_COLS = ["address", "status", "lat", "lon", "matched_address", "city", "state", "zip", "fetched_at"]
+GEO_COLS_V1 = ["address", "status", "lat", "lon", "matched_address", "city", "state", "zip", "fetched_at"]
+# source is census or nominatim. A file in the first layout holds Census
+# answers only and is converted, the original kept as .v1.bak.
+GEO_COLS = GEO_COLS_V1 + ["source"]
+NOMINATIM = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
+NOM_PAUSE = float(os.environ.get("NOMINATIM_PAUSE", "1.1"))
+NOM_AGENT = "TruGeo-carrier-nodes/1.0 (headend address check)"
 ANS_COLS = ["key", "status", "address", "kind", "reason", "answered_by"]
 MAX_SITES = 5
 NO_NODE = ("no node of the carrier within building_max_km()", "no node of the carrier within 25 km")
@@ -166,7 +181,7 @@ CREATE TABLE headend_llm_cong_tbl (
     cong_lat     double precision,
     cong_lon     double precision,
     asked        text NOT NULL,
-    CHECK (asked IN ('answered', 'not yet answered')));
+    CHECK (asked IN ('answered', 'not yet answered', 'withheld for safety')));
 CREATE TABLE headend_llm_answer_tbl (
     key          text NOT NULL,
     provider_id  integer NOT NULL,
@@ -340,6 +355,79 @@ def geocode(address):
     return ("error", last)
 
 
+def state_codes():
+    """{lower-case state name or upper-case USPS code: USPS code}, from the
+    Census Bureau list census_state_codes.txt beside this file."""
+    out = {}
+    with open(os.path.join(HERE, "census_state_codes.txt"), encoding="utf-8") as fh:
+        for r in csv.reader(fh, delimiter="|"):
+            if len(r) == 4 and r[0] != "STATE":
+                out[r[1].upper()] = r[1].upper()
+                out[" ".join(r[2].lower().split())] = r[1].upper()
+    return out
+
+
+STATES = state_codes()
+
+
+def geocode_nominatim(address):
+    """As geocode(), from Nominatim, for an address the Census geocoder does
+    not find (boris 2026-12-08: 1010 Pine St, St. Louis, the Southwestern
+    Bell Building, is on no Census address range but is in OSM). The match
+    is rebuilt from the house number, road, city, state and postcode, so the
+    same house-number and city tests apply."""
+    q = urllib.parse.urlencode({"format": "jsonv2", "q": address, "limit": "1", "countrycodes": "us",
+                                "addressdetails": "1"})
+    req = urllib.request.Request(NOMINATIM.rstrip("/") + "/search?" + q, headers={"User-Agent": NOM_AGENT})
+    last = ""
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                ans = json.loads(r.read().decode("utf-8"))
+            if not ans:
+                return ("not found", "", "", "", "", "", "")
+            a = ans[0].get("address", {})
+            city = a.get("city") or a.get("town") or a.get("village") or a.get("hamlet") or a.get("municipality") or ""
+            st = STATES.get(" ".join((a.get("state") or "").lower().split()), "")
+            hn, road, pc = a.get("house_number", ""), a.get("road", ""), a.get("postcode", "")
+            matched = (("%s %s, %s, %s, %s" % (hn, road, city, st, pc)) if hn else (road or ans[0].get("display_name", ""))).upper()
+            return ("found", float(ans[0]["lat"]), float(ans[0]["lon"]), matched, city.upper(), st, pc)
+        except urllib.error.HTTPError as e:
+            last = "HTTP %d" % e.code
+            if e.code not in (429, 500, 502, 503, 504):
+                break
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, IndexError) as e:
+            last = llm.one_line(type(e).__name__ + ": " + str(getattr(e, "reason", e)))[:150]
+        if attempt < 2:
+            time.sleep(GEO_RETRY * (attempt + 1))
+    return ("error", last)
+
+
+def upgrade_geo():
+    """Convert a geocode file of the first layout, keeping the original."""
+    if not os.path.exists(GEO_CSV):
+        return
+    with open(GEO_CSV, newline="", encoding="utf-8") as fh:
+        rows = list(csv.reader(fh))
+    if not rows or rows[0] != GEO_COLS_V1:
+        return
+    backup = GEO_CSV + ".v1.bak"
+    if os.path.exists(backup):
+        not_done(GEO_CSV + " is in the first layout and " + backup + " already exists, so converting would "
+                 "overwrite a backup", "move " + backup + " aside and rerun; nothing was changed")
+    shutil.copy2(GEO_CSV, backup)
+    tmp = GEO_CSV + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh, lineterminator=NL)
+        w.writerow(GEO_COLS)
+        for r in rows[1:]:
+            if len(r) == len(GEO_COLS_V1):
+                w.writerow(r + ["census"])
+    os.replace(tmp, GEO_CSV)
+    print("converted %s to the layout that records the geocoder; the original is kept as %s" % (GEO_CSV, backup),
+          flush=True)
+
+
 def read_rows(path, cols, what):
     if not os.path.exists(path):
         return []
@@ -458,6 +546,20 @@ def congregations(mode, report):
         else:
             print("NOTE: headend_node_building_tbl is missing, so every router city counts as having no building",
                   flush=True)
+        # RATE CENTRES, boris 2026-12-20: a router whose nodes.geo region is
+        # empty but whose name carries a CLLI code is placed at the rate
+        # centre clli_resolve.py found for the code, when its state is the
+        # code's. A rate centre is a tariff area, used here as the city.
+        rcmap = {}
+        if not missing_columns([("clli_site_tbl", c) for c in ("clli6", "rate_centre", "region")]):
+            for code, rcn, reg in rows_of("SELECT clli6, min(rate_centre), min(region) FROM clli_site_tbl "
+                                          "WHERE coalesce(btrim(rate_centre), '') <> '' GROUP BY clli6 "
+                                          "HAVING count(DISTINCT rate_centre) = 1", "reading the rate centres"):
+                rcmap[code.lower()] = (rcn, (reg or "").upper())
+        else:
+            print("NOTE: clli_site_tbl is missing or lacks clli6, rate_centre or region, so no router is placed by "
+                  "its rate centre; run clli_resolve.py resolve --lasthop", flush=True)
+        by_rc = 0
         per = {}
         for r in rows_of(ROUTERS_SQL, "reading the lasthop routers"):
             nid, pid = r[0], int(r[1])
@@ -481,6 +583,11 @@ def congregations(mode, report):
                 if x["region"] == st and fold(x["city"]):
                     spots.add((x["city"], st))
                     clli_here[(fold(x["city"]), st)].add(code)
+                elif not x["region"] and code in rcmap and rcmap[code][1] == st and fold(rcmap[code][0]):
+                    city = rcmap[code][0].title()
+                    spots.add((city, st))
+                    clli_here[(fold(city), st)].add(code)
+                    by_rc += 1
                 else:
                     why["a CLLI code whose state is not the nodes.geo region"] += 1
                     regions[x["region"] or "(empty)"] += 1
@@ -503,6 +610,8 @@ def congregations(mode, report):
         report.append("lasthop routers of carriers, --routers %s: %d router and carrier pairs, %d give a city; "
                       "not used: %s" % (mode, len(per), used,
                                         "; ".join("%s %d" % kv for kv in sorted(why.items())) or "none"))
+        report.append("CLLI codes of routers with no nodes.geo region placed by their rate centre, clli_site_tbl: %d"
+                      % by_rc)
         if regions:
             report.append("nodes.geo regions of the routers whose CLLI state differs, most common: "
                           + ", ".join("%s %d" % kv for kv in regions.most_common(8)))
@@ -580,7 +689,11 @@ def main():
         print("NOTE: %d keys of %s are not congregations still to answer this run and are not used: %s"
               % (len(stale), ANSWERS_CSV, ", ".join(stale[:10])), flush=True)
     from_file = [c for c in todo if c["key"] in answers_file]
-    ask_list = [c for c in todo if c["key"] not in answers_file]
+    # A congregation every model withheld for safety, alone, is not asked
+    # again; it waits in the pending prompt for the answers file.
+    blocked = {r[0] for r in asked if r[6] == "blocked"}
+    withheld = [c for c in todo if c["key"] in blocked and c["key"] not in answers_file]
+    ask_list = [c for c in todo if c["key"] not in answers_file and c["key"] not in blocked]
     if max_req and len(ask_list) > max_req * chunk:
         capped = ask_list[max_req * chunk:]
         ask_list = ask_list[:max_req * chunk]
@@ -601,12 +714,12 @@ def main():
         print("HEADEND LLM DONE: counted only, nothing asked and no table changed; sources: " + ", ".join(sources))
         return
     if prompt_only:
-        if ask_list:
-            write_pending(ask_list, names)
+        if ask_list or withheld:
+            write_pending(ask_list + withheld, names)
             with open(PENDING, encoding="utf-8") as fh:
                 sys.stdout.write(fh.read())
         print("HEADEND LLM DONE: prompt only, %d congregations in %s; nothing asked and no table changed"
-              % (len(ask_list), PENDING if ask_list else "no file"))
+              % (len(ask_list) + len(withheld), PENDING if ask_list or withheld else "no file"))
         return
 
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -632,16 +745,46 @@ def main():
             print("LLM: %d models to try in turn, at most %s attempts each: %s"
                   % (len(chain), os.environ.get("LLM_ATTEMPTS", "3"),
                      ", ".join(x[0] + ":" + x[3] for x in chain)), flush=True)
-            for i in range(0, len(ask_list), chunk):
-                part = ask_list[i:i + chunk]
-                if i:
+            # A request every model withholds for safety is asked again in
+            # two halves, down to one congregation, which is then recorded
+            # as withheld. Halves count against a budget of twice
+            # --max-requests, so a run cannot grow without bound.
+            queue = [ask_list[i:i + chunk] for i in range(0, len(ask_list), chunk)]
+            budget = 2 * max_req if max_req else None
+            sent = asked_n = 0
+            while queue:
+                part = queue.pop(0)
+                if budget is not None and sent >= budget:
+                    rest = part + [c for q in queue for c in q]
+                    left.extend(rest)
+                    print("  LLM: %d requests sent, twice --max-requests; the %d congregations left are not asked "
+                          "this run" % (sent, len(rest)), flush=True)
+                    break
+                if sent:
                     time.sleep(CHUNK_PAUSE)
+                sent += 1
+                stats = {}
                 reply, used, failure = llm_chain.ask(chain, prompt_text(part, names), 300,
-                                                     lambda m: print(m, flush=True))
+                                                     lambda m: print(m, flush=True), stats=stats)
+                if reply is None and stats.get("safety"):
+                    if len(part) > 1:
+                        half = len(part) // 2
+                        queue[:0] = [part[:half], part[half:]]
+                        print("  LLM: %d models withheld the reply for safety; its %d congregations are asked in "
+                              "two halves" % (stats["safety"], len(part)), flush=True)
+                        continue
+                    record(part[0], "blocked", "", "", "withheld for safety: " + failure, "")
+                    withheld.append(part[0])
+                    asked_n += 1
+                    fh.flush()
+                    print("  LLM: %s withheld for safety by every model; it waits for the answers file"
+                          % part[0]["key"], flush=True)
+                    continue
                 if reply is None:
-                    left.extend(ask_list[i:])
+                    rest = part + [c for q in queue for c in q]
+                    left.extend(rest)
                     print("  LLM: every model failed, %s; the %d congregations left are not asked this run"
-                          % (failure, len(ask_list) - i), flush=True)
+                          % (failure, len(rest)), flush=True)
                     break
                 got = parse(reply, len(part))
                 if len(got) < len(part):
@@ -655,13 +798,17 @@ def main():
                         record(c, "error", "", "", "the reply did not answer this line", used)
                         left.append(c)
                 fh.flush()
-                print("  LLM: %d of %d asked, %d answered, by %s" % (min(i + chunk, len(ask_list)), len(ask_list),
-                                                                     len(got), used), flush=True)
+                asked_n += len(part)
+                print("  LLM: %d of %d asked, %d answered, by %s" % (asked_n, len(ask_list), len(got), used),
+                      flush=True)
     finally:
         fh.close()
 
     # THE GEOCODER, for every address ever given that has no settled geocode.
-    geo = {r[0]: r for r in read_rows(GEO_CSV, GEO_COLS, "the geocodes")}
+    upgrade_geo()
+    geo = {}
+    for r in read_rows(GEO_CSV, GEO_COLS, "the geocodes"):
+        geo[r[0]] = r
     want = sorted({r[7] for r in asked if r[6] == "site" and r[7] and r[7] not in geo})
     print("%d addresses given, %d already geocoded in %s, %d to geocode"
           % (len({r[7] for r in asked if r[6] == "site"}), len(geo), GEO_CSV, len(want)), flush=True)
@@ -682,7 +829,7 @@ def main():
                     break
                 continue
             streak = 0
-            row = [ad] + [str(v) for v in g] + [time.strftime("%Y-%m-%dT%H:%M:%S%z")]
+            row = [ad] + [str(v) for v in g] + [time.strftime("%Y-%m-%dT%H:%M:%S%z"), "census"]
             gw.writerow(row)
             gfh.flush()
             geo[ad] = row
@@ -690,6 +837,24 @@ def main():
                 print("  %d of %d geocoded" % (k, len(want)), flush=True)
             wait = GEO_PAUSE - (time.time() - t0)
             if wait > 0:
+                time.sleep(wait)
+        given = {r[7] for r in asked if r[6] == "site" and r[7]}
+        nom_want = sorted(ad for ad in given if ad in geo and geo[ad][1] == "not found" and geo[ad][9] == "census")
+        if nom_want:
+            print("%d addresses the Census geocoder does not find, asked of Nominatim at one every %.1f s"
+                  % (len(nom_want), NOM_PAUSE), flush=True)
+        for k, ad in enumerate(nom_want, 1):
+            t0 = time.time()
+            g = geocode_nominatim(ad)
+            if g[0] == "error":
+                geo_errors[ad] = "Nominatim " + g[1]
+            else:
+                row = [ad] + [str(v) for v in g] + [time.strftime("%Y-%m-%dT%H:%M:%S%z"), "nominatim"]
+                gw.writerow(row)
+                gfh.flush()
+                geo[ad] = row
+            wait = NOM_PAUSE - (time.time() - t0)
+            if wait > 0 and k < len(nom_want):
                 time.sleep(wait)
     finally:
         gfh.close()
@@ -729,15 +894,16 @@ def main():
         lat = lon = kmr = ""
         site_id = ""
         matched = g[4] if g else ""
-        if not g:
+        if not g or ad in geo_errors:
             gstat, outcome = "error", "f. geocoding failed, asked again next run: " + geo_errors.get(ad, "not tried")
         elif g[1] != "found":
-            gstat, outcome = "not found", "b. the Census geocoder does not find the address"
+            gstat, outcome = "not found", ("b. neither the Census geocoder nor Nominatim finds the address"
+                                           if g[9] == "nominatim" else "b. the Census geocoder does not find the address")
         else:
             gstat = "found"
             lat, lon = float(g[2]), float(g[3])
             if not re.match(r"[0-9]", matched):
-                outcome = "b. the Census geocoder match has no house number"
+                outcome = "b. the %s match has no house number" % ("Nominatim" if g[9] == "nominatim" else "Census geocoder")
             elif fold(g[5]) != fold(city) or g[6].upper() != st:
                 outcome = "c. the address is in %s, %s, not the city asked" % (g[5], g[6])
             elif r[4] and r[5] and km(float(r[4]), float(r[5]), lat, lon) > near:
@@ -772,7 +938,8 @@ def main():
     settled_now = {r[0] for r in asked if r[6] in ("site", "unknown")}
     cong_rows = [[c["key"], c["pid"], c["city"], c["state"], c["ranges"], len(c["routers"]),
                   " ".join(sorted(c["clli"])), c["centre"][0] if c["centre"] else "", c["centre"][1] if c["centre"] else "",
-                  "answered" if c["key"] in settled_now else "not yet answered"] for c in cong]
+                  "answered" if c["key"] in settled_now else
+                  "withheld for safety" if c["key"] in {x["key"] for x in withheld} else "not yet answered"] for c in cong]
     tmp = tempfile.mkdtemp(prefix="headend_llm_")
     try:
         paths = {}
@@ -799,13 +966,15 @@ def main():
               "FROM headend_llm_site_tbl s GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT 20"],
         what="reporting step d"))
     n_sites = len({r[0] for r in site_rows.values()})
-    left += capped
+    n_failed = len(left)
+    left += capped + withheld
     if left:
         write_pending(left, names)
         print("HEADEND LLM DONE, %d CONGREGATIONS NOT YET ANSWERED: %d sites accepted of %d addresses; %d not answered "
-              "by a model, %d beyond --max-requests; sources: %s. They are in %s for Kiro, whose answers go in %s, "
-              "or a rerun asks them" % (len({c["key"] for c in left}), n_sites, len(ans_rows), len(left) - len(capped),
-                                       len(capped), ", ".join(sources), PENDING, ANSWERS_CSV))
+              "by a model, %d beyond --max-requests, %d withheld for safety; sources: %s. They are in %s for Kiro, "
+              "whose answers go in %s, or a rerun asks them"
+              % (len({c["key"] for c in left}), n_sites, len(ans_rows), n_failed, len(capped), len(withheld),
+                 ", ".join(sources), PENDING, ANSWERS_CSV))
     else:
         print("HEADEND LLM DONE: %d congregations, %d sites accepted of %d addresses, %d geocodes to retry; sources: %s"
               % (len(cong), n_sites, len(ans_rows), len(geo_errors), ", ".join(sources)))

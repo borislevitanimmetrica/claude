@@ -20,6 +20,7 @@ ANSWERS = {
     "10.30.0.128": {"city": "Springfield", "region": "IL", "zip": "62701", "lat": 39.80, "lon": -89.65, "as": "AS101 P1"},
     "10.30.1.128": {"city": "Springfield", "region": "IL", "zip": "99999", "lat": 39.80, "lon": -89.65, "as": "AS101 P1"},
     "10.30.2.128": {"city": "Springfield", "region": "IL", "zip": "", "lat": 39.80, "lon": -89.65, "as": "AS101 P1"},
+    "10.30.1.7": {"city": "Springfield", "region": "IL", "zip": "62703", "lat": 39.78, "lon": -89.62, "as": "AS101 P1"},
     "10.30.4.128": {"city": "Springfield", "region": "IL", "zip": "62701-0001", "lat": 39.80, "lon": -89.65, "as": "AS101 P1"},
 }
 STATE = {"calls": 0}

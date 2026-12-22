@@ -75,7 +75,9 @@ THE STEPS, in each merge group:
      else the state Nominatim gave for its point (match_state). A building
      with a city and no known state matches no device, and a centroid
      device with no known state is left out with the reason; both are
-     counted. That strictness is my choice. The first version allowed 50 km, my choice, which broke the 2 km
+     counted. That strictness is my choice. A building with a city and no
+     state takes its state from the Census geocoder by its point (boris
+     2026-12-20), cached in /home/boris/geo/building_state.csv. The first version allowed 50 km, my choice, which broke the 2 km
      limit and on boris's data sent New York centroid devices to a Queens
      building 12 km away, conflating COs in large cities.
      Where the carrier, in that group, has NO building node in that city,
@@ -118,6 +120,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INPUTS = os.path.join(HERE, "carrier_node_inputs.sql")
@@ -148,6 +154,63 @@ def read_states():
 
 
 STATES = read_states()
+GEOCODER = os.environ.get("CENSUS_GEOCODER_URL", "https://geocoding.geo.census.gov")
+STATE_CACHE = os.environ.get("BUILDING_STATE_CSV", "/home/boris/geo/building_state.csv")
+
+
+def census_state(lat, lon):
+    """The USPS code of the state the point is in, by the Census geocoder's
+    point-in-polygon test; '' for a point in no state, None when the
+    geocoder could not be asked (not cached, asked again next run)."""
+    q = urllib.parse.urlencode({"x": "%.6f" % lon, "y": "%.6f" % lat, "benchmark": "Public_AR_Current",
+                                "vintage": "Current_Current", "layers": "States", "format": "json"})
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(GEOCODER.rstrip("/") + "/geocoder/geographies/coordinates?" + q,
+                                        timeout=30) as r:
+                geo = json.loads(r.read().decode())["result"]["geographies"]
+            sts = sorted({g.get("STUSAB", "") for g in geo.get("States", []) if g.get("STUSAB")})
+            return sts[0] if sts else ""
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
+            if attempt == 0:
+                time.sleep(1)
+    return None
+
+
+def fill_building_states(buildings, counts):
+    """boris 2026-12-20: a building whose city is known and state is not
+    (247 on his run of 2026-12-19) takes its state from the Census
+    geocoder, by its point, so it can take centroid devices. Answers are
+    kept in STATE_CACHE; a failed lookup leaves the state unknown and is
+    counted."""
+    need = [b for b in buildings if building_city(b)[0] and not building_city(b)[1]]
+    if not need:
+        return
+    cache = {}
+    if os.path.exists(STATE_CACHE):
+        with open(STATE_CACHE, newline="") as fh:
+            for r in csv.reader(fh):
+                if len(r) >= 3 and r[0] != "lat":
+                    cache[(r[0], r[1])] = r[2]
+    new = not os.path.exists(STATE_CACHE)
+    os.makedirs(os.path.dirname(os.path.abspath(STATE_CACHE)), exist_ok=True)
+    with open(STATE_CACHE, "a", newline="") as fh:
+        w = csv.writer(fh, lineterminator=NL)
+        if new:
+            w.writerow(["lat", "lon", "state", "fetched_at"])
+        for b in need:
+            key = ("%.5f" % b["lat"], "%.5f" % b["lon"])
+            if key not in cache:
+                st = census_state(b["lat"], b["lon"])
+                if st is None:
+                    counts["building state lookups that failed, asked again next run"] += 1
+                    continue
+                cache[key] = st
+                w.writerow([key[0], key[1], st, time.strftime("%Y-%m-%dT%H:%M:%S%z")])
+                fh.flush()
+            if cache[key]:
+                b["match_state"] = cache[key]
+                counts["building states found by the Census geocoder"] += 1
 
 
 def norm_state(s):
@@ -531,7 +594,10 @@ def main():
 
     node_rows, member_rows, excluded_rows = [], [], []
     counts = {"building cities of a node with no known state, so matching no centroid device": 0,
-              "centroid devices with a city and no known state": 0}
+              "centroid devices with a city and no known state": 0,
+              "building states found by the Census geocoder": 0,
+              "building state lookups that failed, asked again next run": 0}
+    fill_building_states([b for g in groups.values() for b in g["b"].values()], counts)
     bad_total = 0
     kept_pairs = []
     for (pid, grp) in sorted(groups):
@@ -779,7 +845,10 @@ def main():
     print("merged into %d nodes, %d devices left out, %.1f min"
           % (len(out_nodes), len(out_excl), (time.time() - t0) / 60.0), flush=True)
     print("city and state matching of centroid devices: " + "; ".join(
-        "%s %d" % (k, v) for k, v in sorted(counts.items())), flush=True)
+        "%s %d" % (k, counts[k]) for k in ("building states found by the Census geocoder",
+                                           "building state lookups that failed, asked again next run",
+                                           "building cities of a node with no known state, so matching no centroid device",
+                                           "centroid devices with a city and no known state")), flush=True)
     sys.stdout.write(psql(["-P", "pager=off", "-f", REPORT],
                           "the report, carrier_node_merge_report.sql", remedy=saved))
     print("NODE MERGE DONE: %d nodes in headend_node_tbl, device rule %s; step 4 "

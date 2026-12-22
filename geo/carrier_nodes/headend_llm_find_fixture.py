@@ -16,11 +16,16 @@ ROUTERS, itdk_lasthop_node_tbl and itdk_lasthop_name_tbl:
   N4 carrier 1  CLLI chcgil, nodes.geo region WI        state differs, not used
   N5 carrier 1  no name, nodes.geo Decatur IL           only with --routers all
   N6 carrier 1  nodes.geo country CA                    not in the US
+  N7 carrier 1  CLLI spfdil, no nodes.geo region        joins Springfield by
+                                                        the rate centre of
+                                                        clli_site_tbl
 FILINGS, carrier_hex_tbl, at the points census_geocoder_mock.py gives:
   100 Good St     carrier 1, 40 and 50, its own cell
   500 Bare St     carrier 2 only, 10: carrier 1 files nothing there
   600 Phone Ave   carrier 2, 40, one cell away only: ring 1
   700 Fiber Way   carrier 2, 40, its own cell
+  1010 Pine St    carrier 2, 40, its own cell; not on the Census mock, found
+                  by its Nominatim stand in
   750 Edge Rd     carrier 2, 40, its own cell, 45 km from the St. Louis
                   ranges: accepted under fibre_reach_max_km(), 80 km, and
                   rejected under the 25 km first proposed
@@ -47,7 +52,7 @@ phone = sorted(h3.grid_ring(cell("600 PHONE AVE, PEORIA, IL"), 1))[0]
 hexes = [(1, 40, cell("100 GOOD ST, SPRINGFIELD, IL 62701")), (1, 50, cell("100 GOOD ST, SPRINGFIELD, IL 62701")),
          (2, 10, cell("500 BARE ST, SPRINGFIELD, IL")), (2, 40, phone),
          (2, 40, cell("700 FIBER WAY, ST. LOUIS, MO 63101")), (1, 10, cell("800 KIRO ST, URBANA, IL 61801")),
-         (2, 40, cell("750 EDGE RD, ST. LOUIS, MO"))]
+         (2, 40, cell("750 EDGE RD, ST. LOUIS, MO")), (2, 40, h3.latlng_to_cell(38.6282, -90.1955, 8))]
 NO2 = "no node of the carrier within building_max_km()"
 NO25 = "no node of the carrier within 25 km"
 ranges = [("10.20.0.0/24", "{1}", NO2, 39.800, -89.650, "Springfield", "IL"),
@@ -61,12 +66,13 @@ ranges = [("10.20.0.0/24", "{1}", NO2, 39.800, -89.650, "Springfield", "IL"),
           ("10.21.1.0/24", "{2}", NO25, 38.632, -90.195, "Saint Louis", "MO")]
 nodes = [("N1", 103, "US", "IL", "Springfield"), ("N2", 201, "US", "IL", "Peoria"),
          ("N3", 101, "US", "MA", "Newton"), ("N4", 102, "US", "WI", "Milwaukee"),
-         ("N5", 101, "US", "IL", "Decatur"), ("N6", 101, "CA", "ON", "Toronto")]
+         ("N5", 101, "US", "IL", "Decatur"), ("N6", 101, "CA", "ON", "Toronto"), ("N7", 103, "US", "", "")]
 names = [("198.51.110.1", "N1", "ae1.spfdil01.p1.example", "clli", "spfdil", None, None, "clli code, needs clli_resolve"),
          ("198.51.110.2", "N2", "xe1.peoria.il.p2.example", "place", "peoria", "Peoria", "IL", "located"),
          ("198.51.110.3", "N3", "xe1.newton.ma.p1.example", "place", "newton", "Newton", "MA", "located"),
          ("198.51.110.4", "N4", "ae1.chcgil01.p1.example", "clli", "chcgil", None, None, "clli code, needs clli_resolve"),
-         ("198.51.110.5", "N5", "host.p1.example", None, None, None, None, "no rule for this domain")]
+         ("198.51.110.5", "N5", "host.p1.example", None, None, None, None, "no rule for this domain"),
+         ("198.51.110.7", "N7", "ae2.spfdil02.p1.example", "clli", "spfdil", None, None, "clli code, needs clli_resolve")]
 
 
 def q(v):
@@ -98,4 +104,7 @@ out.append("CREATE TABLE itdk_lasthop_name_tbl (address inet PRIMARY KEY, node_i
 out.append("COMMENT ON TABLE itdk_lasthop_name_tbl IS 'fixture. Built by itdk_router_names_load.py.';")
 out.append("INSERT INTO itdk_lasthop_name_tbl VALUES "
            + ", ".join("(" + ", ".join(q(v) for v in n) + ")" for n in names) + ";")
+out.append("CREATE TABLE clli_site_tbl (clli6 text NOT NULL, clli_full text NOT NULL, rate_centre text, region text, "
+           "source text NOT NULL, PRIMARY KEY (clli6, clli_full));")
+out.append("INSERT INTO clli_site_tbl VALUES ('spfdil', 'SPFDILSG01T', 'SPRINGFIELD', 'IL', 'fixture');")
 sys.stdout.write(chr(10).join(out) + chr(10))
