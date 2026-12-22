@@ -192,10 +192,45 @@ def pick_company(rows):
     return sorted(counts.items(), key=lambda kv: -kv[1])[0][0]
 
 
+LASTHOP_SQL = """
+SELECT left(lower(x.code), 6) AS code, count(DISTINCT x.node_id) AS routers
+FROM itdk_lasthop_name_tbl x
+JOIN itdk_lasthop_node_tbl n ON n.node_id = x.node_id
+WHERE x.hint_type = 'clli' AND left(lower(x.code), 6) ~ '^[a-z0-9]{6}$'
+  AND coalesce(btrim(n.region), '') = '' AND n.country = 'US'
+  AND NOT EXISTS (SELECT 1 FROM clli_site_tbl s WHERE s.clli6 = left(lower(x.code), 6))
+GROUP BY 1
+ORDER BY 2 DESC, 1
+"""
+
+# The clli_site_tbl definition of schema.sql, alone. --lasthop creates it
+# when absent rather than asking for schema.sql, which also migrates and
+# drops carrier_node_tbl.
+CLLI_SITE_DDL = """
+CREATE TABLE IF NOT EXISTS clli_site_tbl (
+    clli6 text NOT NULL, clli_full text NOT NULL, switch_name text, company_ocn text, company_name text,
+    rate_centre text, region text, rc_lat numeric, rc_lon numeric,
+    source text NOT NULL, fetched_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (clli6, clli_full),
+    CONSTRAINT clli6_is_six_chars CHECK (clli6 ~ '^[a-z0-9]{6}$'));
+CREATE INDEX IF NOT EXISTS clli_site_clli6_idx ON clli_site_tbl (clli6);
+"""
+
+
 def pending_codes(args):
-    """CLLI codes still unresolved, most node-hostnames first."""
+    """CLLI codes still unresolved, most node-hostnames first. With
+    --lasthop, the codes of the ITDK lasthop routers whose nodes.geo region
+    is empty, most routers first (boris 2026-12-20): headend_llm_find.py
+    places those routers at the rate centre."""
     if args.code:
         return [(c.lower(), 0) for c in args.code]
+    if args.lasthop:
+        out = []
+        for line in psql("-qtAF|", "-c", LASTHOP_SQL).splitlines():
+            if "|" in line:
+                code, n = line.rsplit("|", 1)
+                out.append((code, int(n) if n.isdigit() else 0))
+        return out[:args.limit] if args.limit else out
     sql = """
 SELECT n.code, count(DISTINCT n.hostname) AS hostnames
 FROM carrier_node_tbl n
@@ -217,6 +252,13 @@ ORDER BY count(DISTINCT n.hostname) DESC, n.code
 
 
 def cmd_resolve(args):
+    if args.lasthop:
+        miss = psql_q("SELECT string_agg(n, ', ') FROM (VALUES ('itdk_lasthop_name_tbl'), "
+                      "('itdk_lasthop_node_tbl')) AS v(n) WHERE to_regclass(v.n) IS NULL")
+        if miss:
+            sys.exit("CLLI RESOLVE NOT DONE: these are missing: " + miss + ". Run itdk_lasthop_load.py load and "
+                     "itdk_router_names_load.py load first.")
+        psql("-qc", CLLI_SITE_DDL)
     ok = psql_q("SELECT to_regclass('clli_site_tbl') IS NOT NULL")
     if ok != "t":
         sys.exit("clli_site_tbl does not exist. Apply the schema first:\n"
@@ -230,6 +272,11 @@ def cmd_resolve(args):
               "the latter.")
         return
 
+    if args.dry_run:
+        print("CLLI RESOLVE DRY RUN: %d codes to resolve, %d %s; the first: %s"
+              % (len(codes), sum(n for _, n in codes), "routers" if args.lasthop else "hostnames",
+                 " ".join(c for c, _ in codes[:10])))
+        return
     total_hosts = sum(n for _, n in codes)
     print(f"{len(codes)} CLLI code(s) to resolve, covering {total_hosts:,} "
           f"node hostnames.")
@@ -393,6 +440,10 @@ def main():
                    help="stop after this many codes, for a trial run")
     r.add_argument("--code", nargs="*",
                    help="resolve only these codes, ignoring the database")
+    r.add_argument("--lasthop", action="store_true",
+                   help="the codes of the ITDK lasthop routers with no nodes.geo region")
+    r.add_argument("--dry-run", action="store_true",
+                   help="list the codes to resolve and stop; nothing is fetched or written")
     r.add_argument("--rate", type=float, default=1.0,
                    help="seconds between requests, default 1. The service is "
                         "free and run by one person; do not lower this.")

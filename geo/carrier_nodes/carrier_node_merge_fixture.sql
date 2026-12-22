@@ -122,7 +122,8 @@ INSERT INTO osm_exchange_stage_tbl (osm_id, lon, lat, operator, name, ref, telec
  ('w23', -71.2092, 42.3352, '', '', '', 'exchange', 'yes'),
  ('w21', -71.5000, 43.0000, '', '', '', 'exchange', 'yes'),
  ('w22', -72.0000, 43.5000, '', '', '', 'exchange', 'yes');
-INSERT INTO osm_exchange_addr_fill_tbl VALUES ('w20', 'ok', 'Lowell'), ('w2', 'ok', 'Newton');
+ALTER TABLE osm_exchange_addr_fill_tbl ADD COLUMN IF NOT EXISTS state text;
+INSERT INTO osm_exchange_addr_fill_tbl (osm_id, status, locality, state) VALUES ('w20', 'ok', 'Lowell', 'Massachusetts'), ('w2', 'ok', 'Newton', 'Massachusetts');
 CREATE TABLE IF NOT EXISTS osm_building_addr_tbl (
     osm_id text PRIMARY KEY, source text, street_line text, locality text,
     state text, postcode text, km_from_building double precision);

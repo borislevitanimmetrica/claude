@@ -33,7 +33,9 @@ HOW
      address per attributed building, from the best source that has one.
 
 The LLM is set by the same environment variables as llm_adjudicate.py:
-LLM_API_URL, LLM_API_KEY, LLM_MODEL, and optionally LLM_WIRE. If that model
+LLM_API_URL, LLM_API_KEY, LLM_MODEL, and optionally LLM_WIRE, from the shell
+or /home/boris/.config/trugeo/llm.env; one is needed only when a building
+is left to ask. If that model
 fails 3 times, the next in the chain of llm_chain.py is asked: LLM_MODELS,
 then every model the Gemini, Anthropic and OpenAI keys can use.
 
@@ -253,12 +255,6 @@ def upgrade_v1():
 def main():
     if sys.argv[1:]:
         not_done("this script takes no arguments")
-    missing = [n for n in ("LLM_API_URL", "LLM_API_KEY", "LLM_MODEL")
-               if not os.environ.get(n, "").strip()]
-    if missing:
-        not_done("these environment variables are not set: " + ", ".join(missing),
-                 "set them as for llm_adjudicate.py; nothing was called")
-
     psql(["-f", LIMITS], "defining the distance limits, carrier_node_limits.sql")
     limit_text = psql(["-At", "-c", "SELECT building_max_km()"],
                       "reading the distance limit").strip()
@@ -323,7 +319,17 @@ def main():
           % (len(todo), len(todo) - len(left), OUT, len(left)), flush=True)
     chain = []
     if left:
+        # A model is needed only when buildings are left to ask. Until
+        # 2026-12-08 this stopped first whenever LLM_API_URL, LLM_API_KEY or
+        # LLM_MODEL was unset in the shell, before reading the key file and
+        # before knowing whether anything was left: boris's rerun stopped
+        # at step 4 in a new terminal.
         chain = llm_chain.build_chain(lambda m: print(m, flush=True))
+        if not chain:
+            not_done("%d buildings need an LLM answer and no model is configured, in the shell or in %s"
+                     % (len(left), llm_chain.ENV_FILE),
+                     "put a key in that file, GEMINI_API_KEY=, GROQ_API_KEY= or OPENROUTER_API_KEY=, one "
+                     "per line, or set LLM_API_URL, LLM_API_KEY and LLM_MODEL, and rerun; nothing was changed")
         print("LLM: %d models to try in turn, at most %s attempts each: %s"
               % (len(chain), os.environ.get("LLM_ATTEMPTS", "3"),
                  ", ".join(w + ":" + m for w, _, _, m in chain)), flush=True)
