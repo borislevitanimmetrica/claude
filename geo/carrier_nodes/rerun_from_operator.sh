@@ -25,7 +25,9 @@
 #      node in the last run, or its named lasthop routers are and it has no
 #      building; accepted ones become buildings of the merge. At most 20
 #      requests a run, --max-requests 20, the largest congregations first,
-#      so a rerun is not held for hours; each rerun asks the next. It ends DONE
+#      and no new request after 30 minutes, --max-minutes 30 (boris's rerun
+#      of 2026-12-21 spent its whole 2 hours here under Gemini overload);
+#      each rerun asks the next. It ends DONE
 #      when models fail, with the number not answered, so the rerun goes
 #      on; that number is repeated at the end
 #   7. carrier_node_merge.py --devices edge, boris ruling a
@@ -169,7 +171,7 @@ run "exchange building carriers: OSM, BDC, Nominatim, LLM" "$PY" -u "$HERE/osm_e
 run "building addresses from OSM and Nominatim" "$PY" -u "$HERE/osm_exchange_addr_fill.py"
 run "building addresses the LLM fills" "$PY" -u "$HERE/osm_exchange_addr_llm.py"
 run "FCC C-band earth stations as headend buildings" "$H3PY" -u "$HERE/fcc_earth_station_attr.py"
-run "step d, headends an LLM names near hops with no building" "$H3PY" -u "$HERE/headend_llm_find.py" --max-requests 20
+run "step d, headends an LLM names near hops with no building" "$H3PY" -u "$HERE/headend_llm_find.py" --max-requests 20 --max-minutes 30
 run "merge buildings and devices into nodes" "$PY" -u "$HERE/carrier_node_merge.py" --devices edge
 run "step 4, tracts to nodes" psql_file "$HERE/step4_node.sql"
 run "step 5, node assignment" "$PY" -u "$HERE/step5_node_assign.py"

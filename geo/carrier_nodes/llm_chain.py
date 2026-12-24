@@ -257,7 +257,7 @@ def _call(provider, url, key, model, prompt, timeout):
         return json.loads(r.read().decode("utf-8"))["choices"][0]["message"]["content"]
 
 
-def ask(chain, prompt, timeout=300, log=print, stats=None):
+def ask(chain, prompt, timeout=300, log=print, stats=None, deadline=None):
     """(reply text, 'wire:model' that answered, '') or (None, '', the last
     failure). Starts at chain[0]; a model that fails is moved to the end so
     the next request starts with one that worked.
@@ -266,9 +266,26 @@ def ask(chain, prompt, timeout=300, log=print, stats=None):
     model: it goes to the next at once. boris's rerun of 2026-12-20 spent
     about 12 minutes before the first answer, retrying three models that
     returned SAFETY. When stats is a dict, stats['safety'] counts the models
-    that ended on SAFETY in this call, so a caller can split the prompt."""
+    that ended on SAFETY in this call, so a caller can split the prompt.
+    stats['transient'] counts those that ended on an overload, rate limit,
+    timeout or empty reply, stats['permanent'] those refused for good (400,
+    401, 403, 404). boris's rerun of 2026-12-21 split batches where one model
+    said SAFETY and the others were overloaded, and ran out its 2 hours.
+
+    deadline, a time.time() value: after the first attempt no further attempt
+    or model is tried once it is reached, and stats['budget'] is set; each
+    request's timeout is cut to the time left. The same rerun spent up to 5
+    minutes in one request and over 20 in one call."""
     if stats is not None:
-        stats["safety"] = 0
+        stats.update({"safety": 0, "transient": 0, "permanent": 0, "budget": 0})
+
+    def out_of_time():
+        if deadline is not None and time.time() >= deadline:
+            if stats is not None:
+                stats["budget"] = 1
+            return True
+        return False
+    first = True
     try:
         attempts = max(1, int(os.environ.get("LLM_ATTEMPTS", "3")))
         pause = float(os.environ.get("LLM_RETRY_SLEEP", "15"))
@@ -278,27 +295,41 @@ def ask(chain, prompt, timeout=300, log=print, stats=None):
     for _ in range(len(chain)):
         wire, url, key, model = chain[0]
         name = wire + ":" + model
+        ended = "transient"
         for attempt in range(1, attempts + 1):
+            if not first and out_of_time():
+                return None, "", "the time budget ran out; last " + last
+            first = False
+            t = timeout if deadline is None else max(5, min(timeout, deadline - time.time()))
             try:
-                text = _call(wire, url, key, model, prompt, timeout)
+                text = _call(wire, url, key, model, prompt, t)
                 if not (text or "").strip():
                     raise ValueError("an empty reply")
                 return text, name, ""
             except urllib.error.HTTPError as e:
                 last = "%s HTTP %d" % (name, e.code)
+                ended = "transient"
                 if e.code not in RETRYABLE:
+                    ended = "permanent"
                     break
             except Exception as e:
                 last = llm.one_line(name + " " + type(e).__name__ + ": " + str(e))[:200]
+                ended = "transient"
                 if "finishReason SAFETY" in str(e):
-                    if stats is not None:
-                        stats["safety"] += 1
+                    ended = "safety"
                     break
             if attempt < attempts:
                 wait = pause * attempt
+                if deadline is not None and time.time() + wait >= deadline:
+                    if stats is not None:
+                        stats[ended] += 1
+                        stats["budget"] = 1
+                    return None, "", "the time budget ran out; last " + last
                 log("  the LLM request failed, %s; waiting %.0f s, attempt %d of %d"
                     % (last, wait, attempt + 1, attempts))
                 time.sleep(wait)
+        if stats is not None:
+            stats[ended] += 1
         log("  %s failed: %s; switching model" % (name, last))
         chain.append(chain.pop(0))
     return None, "", last

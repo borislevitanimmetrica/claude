@@ -70,7 +70,8 @@ answer ever given, so a site that places its ranges, and so ends its own
 congregation, is kept. Delete the two files to start again.
 
 WITHHELD FOR SAFETY. Gemini sometimes withholds a reply, finishReason
-SAFETY. Such a request is asked again in two halves, down to one
+SAFETY. When every model either withheld it or refused for good, with none
+overloaded, the request is asked again in two halves, down to one
 congregation, which is then recorded as withheld and not asked again; it
 waits in the pending prompt (boris 2026-12-20).
 
@@ -96,6 +97,9 @@ Usage:
     python3 -u /home/boris/geo/src/claude/geo/carrier_nodes/headend_llm_find.py
     python3 -u /home/boris/geo/src/claude/geo/carrier_nodes/headend_llm_find.py --prompt-only
 Options: --routers named, all or none; --near-km N; --chunk N (1 to 100);
+--max-minutes N, no new request or retry once N minutes of asking have
+passed (boris's rerun of 2026-12-21 spent its whole 2 hours in this step);
+the congregations left are counted and asked on a later run.
 --max-requests N, at most N requests this run, the largest congregations
 first, the rest left for later runs and counted as not yet answered.
 rerun_from_operator.sh passes --max-requests 20, at most 500 congregations
@@ -634,7 +638,7 @@ def congregations(mode, report):
 
 def main():
     args = sys.argv[1:]
-    mode, near, chunk, count_only, prompt_only, max_req = "named", None, 25, False, False, 0
+    mode, near, chunk, count_only, prompt_only, max_req, max_min = "named", None, 25, False, False, 0, 0.0
     while args:
         a = args.pop(0)
         if a == "--count":
@@ -649,10 +653,13 @@ def main():
             chunk = int(args.pop(0))
         elif a == "--max-requests" and args and args[0].isdigit() and int(args[0]) >= 1:
             max_req = int(args.pop(0))
+        elif a == "--max-minutes" and args and re.fullmatch(r"[0-9]+([.][0-9]+)?", args[0]) and float(args[0]) > 0:
+            max_min = float(args.pop(0))
         else:
             not_done("unknown or incomplete argument " + repr(a),
                      "the arguments are --count, --prompt-only, --routers named, all or none, --near-km N "
-                     "(above 0, at most 200), --chunk N (1 to 100) and --max-requests N (1 or more)")
+                     "(above 0, at most 200), --chunk N (1 to 100), --max-requests N (1 or more) and --max-minutes N "
+                     "(above 0)")
 
     reach.psql(["-f", os.path.join(HERE, "carrier_node_limits.sql")], what="defining the limits, carrier_node_limits.sql")
     if near is None:
@@ -732,6 +739,7 @@ def main():
         asked.append([str(v) for v in row])
 
     left = []
+    timed_out = []
     try:
         for c in from_file:
             for st, ad, kind, why, by in answers_file[c["key"]]:
@@ -751,9 +759,16 @@ def main():
             # --max-requests, so a run cannot grow without bound.
             queue = [ask_list[i:i + chunk] for i in range(0, len(ask_list), chunk)]
             budget = 2 * max_req if max_req else None
+            deadline = time.time() + 60 * max_min if max_min else None
             sent = asked_n = 0
             while queue:
                 part = queue.pop(0)
+                if deadline is not None and sent and time.time() >= deadline:
+                    rest = part + [c for q in queue for c in q]
+                    timed_out.extend(rest)
+                    print("  LLM: --max-minutes %g reached after %d requests; the %d congregations left are not asked "
+                          "this run" % (max_min, sent, len(rest)), flush=True)
+                    break
                 if budget is not None and sent >= budget:
                     rest = part + [c for q in queue for c in q]
                     left.extend(rest)
@@ -765,8 +780,17 @@ def main():
                 sent += 1
                 stats = {}
                 reply, used, failure = llm_chain.ask(chain, prompt_text(part, names), 300,
-                                                     lambda m: print(m, flush=True), stats=stats)
-                if reply is None and stats.get("safety"):
+                                                     lambda m: print(m, flush=True), stats=stats,
+                                                     deadline=deadline)
+                if reply is None and stats.get("budget"):
+                    rest = part + [c for q in queue for c in q]
+                    timed_out.extend(rest)
+                    print("  LLM: --max-minutes %g reached during a request; the %d congregations left are not asked "
+                          "this run" % (max_min, len(rest)), flush=True)
+                    break
+                # Split only when no model failed for overload: under overload
+                # a split only multiplies requests (boris's rerun of 2026-12-21).
+                if reply is None and stats.get("safety") and not stats.get("transient"):
                     if len(part) > 1:
                         half = len(part) // 2
                         queue[:0] = [part[:half], part[half:]]
@@ -967,14 +991,14 @@ def main():
         what="reporting step d"))
     n_sites = len({r[0] for r in site_rows.values()})
     n_failed = len(left)
-    left += capped + withheld
+    left += capped + withheld + timed_out
     if left:
         write_pending(left, names)
         print("HEADEND LLM DONE, %d CONGREGATIONS NOT YET ANSWERED: %d sites accepted of %d addresses; %d not answered "
-              "by a model, %d beyond --max-requests, %d withheld for safety; sources: %s. They are in %s for Kiro, "
-              "whose answers go in %s, or a rerun asks them"
+              "by a model, %d beyond --max-requests, %d withheld for safety, %d left when --max-minutes ran out; "
+              "sources: %s. They are in %s for Kiro, whose answers go in %s, or a rerun asks them"
               % (len({c["key"] for c in left}), n_sites, len(ans_rows), n_failed, len(capped), len(withheld),
-                 ", ".join(sources), PENDING, ANSWERS_CSV))
+                 len(timed_out), ", ".join(sources), PENDING, ANSWERS_CSV))
     else:
         print("HEADEND LLM DONE: %d congregations, %d sites accepted of %d addresses, %d geocodes to retry; sources: %s"
               % (len(cong), n_sites, len(ans_rows), len(geo_errors), ", ".join(sources)))

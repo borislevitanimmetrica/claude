@@ -2145,7 +2145,7 @@ if fresh_db; then
               "${H3_PY:-python3}" geo/carrier_nodes/headend_llm_find.py --chunk 4 2>&1; }
     for pass in first again; do
         out=$(hsafe)
-        if echo "$out" | grep -q "^HEADEND LLM DONE, 1 CONGREGATIONS NOT YET ANSWERED: 4 sites accepted of 8 addresses; 0 not answered by a model, 0 beyond --max-requests, 1 withheld for safety;" \
+        if echo "$out" | grep -q "^HEADEND LLM DONE, 1 CONGREGATIONS NOT YET ANSWERED: 4 sites accepted of 8 addresses; 0 not answered by a model, 0 beyond --max-requests, 1 withheld for safety, 0 left when --max-minutes ran out;" \
            && [ "$(grep -c '^llm ' "$hd/safe_llm.log")" = 6 ] \
            && [ "$(P -At -c "SELECT string_agg(key || ':' || asked, ',' ORDER BY key) FROM headend_llm_cong_tbl")" = "1|SPRINGFIELD|IL:answered,2|PEORIA|IL:withheld for safety,2|SAINT LOUIS|MO:answered,2|SPRINGFIELD|IL:answered" ] \
            && grep -q "^1. Key 2|PEORIA|IL. " "$hd/safe_pending.txt" \
@@ -2162,6 +2162,44 @@ if fresh_db; then
         fi
     done
     kill "$hsmock" 2>/dev/null
+    python3 geo/carrier_nodes/headend_llm_mock.py 18787 "$hd/over_llm.log" &
+    homock=$!
+    sleep 1
+    for pass in first again; do
+        before=$(grep -c '^llm ' "$hd/over_llm.log" 2>/dev/null || echo 0)
+        out=$(env $hlenv HEADEND_LLM_CSV="$hd/over_ask.csv" HEADEND_GEOCODE_CSV="$hd/over_geo.csv" HEADEND_PENDING_PROMPT="$hd/over_pending.txt" \
+              LLM_WIRE=gemini LLM_API_URL=http://127.0.0.1:18787/v1beta LLM_MODEL=gemini-fixture LLM_MODELS=gemini:gemini-down \
+              "${H3_PY:-python3}" geo/carrier_nodes/headend_llm_find.py --chunk 4 2>&1)
+        posts=$(( $(grep -c '^llm ' "$hd/over_llm.log") - before ))
+        want_posts=$([ "$pass" = first ] && echo 5 || echo 4)
+        if echo "$out" | grep -q "^HEADEND LLM DONE, 4 CONGREGATIONS NOT YET ANSWERED: 0 sites accepted of 0 addresses; 4 not answered by a model, 0 beyond --max-requests, 0 withheld for safety, 0 left when --max-minutes ran out;" \
+           && ! echo "$out" | grep -q "two halves" && [ "$posts" = "$want_posts" ]; then
+            echo "  ok   step d, $pass run, one model withholds for safety and the other is overloaded: not split, the batch waits for a later run; $posts requests"
+        else
+            echo "  FAIL step d, $pass run, safety and overload together; $posts requests, wanted $want_posts"
+            echo "$out" | grep -E "LLM|HEADEND" | tail -8 | sed 's/^/        /'
+            status=1
+        fi
+    done
+    kill "$homock" 2>/dev/null
+    python3 geo/carrier_nodes/headend_llm_mock.py 18788 "$hd/budget_llm.log" &
+    hbmock=$!
+    sleep 1
+    bt0=$(date +%s)
+    out=$(env $hlenv HEADEND_LLM_CSV="$hd/budget_ask.csv" HEADEND_GEOCODE_CSV="$hd/budget_geo.csv" HEADEND_PENDING_PROMPT="$hd/budget_pending.txt" \
+          LLM_API_URL=http://127.0.0.1:18788/v1/chat/completions LLM_RETRY_SLEEP=6 "${H3_PY:-python3}" geo/carrier_nodes/headend_llm_find.py --chunk 1 --max-minutes 0.0001 2>&1)
+    bsecs=$(($(date +%s) - bt0))
+    kill "$hbmock" 2>/dev/null
+    if echo "$out" | grep -q "^HEADEND LLM DONE, 4 CONGREGATIONS NOT YET ANSWERED: 0 sites accepted of 0 addresses; 0 not answered by a model, 0 beyond --max-requests, 0 withheld for safety, 4 left when --max-minutes ran out;" \
+       && echo "$out" | grep -q "^  LLM: --max-minutes 0.0001 reached during a request; the 4 congregations left are not asked this run$" \
+       && [ "$(grep -c '^llm ' "$hd/budget_llm.log")" = 1 ] && [ "$(grep -c 'Key ' "$hd/budget_pending.txt")" = 4 ] \
+       && [ "$bsecs" -lt 5 ]; then
+        echo "  ok   step d --max-minutes: the time runs out after the first request's 429, no 6 s retry wait past it, no further request; the 4 congregations counted and written to the pending prompt"
+    else
+        echo "  FAIL step d --max-minutes; requests $(grep -c '^llm ' "$hd/budget_llm.log"), $bsecs s"
+        echo "$out" | grep -E "LLM|HEADEND" | tail -6 | sed 's/^/        /'
+        status=1
+    fi
     P -q -c "DROP TABLE headend_llm_site_tbl, headend_llm_answer_tbl, headend_llm_cong_tbl" -c "DELETE FROM clli_site_tbl" >/dev/null 2>&1
     cr() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" python3 geo/carrier_nodes/clli_resolve.py resolve --lasthop --dry-run 2>&1; }
     for pass in first again; do
@@ -2450,7 +2488,7 @@ if [ "$rc" = 0 ] && echo "$out" | grep -q "^RERUN DONE: steps 1 to 16 completed.
    && [ "$order" = "asn_measured_rulings.sql,osm_exchange_operator.py,osm_exchange_addr_fill.py,osm_exchange_addr_llm.py,fcc_earth_station_attr.py,headend_llm_find.py,carrier_node_merge.py,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step6_ip_node.sql,node_infra_decision.sql,step4_node.sql,step5_node_assign.py,step7_node_zcta.sql,step8_ip_zip.py,itdk_lasthop_member.sql,itdk_topology_measure.sql,itdk_lasthop_measure.sql,node_role_measure.sql,zip_service_report.sql,zip_probe_validate.py,pipeline_result_checks.sql," ] \
    && grep -q "exclude_infrastructure=1 -f .*step4_node.sql" "$rdir/calls" && grep -q "step5_node_assign.py --exclude-infrastructure" "$rdir/calls" \
    && grep -q "osm_exchange_operator.py --chunk 50" "$rdir/calls" && grep -q "carrier_node_merge.py --devices edge" "$rdir/calls" \
-   && grep -q "headend_llm_find.py --max-requests 20" "$rdir/calls" \
+   && grep -q "headend_llm_find.py --max-requests 20 --max-minutes 30" "$rdir/calls" \
    && [ "$(grep -c "w29869997" "$rdir/calls")" = 1 ] && grep -q "ranges_po_box_zip" "$rdir/calls"; then
     echo "  ok   rerun, every step succeeding: all 16 in order, step d before the merge, the second pass of steps 4, 5 and 7 without the excluded nodes, step 8, the ZIP report and the probe, the result checks last, with --chunk 50 and --devices edge, then the Bent Street query"
 else
