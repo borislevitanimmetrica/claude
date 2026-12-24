@@ -12,7 +12,8 @@ HTTP 503. Answers depend on the city of each numbered line:
   anything else, or Springfield without spfdil  UNKNOWN
 A request on the Gemini path (.../models/MODEL:generateContent) gets the
 same lines in Gemini form, except that one naming Peoria, IL is withheld
-with finishReason SAFETY, as Gemini did on boris's run of 2026-12-20.
+with finishReason SAFETY, as Gemini did on boris's run of 2026-12-20. The
+Gemini model gemini-down always gets HTTP 503.
 """
 
 import json
@@ -58,7 +59,7 @@ class H(BaseHTTPRequestHandler):
         prompt = body["contents"][0]["parts"][0]["text"] if gemini else body["messages"][0]["content"]
         POSTS[0] += 1
         log("llm %d %s" % (POSTS[0], self.path.split("/")[-1] if gemini else body.get("model")))
-        if body.get("model") == "fixture-down":
+        if body.get("model") == "fixture-down" or (gemini and "gemini-down" in self.path):
             self.send_json(503, {"error": "overloaded"})
             return
         if POSTS[0] == 1:
