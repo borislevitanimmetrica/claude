@@ -2182,24 +2182,27 @@ if fresh_db; then
         fi
     done
     kill "$homock" 2>/dev/null
-    python3 geo/carrier_nodes/headend_llm_mock.py 18788 "$hd/budget_llm.log" &
-    hbmock=$!
-    sleep 1
-    bt0=$(date +%s)
-    out=$(env $hlenv HEADEND_LLM_CSV="$hd/budget_ask.csv" HEADEND_GEOCODE_CSV="$hd/budget_geo.csv" HEADEND_PENDING_PROMPT="$hd/budget_pending.txt" \
-          LLM_API_URL=http://127.0.0.1:18788/v1/chat/completions LLM_RETRY_SLEEP=6 "${H3_PY:-python3}" geo/carrier_nodes/headend_llm_find.py --chunk 1 --max-minutes 0.0001 2>&1)
-    bsecs=$(($(date +%s) - bt0))
-    kill "$hbmock" 2>/dev/null
-    if echo "$out" | grep -q "^HEADEND LLM DONE, 4 CONGREGATIONS NOT YET ANSWERED: 0 sites accepted of 0 addresses; 0 not answered by a model, 0 beyond --max-requests, 0 withheld for safety, 4 left when --max-minutes ran out;" \
-       && echo "$out" | grep -q "^  LLM: --max-minutes 0.0001 reached during a request; the 4 congregations left are not asked this run$" \
-       && [ "$(grep -c '^llm ' "$hd/budget_llm.log")" = 1 ] && [ "$(grep -c 'Key ' "$hd/budget_pending.txt")" = 4 ] \
-       && [ "$bsecs" -lt 5 ]; then
-        echo "  ok   step d --max-minutes: the time runs out after the first request's 429, no 6 s retry wait past it, no further request; the 4 congregations counted and written to the pending prompt"
-    else
-        echo "  FAIL step d --max-minutes; requests $(grep -c '^llm ' "$hd/budget_llm.log"), $bsecs s"
-        echo "$out" | grep -E "LLM|HEADEND" | tail -6 | sed 's/^/        /'
-        status=1
-    fi
+    for pass in first again; do
+        bport=$([ "$pass" = first ] && echo 18788 || echo 18789)
+        python3 geo/carrier_nodes/headend_llm_mock.py $bport "$hd/budget_llm_$pass.log" &
+        hbmock=$!
+        sleep 1
+        bt0=$(date +%s)
+        out=$(env $hlenv HEADEND_LLM_CSV="$hd/budget_ask.csv" HEADEND_GEOCODE_CSV="$hd/budget_geo.csv" HEADEND_PENDING_PROMPT="$hd/budget_pending.txt" \
+              LLM_API_URL=http://127.0.0.1:$bport/v1/chat/completions LLM_RETRY_SLEEP=6 "${H3_PY:-python3}" geo/carrier_nodes/headend_llm_find.py --chunk 1 --max-minutes 0.0001 2>&1)
+        bsecs=$(($(date +%s) - bt0))
+        kill "$hbmock" 2>/dev/null
+        if echo "$out" | grep -q "^HEADEND LLM DONE, 4 CONGREGATIONS NOT YET ANSWERED: 0 sites accepted of 0 addresses; 0 not answered by a model, 0 beyond --max-requests, 0 withheld for safety, 4 left when --max-minutes ran out;" \
+           && echo "$out" | grep -q "^  LLM: --max-minutes 0.0001 reached during a request; the 4 congregations left are not asked this run$" \
+           && [ "$(grep -c '^llm ' "$hd/budget_llm_$pass.log")" = 1 ] && [ "$(grep -c 'Key ' "$hd/budget_pending.txt")" = 4 ] \
+           && [ "$bsecs" -lt 5 ]; then
+            echo "  ok   step d --max-minutes, $pass run: the time runs out after the first request's 429, no 6 s retry wait past it, no further request; the 4 congregations counted and written to the pending prompt"
+        else
+            echo "  FAIL step d --max-minutes, $pass run; requests $(grep -c '^llm ' "$hd/budget_llm_$pass.log"), $bsecs s"
+            echo "$out" | grep -E "LLM|HEADEND" | tail -6 | sed 's/^/        /'
+            status=1
+        fi
+    done
     P -q -c "DROP TABLE headend_llm_site_tbl, headend_llm_answer_tbl, headend_llm_cong_tbl" -c "DELETE FROM clli_site_tbl" >/dev/null 2>&1
     cr() { env PATH="$PGBIN:$PATH" PGHOST="$PGSOCK" PGUSER="$PGUSER_V" PGDATABASE="$PGDB" python3 geo/carrier_nodes/clli_resolve.py resolve --lasthop --dry-run 2>&1; }
     for pass in first again; do
